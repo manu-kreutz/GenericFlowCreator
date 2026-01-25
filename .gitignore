@@ -1,0 +1,59 @@
+# Build artifacts
+src/utils/version.hpp
+src/utils/env_constants.hpp
+build/
+install/
+bin/
+obj/
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+# Executables
+*.exe
+*.out
+*.app
+
+# Doxygen documentation output
+html/
+latex/
+man/
+rtf/
+xml/
+!docs/doxygen-awesome.css # Keep the css file
+
+# CMake files
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+install_manifest.txt
+CTestTestfile.cmake
+_deps/ # External dependencies if managed by CMake's FetchContent or similar
+
+# Compilation database for clangd
+compile_commands.json
+
+# VS Code
+.cache/
+.vscode/
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+.vscode/*.log
+
+# Operating System Files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*~
+*.bak
+*.swp
+*.swo
+
+# Dependency directories
+# (Add if you introduce package managers like Conan, vcpkg, etc.)
+# conan/
+# vcpkg/

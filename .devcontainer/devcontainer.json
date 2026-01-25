@@ -1,0 +1,42 @@
+{
+	"name": "Generic Flow Creator",
+	"build": {
+		"dockerfile": "Dockerfile",
+		"args": {
+			"USER_UID": "${localEnv:UID}",
+			"USER_GID": "${localEnv:GID}"
+		}
+	},
+	"containerEnv": {
+		"DISPLAY": "${localEnv:DISPLAY}"
+	},
+	"runArgs": [
+		"--name=vscode_${localEnv:USER}_gfc_devcontainer",
+		"--network=host",
+		"--mount=type=bind,source=${localEnv:HOME}/.ssh,target=/home/flow/.ssh,readonly",
+		"--volume=/tmp/.X11-unix:/tmp/.X11-unix:rw"
+	],
+	"remoteUser": "flow",
+	"customizations": {
+		"vscode": {
+			"extensions": [
+				"ms-vscode.cpptools-extension-pack",
+				"llvm-vs-code-extensions.vscode-clangd",
+				"ms-vscode.cmake-tools",
+				"mermaidchart.vscode-mermaid-chart",
+				"cschlosser.doxdocgen",
+				"github.vscode-github-actions",
+				"kylinideteam.cppdebug"
+			],
+			"settings": {
+				"[cpp]": {
+					"editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd"
+				},
+				"clangd.arguments": ["--fallback-style=file"],
+				"C_Cpp.default.compilerPath": "/usr/bin/g++",
+				"clangd.path": "/usr/bin/clangd"
+			}
+		}
+	},
+	"postCreateCommand": "sudo chown -R $(id -u):$(id -g) /workspaces/GenericFlowCreator"
+}

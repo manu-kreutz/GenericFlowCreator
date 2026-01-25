@@ -1,0 +1,13 @@
+#pragma once
+
+// std headers
+#include <string_view>
+
+
+namespace gfc::utils::environment {
+
+
+static constexpr std::string_view DEFAULT_LOG_FILE_PATH{ "@GFC_LOG_PATH@" };
+
+
+} // namespace gfc::utils::environment
