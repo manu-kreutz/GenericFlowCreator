@@ -42,18 +42,6 @@ set_target_properties(
     mp-units-core PROPERTIES INTERFACE_COMPILE_DEFINITIONS "${_gfc_mp_units_defs}"
 )
 
-# Linear algebra (LNG-007), header-only; consumed via its headers in the global module fragment
-# (D-12).
-CPMAddPackage(
-    NAME Eigen3
-    GIT_REPOSITORY https://gitlab.com/libeigen/eigen.git
-    GIT_TAG 5.0.1
-    DOWNLOAD_ONLY YES
-)
-add_library(gfc_eigen INTERFACE)
-add_library(Eigen3::Eigen ALIAS gfc_eigen)
-target_include_directories(gfc_eigen SYSTEM INTERFACE "${Eigen3_SOURCE_DIR}")
-
 if (GFC_BUILD_TESTS)
     CPMAddPackage(
         NAME googletest
