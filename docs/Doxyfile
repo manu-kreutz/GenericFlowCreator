@@ -1,0 +1,33 @@
+# Doxygen configuration (DOC-001). Only the XML output is generated; Sphinx/Breathe renders it.
+# Run through CMake: cmake --build --preset docs   (sets GFC_SOURCE_DIR and GFC_DOXYGEN_OUTPUT)
+PROJECT_NAME           = "GenericFlowCreator"
+INPUT                  = $(GFC_SOURCE_DIR)/src
+RECURSIVE              = YES
+FILE_PATTERNS          = *.cppm *.hpp *.cpp
+EXCLUDE_PATTERNS       = */templates/*
+EXTENSION_MAPPING      = cppm=C++
+STRIP_FROM_PATH        = $(GFC_SOURCE_DIR)
+OUTPUT_DIRECTORY       = $(GFC_DOXYGEN_OUTPUT)
+
+GENERATE_XML           = YES
+GENERATE_HTML          = NO
+GENERATE_LATEX         = NO
+
+EXTRACT_ALL            = NO
+MAX_INITIALIZER_LINES  = 0
+EXTRACT_PRIVATE        = NO
+EXTRACT_STATIC         = YES
+HIDE_UNDOC_MEMBERS     = NO
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+# Disabled: Doxygen 1.18 reports false "parameters/return type not documented" warnings for
+# exported module functions whose @param/@return are present (requirements.md OP-12).
+WARN_NO_PARAMDOC       = NO
+WARN_AS_ERROR          = FAIL_ON_WARNINGS
+QUIET                  = YES
+
+# The contract macros expand to nothing for Doxygen; contracts are documented with @pre / @post (DOC-002).
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+PREDEFINED             = "GFC_PRE(...)=" "GFC_POST(...)=" "GFC_ASSERT(...)="
