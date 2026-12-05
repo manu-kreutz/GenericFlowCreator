@@ -2,7 +2,7 @@
 Language: Cpp
 AccessModifierOffset: -4 # extra indent or outdent of access modifiers, e.g. public:
 AlignAfterOpenBracket: Align # horizontally aligns arguments after an open bracket
-AlignArrayOfStructures: Right # initialization for an array of structs aligns the fields into columns
+AlignArrayOfStructures: None # Right misaligns arrays of designated initializers that do not fit on one line
 AlignConsecutiveMacros: true # style of aligning consecutive assignments
   #Enabled: true
   #AcrossEmptyLines: false

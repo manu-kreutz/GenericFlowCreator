@@ -26,6 +26,14 @@ HeaderFilterRegex: '.*'
 FormatStyle: 'file'
 # https://clang.llvm.org/extra/clang-tidy/checks/readability/identifier-naming.html
 CheckOptions:
+  # Aggregates with only public members are intended value types (LNG-010); classes with invariants keep members private.
+  - key:      misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic
+    value:    true
+  - key:      cppcoreguidelines-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic
+    value:    true
+  # Operands of binary operations are symmetric by nature; `source` names a document for diagnostics and always follows its text.
+  - key:      bugprone-easily-swappable-parameters.IgnoredParameterNames
+    value:    'lhs;rhs;left;right;source;""'
   - key:      bugprone-unused-return-value.AllowCastToVoid
     value:    true
   - key:      readability-braces-around-statements.ShortStatementLines

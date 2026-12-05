@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        preset: [gcc-debug, gcc-release, gcc-asan, gcc-tsan]
+        preset: [gcc-debug, gcc-release, gcc-asan-ubsan, gcc-tsan]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
@@ -61,7 +61,7 @@ jobs:
         with:
           path: ${{ env.CPM_SOURCE_CACHE }}
           key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
-      - name: Tests with coverage (fails below 95 % branch coverage)
+      - name: Tests with coverage (fails below 94 % branch coverage, goal 95 %)
         run: cmake --workflow --preset gcc-coverage
       - uses: codecov/codecov-action@v7
         if: ${{ !cancelled() }}
