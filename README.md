@@ -43,9 +43,11 @@ The workflow presets above are also available as configure, build and test prese
 for example to rebuild and retest after a change without configuring again:
 
 ```bash
-cmake --preset gcc-debug          # configure
-cmake --build --preset gcc-debug  # build
-ctest --preset gcc-debug          # test (no test preset for gcc-fuzz)
+cmake --preset gcc-debug                      # configure (once, or after CMake changes)
+cmake --build --preset gcc-debug              # build
+ctest --preset gcc-debug                      # test (no test preset for gcc-fuzz)
+ctest --preset gcc-debug -R Engine            # only the tests whose name matches "Engine"
+ctest --preset gcc-debug --output-on-failure  # show the output of failing tests
 ```
 
 | Build preset          | Purpose |
@@ -53,12 +55,38 @@ ctest --preset gcc-debug          # test (no test preset for gcc-fuzz)
 | `docs`                | Doxygen + Sphinx documentation → `build/gcc-debug/docs/html` (needs `gcc-debug` configured) |
 | `gcc-coverage-report` | Regenerates the coverage report only (needs `gcc-coverage` built and tested) |
 
+### Coverage report and documentation (local pages)
+
+```bash
+# Coverage report -> build/gcc-coverage/coverage/index.html
+cmake --workflow --preset gcc-coverage        # configure, build, test and write the report
+cmake --build --preset gcc-coverage-report    # only rewrite the report from the last test run
+
+# Documentation (Doxygen + Sphinx) -> build/gcc-debug/docs/html/index.html
+cmake --preset gcc-debug                      # once: the docs target lives in the gcc-debug build folder
+cmake --build --preset docs
+```
+
+To view both pages from the dev container, serve them locally; VS Code forwards the ports to your
+browser (see the *Ports* tab):
+
+```bash
+python3 -m http.server 8001 --bind 127.0.0.1 --directory build/gcc-coverage/coverage &   # http://localhost:8001
+python3 -m http.server 8002 --bind 127.0.0.1 --directory build/gcc-debug/docs/html &     # http://localhost:8002
+```
+
+The servers keep running; after rebuilding a page, refresh the browser tab.
+
 ### Further checks
 
 ```bash
-cmake --build build/gcc-debug --target tidy   # clang-tidy on all sources (runs through clangd, supports modules)
-pre-commit run --all-files                    # all pre-commit checks
+cmake --build --preset gcc-debug --target tidy   # clang-tidy on all sources (through clangd, ~5 minutes)
+tools/check_format.sh [--fix]                    # check (or apply) clang-format and cmake-format
+tools/check_docs.py src tests                    # check the function documentation (DOC-002)
+pre-commit run --all-files                       # all pre-commit checks
 ```
+
+`ctest` runs the format and documentation checks as well (`format.check`, `docs.function_documentation`).
 
 ## Try it
 
