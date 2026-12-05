@@ -1,6 +1,6 @@
 # GenericFlowCreator (GFC) – Requirements
 
-> **Status:** Draft v0.4 · **Scope:** Global requirements baseline for the entire project.
+> **Status:** Draft v0.5 · **Scope:** Global requirements baseline for the entire project.
 > All design decisions, implementations and tests shall trace back to the requirement IDs in this document.
 
 ## 0. Conventions
@@ -94,7 +94,7 @@ Target dependency graph:
 | LNG-004 | The contract evaluation semantic per build type SHALL be defined centrally (default: `enforce` in all builds; configurable via `GFC_CONTRACT_SEMANTIC`) and documented. |
 | LNG-005 | Function signatures SHALL use **strong types** instead of long lists of primitive parameters (e.g. `NodeId`, `PinId`, `FilePath`, `quantity<si::metre>` instead of `int, int, std::string, double`). Parameter objects SHALL be used where a function would otherwise take many arguments. |
 | LNG-006 | Errors SHALL be reported via `std::expected` (or exceptions only at well-defined boundaries); error handling strategy SHALL be documented and consistent. |
-| LNG-007 | Mathematical/linear-algebra operations SHALL use the **Eigen** library. Eigen types SHALL NOT appear in public interfaces of `gfc.core` unless they are part of the domain; physical quantities stay mp-units types (UNT-001). |
+| LNG-007 | *Deprecated (v0.5):* Eigen was required for linear algebra. Removed because the planned domains (radial power distribution trees) need no linear algebra; see D-12. |
 | LNG-008 | All code SHALL pass the project's **clang-tidy** configuration with zero warnings and be formatted with **clang-format** (`.clang-format`). clang-tidy runs through clangd (`tools/clang-tidy.sh`, target `tidy`), because standalone clang-tidy cannot build C++ modules (D-6). |
 | LNG-009 | Build types SHALL include sanitizer configurations (ASan + UBSan, TSan). |
 | LNG-010 | The compiler SHALL be run with **as many warnings as reasonably possible**, all treated as errors (`-Werror`): at least `-Wall -Wextra -Wpedantic -pedantic-errors -Wshadow -Wconversion -Wsign-conversion -Wold-style-cast -Wcast-align -Wcast-qual -Wunused -Woverloaded-virtual -Wnon-virtual-dtor -Wnull-dereference -Wdouble-promotion -Wformat=2 -Wimplicit-fallthrough -Wmisleading-indentation -Wduplicated-cond -Wduplicated-branches -Wlogical-op -Wuseless-cast -Wredundant-decls -Wextra-semi -Wundef`. Hardening flags (`-D_GLIBCXX_ASSERTIONS`, `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=3` in optimized builds) SHALL be enabled. Warnings SHALL be suppressed only locally, with a justification comment. Third-party code is compiled without these flags. |
@@ -198,7 +198,7 @@ Testing is of **utmost importance** for this project.
 | DEP-004 | [Dear ImGui](https://github.com/ocornut/imgui) (docking) | GUI front-end, only in the GUI module (ARC-003) | CPM |
 | DEP-005 | [imgui-node-editor](https://github.com/thedmd/imgui-node-editor) | **Inspiration only** for the node editor look & feel (GUI-003) | none – credited in docs |
 | DEP-006 | [Walnut](https://github.com/StudioCherno/Walnut) | **Inspiration only** for window styling (GUI-002) | none – credited in docs |
-| DEP-007 | [Eigen](https://gitlab.com/libeigen/eigen) | Linear algebra (LNG-007) | CPM (header-only) |
+| DEP-007 | ~~Eigen~~ | *Deprecated (v0.5)*, removed with LNG-007 (D-12) | – |
 | DEP-008 | [Doxygen](https://github.com/doxygen/doxygen), [Sphinx](https://www.sphinx-doc.org) + Breathe, sphinx-rtd-theme, MyST | Documentation generation (DOC-001) | tools in dev container |
 | DEP-009 | [GoogleTest](https://github.com/google/googletest) | Unit … system tests (TST-007) | CPM |
 | DEP-010 | [AFL++](https://github.com/AFLplusplus/AFLplusplus) | Fuzzing engine (TST-004) | built from source in the dev container (GCC plugin) |
@@ -231,7 +231,7 @@ General rules:
 | D-9 | Documentation | Doxygen 1.18 + Sphinx (Breathe, RTD theme, MyST) on GitHub Pages, modelled on selfpatch/ros2_medkit. Replaces mrdocs, which crashes on C++ modules (former OP-8). Verified 2026-12: Doxygen 1.18 extracts all GFC module entities, incl. module compounds. |
 | D-10 | Fuzzing engine | AFL++ v5.03c in GCC plugin mode (former OP-3). Verified 2026-12: the plugin builds against GCC 16.2 and `-fsanitize=fuzzer` links libFuzzer-style harnesses with `libAFLDriver`. |
 | D-11 | mp-units integration | Headers in the global module fragment for now (OP-7 accepted as is). |
-| D-12 | Linear algebra | Eigen instead of `std::linalg` / stdBLAS (neither libstdc++ 16 nor libc++ 23 ships `<linalg>`, verified 2026-12). Integrated like spdlog/mp-units: headers in the global module fragment. |
+| D-12 | Linear algebra | No linear-algebra library (LNG-007, DEP-007 deprecated). Radial trees are evaluated by aggregation and closed formulas; phasors use `std::complex`. A library is re-evaluated (ADR) only if meshed networks or optimisation become a requirement. |
 
 ### Open points
 
