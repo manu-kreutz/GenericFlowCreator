@@ -1,0 +1,164 @@
+#include <gtest/gtest.h>
+
+import std;
+import gfc.app;
+import gfc.core;
+import gfc.data;
+import gfc.engine;
+import gfc.expr;
+import gfc.io.json;
+import gfc.model;
+
+namespace {
+
+/// @brief Loads the festival example and expects it to load without diagnostics.
+/// @return the workspace with the power library and the festival flow.
+[[nodiscard]] gfc::app::Workspace festival()
+{
+    const gfc::data::FormatSet formats{ { gfc::io::json::format() } };
+    const std::vector<std::filesystem::path> paths{ GFC_EXAMPLES_DIR "/power" };
+    gfc::app::Workspace workspace = gfc::app::load(paths, formats);
+    EXPECT_TRUE(workspace.diagnostics.empty());
+    EXPECT_EQ(workspace.flows.size(), 1U);
+    return workspace;
+}
+
+/// @brief Finds a computed value of a node.
+/// @param[in] result  the evaluation result of the node.
+/// @param[in] name    the value name.
+/// @pre The value exists.
+/// @return the value called @p name.
+[[nodiscard]] const gfc::engine::NamedValue & value(const gfc::engine::NodeResult & result, std::string_view name)
+{ return *std::ranges::find(result.values, name, &gfc::engine::NamedValue::name); }
+
+TEST(Engine, EvaluatesTheFestival)
+{
+    const auto workspace = festival();
+    const auto & [path, flow] = workspace.flows.front();
+    const auto evaluation = gfc::engine::evaluate(workspace.catalog, flow);
+    ASSERT_TRUE(evaluation.has_value());
+
+    const gfc::engine::NodeResult food = evaluation->find("food").value();
+    EXPECT_TRUE(food.complete());
+    EXPECT_EQ(value(food, "P").value.elements, (std::vector<double>{ 6000.0, 5000.0, 2000.0 }));
+    EXPECT_NEAR(value(food, "I").value.elements.at(0), ((2000.0 / 0.95) + 2500.0 + (1500.0 / 0.8)) / 230.0, 1e-9);
+    ASSERT_EQ(food.checks.size(), 2U);
+    EXPECT_TRUE(food.checks.at(0).passed);
+    EXPECT_FALSE(food.checks.at(1).passed);
+    EXPECT_EQ(food.checks.at(1).severity, gfc::core::Severity::WARNING);
+    EXPECT_EQ(food.checks.at(1).message, "phase imbalance of 4 kW exceeds 3 kW");
+
+    const gfc::engine::NodeResult generator = evaluation->find("gen").value();
+    EXPECT_NEAR(value(generator, "S_total").value.elements.front(),
+                (3.0 * ((3000.0 / 0.9) + (2000.0 / 0.95))) + ((6000.0 / 0.95) + 2500.0 + 3000.0 + (1500.0 / 0.8)),
+                1e-6);
+    EXPECT_EQ(gfc::engine::formatValue(value(food, "P").type, value(food, "P").value, workspace.catalog), "[L1 6 kW, L2 5 kW, L3 2 kW]");
+    EXPECT_FALSE((evaluation->find("nope")).has_value());
+}
+
+TEST(Engine, ReportsFailedChecksAfterAnEdit)
+{
+    const auto workspace = festival();
+    const auto overloaded =
+        gfc::model::setParameter(workspace.catalog, workspace.flows.front().second, "coffee", { .name = "P", .text = "8 kW" });
+    ASSERT_TRUE(overloaded.has_value());
+    const auto evaluation = gfc::engine::evaluate(workspace.catalog, *overloaded);
+    const gfc::engine::NodeResult food = evaluation->find("food").value();
+    EXPECT_FALSE(food.checks.at(0).passed);
+    EXPECT_EQ(food.checks.at(0).severity, gfc::core::Severity::ERROR);
+    EXPECT_EQ(food.checks.at(0).message, "phase current 52.09 A exceeds the rating of 32 A");
+}
+
+constexpr std::string_view LIBRARY = R"({
+  "format": "gfc.library/1",
+  "library": { "id": "t", "version": "1" },
+  "pin_types": [ { "id": "num", "fields": [ { "name": "v", "kind": "power" } ] } ],
+  "node_types": [
+    { "id": "src", "parameters": [ { "name": "P", "kind": "power", "default": "1 W" } ],
+      "pins": [ { "name": "out", "direction": "output", "type": "num" } ], "outputs": { "out.v": "P" } },
+    { "id": "bad_out", "pins": [ { "name": "out", "direction": "output", "type": "num" } ], "outputs": { "out.v": "1 W / 0" } },
+    { "id": "sink",
+      "pins": [ { "name": "in", "direction": "input", "type": "num" } ],
+      "values": [ { "name": "ratio", "formula": "in.v / 1 W" } ],
+      "checks": [ { "condition": "ratio < 0", "severity": "info", "message": "{ratio} {1 / 0} {ratio < 0}" },
+                  { "condition": "1 / 0 > 1", "message": "never" } ] }
+  ]
+})";
+
+TEST(Engine, ReportsEvaluationErrorsPerNode)
+{
+    const auto document = gfc::io::json::Json::parse(LIBRARY, "t");
+    const auto catalog = gfc::model::addLibrary(gfc::model::Catalog{}, *document, "t");
+    ASSERT_TRUE(catalog.has_value());
+
+    gfc::model::Flow flow;
+    for (const auto & [id, type] : {
+             std::pair{ "s", "src" },
+             { "b", "bad_out" },
+             { "k", "sink" },
+             { "k2", "sink" },
+             { "lonely", "sink" },
+         })
+    {
+        flow = *gfc::model::addNode(*catalog, flow, { .id = id, .type = type, .label = {}, .parameters = {} });
+    }
+    flow = *gfc::model::connect(*catalog,
+                                flow,
+                                {
+                                    .from = { .node = "s", .pin = "out", .index = 0 },
+                                    .to = { .node = "k", .pin = "in", .index = 0 },
+                                });
+    flow = *gfc::model::connect(*catalog,
+                                flow,
+                                {
+                                    .from = { .node = "b", .pin = "out", .index = 0 },
+                                    .to = { .node = "k2", .pin = "in", .index = 0 },
+                                });
+    flow.nodes.push_back({ .id = "ghost", .type = "vanished", .label = {}, .parameters = {} });
+
+    const auto evaluation = gfc::engine::evaluate(*catalog, flow);
+    ASSERT_TRUE(evaluation.has_value());
+
+    const gfc::engine::NodeResult sink = evaluation->find("k").value();
+    EXPECT_FALSE(sink.complete());
+    ASSERT_EQ(sink.checks.size(), 1U);
+    EXPECT_FALSE(sink.checks.front().passed);
+    EXPECT_EQ(sink.checks.front().message, "1 ? false");
+    EXPECT_EQ(sink.diagnostics.front().message, "check '1 / 0 > 1': division by zero");
+
+    EXPECT_EQ(evaluation->find("b")->diagnostics.front().message, "out.v: division by zero");
+    EXPECT_EQ(evaluation->find("k2")->diagnostics.front().message, "ratio: 'in.v' has no value");
+    EXPECT_EQ(evaluation->find("lonely")->diagnostics.front().message, "ratio: 'in.v' has no value");
+    EXPECT_EQ(evaluation->find("ghost")->diagnostics.front().message, "unknown node type 'vanished'");
+
+    flow.links.push_back({
+        .from = { .node = "k", .pin = "in", .index = 0 },
+        .to = { .node = "s", .pin = "out", .index = 0 },
+    });
+    EXPECT_EQ(gfc::engine::evaluate(*catalog, flow).error(), "the links contain a cycle");
+}
+
+TEST(Engine, FormatsValues)
+{
+    const gfc::model::Catalog catalog;
+    EXPECT_EQ(gfc::engine::formatValue(gfc::expr::booleanType(), { { 1.0 } }, catalog), "true");
+    EXPECT_EQ(gfc::engine::formatValue(gfc::expr::booleanType(), { {} }, catalog), "?");
+    gfc::expr::Type vector = gfc::expr::booleanType();
+    vector.index_set = "unknown";
+    vector.size = 2;
+    EXPECT_EQ(gfc::engine::formatValue(vector, { { 0.0, 1.0 } }, catalog), "[false, true]");
+}
+
+TEST(Engine, FormatsVectorCorners)
+{
+    gfc::model::Catalog catalog;
+    catalog.index_sets.emplace("two", std::vector<std::string>{ "A" });
+    gfc::expr::Type vector = gfc::expr::quantityType(catalog.registry, *catalog.registry.findKind("power"));
+    vector.index_set = "two";
+    vector.size = 2;
+    EXPECT_EQ(gfc::engine::formatValue(vector, { { 1.0, 2.0 } }, catalog), "[A 1 W, 2 W]");
+    EXPECT_EQ(gfc::engine::formatValue(vector, { { 1.0 } }, catalog), "1 W");
+    EXPECT_EQ(gfc::engine::formatValue(vector, { {} }, catalog), "[]");
+}
+
+} // namespace

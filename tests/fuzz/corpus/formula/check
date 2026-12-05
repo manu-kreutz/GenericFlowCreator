@@ -1,0 +1,1 @@
+max(sum(out[*].P)) - min(in.P) <= 3 kW

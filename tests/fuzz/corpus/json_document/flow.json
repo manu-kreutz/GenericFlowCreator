@@ -1,0 +1,28 @@
+{
+  "format": "gfc.flow/1",
+  "libraries": ["power.events"],
+  "nodes": [
+    { "id": "gen", "type": "supply.generator", "label": "Generator 100 kVA" },
+    { "id": "main", "type": "distributor.main_125a", "label": "Main distributor" },
+    { "id": "stage", "type": "distributor.sub_32a", "label": "Stage distributor" },
+    { "id": "sound", "type": "consumer.three_phase", "label": "Sound system", "parameters": { "P_phase": "3 kW", "cos_phi": "0.9" } },
+    { "id": "light", "type": "consumer.three_phase", "label": "Lighting", "parameters": { "P_phase": "2 kW" } },
+    { "id": "food", "type": "distributor.sub_32a", "label": "Food court distributor" },
+    { "id": "stand_a", "type": "consumer.three_phase", "label": "Food stand A", "parameters": { "P_phase": "2 kW" } },
+    { "id": "stand_b", "type": "consumer.single_phase", "label": "Food stand B", "parameters": { "P": "3 kW", "phase": "2" } },
+    { "id": "coffee", "type": "consumer.single_phase", "label": "Coffee bar", "parameters": { "P": "2.5 kW", "phase": "1" } },
+    { "id": "fridge", "type": "consumer.single_phase", "label": "Cooling trailer", "parameters": { "P": "1.5 kW", "cos_phi": "0.8", "phase": "1" } }
+  ],
+  "links": [
+    { "from": "main.supply", "to": "gen.outlets[0]" },
+    { "from": "stage.supply", "to": "main.outlets[0]" },
+    { "from": "food.supply", "to": "main.outlets[1]" },
+    { "from": "sound.supply", "to": "stage.outlets[0]" },
+    { "from": "light.supply", "to": "stage.outlets[1]" },
+    { "from": "stand_a.supply", "to": "food.outlets[0]" },
+    { "from": "stand_b.supply", "to": "food.outlets[1]" },
+    { "from": "coffee.supply", "to": "food.outlets[2]" },
+    { "from": "fridge.supply", "to": "food.outlets[3]" }
+  ],
+  "layout": {}
+}

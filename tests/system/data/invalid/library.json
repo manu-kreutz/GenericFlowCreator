@@ -1,0 +1,13 @@
+{
+  "format": "gfc.library/1",
+  "library": { "id": "broken", "version": "0.1.0" },
+  "pin_types": [ { "id": "dc", "fields": [ { "name": "P", "kind": "power" } ] } ],
+  "node_types": [
+    {
+      "id": "load",
+      "parameters": [ { "name": "P", "kind": "power", "default": "1 kW" }, { "name": "U", "kind": "voltage", "default": "230 V" } ],
+      "pins": [ { "name": "out", "direction": "output", "type": "dc" } ],
+      "outputs": { "out.P": "P + U" }
+    }
+  ]
+}
