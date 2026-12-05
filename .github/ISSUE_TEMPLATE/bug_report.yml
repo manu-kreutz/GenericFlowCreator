@@ -1,0 +1,64 @@
+name: Bug report
+description: Report a bug or unexpected behaviour.
+title: "[Bug]: "
+labels: [bug, triage]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for taking the time to report a bug. Please fill in every required field.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What went wrong?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps, commands or input files that trigger the bug.
+      placeholder: |
+        1. gfc-cli --validate examples/flow.json
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: Include error messages, log output (GFC_LOG_PATH) or stack traces.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options: [core, cli, gui, serialisation (io), build / tooling, documentation]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: GFC version
+      description: Output of `gfc-cli --version` or the commit hash.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options: [Linux x86_64, Linux ARM64, Windows x86_64, Windows ARM64, macOS x86_64, macOS ARM64, Dev container]
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context

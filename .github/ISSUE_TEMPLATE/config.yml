@@ -1,0 +1,6 @@
+# Only the issue forms below can be used (DEV-008).
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://manu-kreutz.github.io/GenericFlowCreator/
+    about: Read the documentation before opening an issue.
