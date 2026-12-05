@@ -1,0 +1,49 @@
+# Creates a GitHub release for a pushed tag vX.Y.Z with automatically generated notes that list
+# every merged PR with its author and all first-time contributors (DEV-010).
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  CPM_SOURCE_CACHE: /home/flow/.cache/cpm
+
+jobs:
+  devcontainer:
+    uses: ./.github/workflows/devcontainer.yml
+
+  release:
+    needs: devcontainer
+    runs-on: ubuntu-24.04
+    container:
+      image: ${{ needs.devcontainer.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user root
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check that the tag matches the CMake project version
+        run: |
+          version="$(sed -n 's/^ *VERSION \([0-9.]*\)$/\1/p' CMakeLists.txt | head -1)"
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match the project version ${version} in CMakeLists.txt"
+            exit 1
+          fi
+
+      - name: Build, test and package (Linux x86_64)
+        run: |
+          cmake --workflow --preset gcc-release
+          cmake --install build/gcc-release --prefix "gfc-${GITHUB_REF_NAME}-linux-x86_64"
+          tar -czf "gfc-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" "gfc-${GITHUB_REF_NAME}-linux-x86_64"
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          files: gfc-${{ github.ref_name }}-linux-x86_64.tar.gz

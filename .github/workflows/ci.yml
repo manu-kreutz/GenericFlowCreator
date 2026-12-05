@@ -1,0 +1,127 @@
+# Build, tests, sanitizers, coverage (Codecov), static analysis and fuzzing (PLT-006, TST-*, LNG-008).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CPM_SOURCE_CACHE: /home/flow/.cache/cpm
+
+jobs:
+  devcontainer:
+    uses: ./.github/workflows/devcontainer.yml
+
+  build-and-test:
+    name: ${{ matrix.preset }}
+    needs: devcontainer
+    runs-on: ubuntu-24.04
+    container:
+      image: ${{ needs.devcontainer.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user root --cap-add=SYS_PTRACE --security-opt seccomp=unconfined
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [gcc-debug, gcc-release, gcc-asan, gcc-tsan]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+      - name: Configure, build and test
+        run: cmake --workflow --preset ${{ matrix.preset }}
+
+  coverage:
+    needs: devcontainer
+    runs-on: ubuntu-24.04
+    container:
+      image: ${{ needs.devcontainer.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user root
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+      - name: Tests with coverage (fails below 95 % branch coverage)
+        run: cmake --workflow --preset gcc-coverage
+      - uses: codecov/codecov-action@v7
+        if: ${{ !cancelled() }}
+        with:
+          files: build/gcc-coverage/coverage/cobertura.xml
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-report
+          path: build/gcc-coverage/coverage/
+
+  lint:
+    needs: devcontainer
+    runs-on: ubuntu-24.04
+    container:
+      image: ${{ needs.devcontainer.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user root
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+      - name: pre-commit checks
+        run: |
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+          SKIP=build-and-test,clang-tidy pre-commit run --all-files --show-diff-on-failure --hook-stage pre-commit
+      - name: Build (compile database and module BMIs for clang-tidy)
+        run: |
+          cmake --preset gcc-debug
+          cmake --build --preset gcc-debug
+      - name: clang-tidy
+        run: cmake --build build/gcc-debug --target tidy
+
+  fuzz:
+    needs: devcontainer
+    runs-on: ubuntu-24.04
+    container:
+      image: ${{ needs.devcontainer.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user root
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+      - name: Build AFL++ fuzz targets
+        run: cmake --workflow --preset gcc-fuzz
+      - name: Fuzz every target for 60 s
+        run: tools/fuzz.sh build/gcc-fuzz 60
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: fuzz-findings
+          path: build/gcc-fuzz/fuzz-findings/
