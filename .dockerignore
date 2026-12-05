@@ -1,0 +1,3 @@
+# Only files the dev container image needs are sent to the Docker daemon.
+*
+!docs/requirements.txt
