@@ -1,0 +1,61 @@
+# Pre-commit checks (requirements DEV-004, DEV-005). Installed automatically by the dev container.
+# Run manually: pre-commit run --all-files
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
+default_stages: [pre-commit]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-added-large-files
+        args: [--maxkb=512]
+      - id: check-yaml
+      - id: check-json
+      - id: check-executables-have-shebangs
+      - id: detect-private-key
+
+  # Local hooks use the exact tool versions of the dev container.
+  - repo: local
+    hooks:
+      - id: clang-format
+        name: clang-format
+        entry: clang-format -i --style=file
+        language: system
+        files: \.(c|cc|cpp|cxx|h|hh|hpp|hxx|cppm|ixx)(\.in)?$
+      - id: cmake-format
+        name: cmake-format
+        entry: cmake-format -i
+        language: system
+        files: (CMakeLists\.txt|\.cmake)$
+      - id: actionlint
+        name: actionlint (GitHub workflows)
+        entry: actionlint
+        language: system
+        files: ^\.github/workflows/.*\.ya?ml$
+      - id: build-and-test
+        name: build and test (gcc-debug workflow)
+        entry: cmake --workflow --preset gcc-debug
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      - id: clang-tidy
+        name: clang-tidy (via clangd, needs the gcc-debug build)
+        entry: tools/clang-tidy.sh
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+
+  - repo: https://github.com/compilerla/conventional-pre-commit
+    rev: v4.5.0
+    hooks:
+      - id: conventional-pre-commit
+        stages: [commit-msg]
+        args: [--strict, --force-scope, feat, fix, docs, test, refactor, build, ci, chore, perf, style, revert]
