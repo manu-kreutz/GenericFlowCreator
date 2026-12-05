@@ -13,6 +13,12 @@ and verified against a compile-time type system built on `mp-units <https://gith
 
       Dev container, build presets, tests and tooling.
 
+   .. grid-item-card:: Architecture
+      :link: architecture
+      :link-type: doc
+
+      Concepts, modules, the units design, JSON formats and formulas.
+
    .. grid-item-card:: Requirements
       :link: requirements
       :link-type: doc
@@ -36,6 +42,7 @@ and verified against a compile-time type system built on `mp-units <https://gith
    :hidden:
 
    getting_started
+   architecture
    requirements
    contributing
    api/index

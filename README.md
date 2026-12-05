@@ -8,7 +8,7 @@
 Generic node based tool for whatever needs. Flows of typed, unit-aware nodes defined in data files (JSON first, other formats pluggable) and
 verified against a compile-time type system built on [mp-units](https://github.com/mpusz/mp-units).
 
-The global requirements are defined in [requirements.md](requirements.md).
+The global requirements are defined in [requirements.md](docs/requirements.md), the architecture in [architecture.md](docs/architecture.md).
 Documentation: <https://manu-kreutz.github.io/GenericFlowCreator/> · Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Getting started
