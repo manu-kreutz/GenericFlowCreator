@@ -1,0 +1,35 @@
+# clangd configuration (DEV-003).
+# The compile database is produced by GCC (decision D-1); remove the GCC-only flags clangd does not understand.
+CompileFlags:
+  Remove:
+    - -fmodules-ts
+    - -fmodule-mapper=*
+    - -fdeps-format=*
+    - -fcontracts
+    - -fcontract-evaluation-semantic=*
+    - -fprofile-abs-path
+    - -fprofile-update=*
+    - -fstack-clash-protection
+    - -Wformat-overflow=*
+    - -Wformat-truncation=*
+    - -Wformat-signedness
+    - -Wimplicit-fallthrough=*
+    - -Wduplicated-cond
+    - -Wduplicated-branches
+    - -Wlogical-op
+    - -Wuseless-cast
+    - -Wstrict-null-sentinel
+    - -Warith-conversion
+    - -Wcast-align=strict
+    - -Wtrampolines
+    - -Wstack-usage=*
+    - -Wtrivial-auto-var-init
+    - -Wctad-maybe-unsupported
+    - -Wredundant-tags
+    - -Wcomma-subscript
+    - -Wvolatile
+    - -Wdeprecated-copy-dtor
+    - -Werror
+Diagnostics:
+  UnusedIncludes: Strict
+  MissingIncludes: None

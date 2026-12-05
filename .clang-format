@@ -117,6 +117,6 @@ SpacesInConditionalStatement: false # spaces will be inserted around if/for/swit
 SpacesInContainerLiterals: true # spaces are inserted inside container literals (e.g. ObjC and Javascript array and dict literals)
 SpacesInParentheses: false # spaces will be inserted after ( and before )
 SpacesInSquareBrackets: false # spaces will be inserted after [ and before ]. Lambdas without arguments or unspecified size array declarations will not be affected
-Standard: c++23 # parse and format C++ constructs compatible with this standard
+Standard: Latest # parse and format C++ constructs of the latest standard (C++26)
 TabWidth: 4 # number of columns used for tab stops
 UseTab: Never # way to use tab characters in the resulting file

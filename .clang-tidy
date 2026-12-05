@@ -14,21 +14,24 @@ Checks: >
   portability-*,
   cert-*,
   hicpp-*,
-  misc-*
-WarningsAsErrors: true
+  misc-*,
+  concurrency-*,
+  clang-analyzer-*,
+  -modernize-use-trailing-return-type,
+  -readability-identifier-length,
+  -hicpp-uppercase-literal-suffix,
+  -readability-uppercase-literal-suffix
+WarningsAsErrors: '*'
 HeaderFilterRegex: '.*'
-AnalyzeTemporaryDtors: false
 FormatStyle: 'file'
 # https://clang.llvm.org/extra/clang-tidy/checks/readability/identifier-naming.html
 CheckOptions:
-  - key:      llvm-namespace-comment.ShortNamespaceLines
-    value:    '10'
-  - key:      llvm-namespace-comment.SpacesBeforeComments
-    value:    '2'
+  - key:      bugprone-unused-return-value.AllowCastToVoid
+    value:    true
   - key:      readability-braces-around-statements.ShortStatementLines
     value:    '2'
   - key:      readability-function-cognitive-complexity.Threshold
-    value:    '500'
+    value:    '25'
   # type names
   - key:      readability-identifier-naming.ClassCase
     value:    CamelCase
