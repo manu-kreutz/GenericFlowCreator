@@ -1,0 +1,267 @@
+{
+    "version": 8,
+    "cmakeMinimumRequired": {
+        "major": 4,
+        "minor": 5,
+        "patch": 0
+    },
+    "configurePresets": [
+        {
+            "name": "base",
+            "hidden": true,
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "installDir": "${sourceDir}/install/${presetName}",
+            "cacheVariables": {
+                "CMAKE_CXX_COMPILER": "g++",
+                "CMAKE_COLOR_DIAGNOSTICS": "ON"
+            }
+        },
+        {
+            "name": "gcc-debug",
+            "displayName": "GCC Debug",
+            "inherits": "base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug"
+            }
+        },
+        {
+            "name": "gcc-release",
+            "displayName": "GCC Release",
+            "inherits": "base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "GFC_BUILD_TESTS": "ON"
+            }
+        },
+        {
+            "name": "gcc-coverage",
+            "displayName": "GCC Coverage (TST-002)",
+            "inherits": "base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "GFC_ENABLE_COVERAGE": "ON",
+                "GFC_BUILD_GUI": "OFF"
+            }
+        },
+        {
+            "name": "gcc-asan",
+            "displayName": "GCC Address + UB Sanitizer (LNG-009)",
+            "inherits": "base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "GFC_SANITIZERS": "address;undefined"
+            }
+        },
+        {
+            "name": "gcc-tsan",
+            "displayName": "GCC Thread Sanitizer (LNG-009)",
+            "inherits": "base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "GFC_SANITIZERS": "thread"
+            }
+        },
+        {
+            "name": "gcc-fuzz",
+            "displayName": "GCC + AFL++ fuzz targets (TST-004)",
+            "inherits": "base",
+            "cacheVariables": {
+                "CMAKE_CXX_COMPILER": "afl-g++-fast",
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "GFC_FUZZ": "ON",
+                "GFC_SANITIZERS": "address;undefined",
+                "GFC_BUILD_GUI": "OFF"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "gcc-debug",
+            "configurePreset": "gcc-debug"
+        },
+        {
+            "name": "gcc-release",
+            "configurePreset": "gcc-release"
+        },
+        {
+            "name": "gcc-coverage",
+            "configurePreset": "gcc-coverage"
+        },
+        {
+            "name": "gcc-asan",
+            "configurePreset": "gcc-asan"
+        },
+        {
+            "name": "gcc-tsan",
+            "configurePreset": "gcc-tsan"
+        },
+        {
+            "name": "gcc-fuzz",
+            "configurePreset": "gcc-fuzz"
+        },
+        {
+            "name": "gcc-coverage-report",
+            "configurePreset": "gcc-coverage",
+            "targets": [
+                "coverage"
+            ]
+        },
+        {
+            "name": "docs",
+            "configurePreset": "gcc-debug",
+            "targets": [
+                "docs"
+            ]
+        }
+    ],
+    "testPresets": [
+        {
+            "name": "base",
+            "hidden": true,
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "noTestsAction": "error",
+                "stopOnFailure": false
+            }
+        },
+        {
+            "name": "gcc-debug",
+            "inherits": "base",
+            "configurePreset": "gcc-debug"
+        },
+        {
+            "name": "gcc-release",
+            "inherits": "base",
+            "configurePreset": "gcc-release"
+        },
+        {
+            "name": "gcc-coverage",
+            "inherits": "base",
+            "configurePreset": "gcc-coverage"
+        },
+        {
+            "name": "gcc-asan",
+            "inherits": "base",
+            "configurePreset": "gcc-asan",
+            "environment": {
+                "ASAN_OPTIONS": "detect_leaks=1:strict_string_checks=1:detect_stack_use_after_return=1",
+                "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"
+            }
+        },
+        {
+            "name": "gcc-tsan",
+            "inherits": "base",
+            "configurePreset": "gcc-tsan",
+            "environment": {
+                "TSAN_OPTIONS": "halt_on_error=1"
+            }
+        }
+    ],
+    "workflowPresets": [
+        {
+            "name": "gcc-debug",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "gcc-debug"
+                },
+                {
+                    "type": "build",
+                    "name": "gcc-debug"
+                },
+                {
+                    "type": "test",
+                    "name": "gcc-debug"
+                }
+            ]
+        },
+        {
+            "name": "gcc-release",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "gcc-release"
+                },
+                {
+                    "type": "build",
+                    "name": "gcc-release"
+                },
+                {
+                    "type": "test",
+                    "name": "gcc-release"
+                }
+            ]
+        },
+        {
+            "name": "gcc-coverage",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "gcc-coverage"
+                },
+                {
+                    "type": "build",
+                    "name": "gcc-coverage"
+                },
+                {
+                    "type": "test",
+                    "name": "gcc-coverage"
+                },
+                {
+                    "type": "build",
+                    "name": "gcc-coverage-report"
+                }
+            ]
+        },
+        {
+            "name": "gcc-asan",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "gcc-asan"
+                },
+                {
+                    "type": "build",
+                    "name": "gcc-asan"
+                },
+                {
+                    "type": "test",
+                    "name": "gcc-asan"
+                }
+            ]
+        },
+        {
+            "name": "gcc-tsan",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "gcc-tsan"
+                },
+                {
+                    "type": "build",
+                    "name": "gcc-tsan"
+                },
+                {
+                    "type": "test",
+                    "name": "gcc-tsan"
+                }
+            ]
+        },
+        {
+            "name": "gcc-fuzz",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "gcc-fuzz"
+                },
+                {
+                    "type": "build",
+                    "name": "gcc-fuzz"
+                }
+            ]
+        }
+    ]
+}
