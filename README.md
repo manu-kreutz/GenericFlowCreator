@@ -19,10 +19,13 @@ Everything runs inside the **dev container**. The host only needs Docker and VS 
 1. Open the repository in VS Code → *Reopen in Container*.
    The image contains GCC 16, CMake 4.5, Ninja, clangd/clang-tidy/clang-format 23, gdb, gcovr,
    pre-commit, actionlint, Doxygen 1.18 + Sphinx, AFL++ and the Vulkan/GLFW development packages. The pre-commit hooks are installed automatically.
-2. Build and test with a workflow preset (in the container terminal):
+2. Build and test with a CMake preset (in the container terminal). Everything is driven by
+   [CMakePresets.json](CMakePresets.json); every build lands in `build/<preset>`.
+
+### Workflow presets (configure + build + test in one command)
 
 ```bash
-cmake --workflow --preset gcc-debug     # configure + build + test   (or: ./build.sh gcc-debug)
+cmake --workflow --preset gcc-debug
 ```
 
 | Workflow preset | Purpose |
@@ -32,13 +35,28 @@ cmake --workflow --preset gcc-debug     # configure + build + test   (or: ./buil
 | `gcc-coverage`  | Tests + gcovr report, fails below 95 % branch coverage (`build/gcc-coverage/coverage/index.html`) |
 | `gcc-asan`      | AddressSanitizer + UndefinedBehaviorSanitizer |
 | `gcc-tsan`      | ThreadSanitizer |
-| `gcc-fuzz`      | AFL++ instrumented fuzz targets (`tools/fuzz.sh build/gcc-fuzz 60`) |
+| `gcc-fuzz`      | AFL++ instrumented fuzz targets (configure + build only, run them with `tools/fuzz.sh build/gcc-fuzz 60`) |
 
-Further targets (after `gcc-debug` was built):
+### Individual steps
+
+The workflow presets above are also available as configure, build and test presets with the same names,
+for example to rebuild and retest after a change without configuring again:
+
+```bash
+cmake --preset gcc-debug          # configure
+cmake --build --preset gcc-debug  # build
+ctest --preset gcc-debug          # test (no test preset for gcc-fuzz)
+```
+
+| Build preset          | Purpose |
+|-----------------------|---------|
+| `docs`                | Doxygen + Sphinx documentation → `build/gcc-debug/docs/html` (needs `gcc-debug` configured) |
+| `gcc-coverage-report` | Regenerates the coverage report only (needs `gcc-coverage` built and tested) |
+
+### Further checks
 
 ```bash
 cmake --build build/gcc-debug --target tidy   # clang-tidy on all sources (runs through clangd, supports modules)
-cmake --build --preset docs                   # Doxygen + Sphinx documentation -> build/gcc-debug/docs/html
 pre-commit run --all-files                    # all pre-commit checks
 ```
 
