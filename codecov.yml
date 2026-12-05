@@ -1,0 +1,26 @@
+# Codecov configuration (TST-002). The hard 95 % branch gate is enforced by the gcc-coverage preset;
+# Codecov adds the report, the PR comment and the project/patch status checks.
+codecov:
+  require_ci_to_pass: true
+
+coverage:
+  precision: 2
+  round: down
+  range: "80...100"
+  status:
+    project:
+      default:
+        target: 95%
+        threshold: 0.5%
+    patch:
+      default:
+        target: 95%
+
+ignore:
+  - "tests/**"
+  - "build/**"
+
+comment:
+  layout: "header, diff, files"
+  behavior: default
+  require_changes: false
