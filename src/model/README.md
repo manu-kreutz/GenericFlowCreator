@@ -1,0 +1,47 @@
+# gfc.model
+
+The domain model as plain values: libraries with pin types and node types (`Catalog`), flows with
+nodes and links (`Flow`), and the edit operations that turn one flow into the next. Decoders read
+`data::Value` trees, reject unknown members and collect every error with its location. Loading a
+flow uses the same edit operations as interactive editing, so a loaded flow obeys the same rules.
+
+| Partition | Purpose |
+|-----------|---------|
+| `:definitions` | `PinType`, `Parameter`, `PinDeclaration`, `NodeType`, `Library`, `Catalog` |
+| `:flow` | `Node`, `PinRef`, `Link`, `Flow` |
+| `:edit` | `addNode`, `removeNode`, `setParameter`, `connect`, `disconnect`, `evaluationOrder` |
+| `:reader` | `ObjectReader`: typed member access with collected diagnostics |
+| `:library_io` | `addLibrary`: decodes `gfc.library/1` and compiles every formula |
+| `:flow_io` | `decodeFlow`, `encodeFlow` for `gfc.flow/1` |
+
+## Component diagram
+
+```mermaid
+flowchart TB
+    subgraph model["gfc.model (gfc_model)"]
+        definitions[":definitions"]
+        flow[":flow"]
+        edit[":edit"]
+        reader[":reader"]
+        libio[":library_io"]
+        flowio[":flow_io"]
+        edit --> definitions & flow
+        libio --> reader & definitions
+        flowio --> reader & edit
+    end
+    model --> expr["gfc.expr"] & data["gfc.data"]
+    engine["gfc.engine · gfc.app"] --> model
+```
+
+## Flow diagram
+
+```mermaid
+flowchart TB
+    lib[/"data::Value (library)"/] -- "addLibrary(Catalog, doc)" --> catalog["Catalog"]
+    lib -- "errors" --> diag["Diagnostics<br/>file:/pointer:column"]
+    doc[/"data::Value (flow)"/] -- "decodeFlow(Catalog, doc)" --> flow["Flow"]
+    catalog --> flow
+    flow -- "addNode · connect · setParameter" --> next["new Flow"]
+    next -- "refused" --> reason["reason (string)"]
+    next -- "encodeFlow" --> out[/"data::Value"/]
+```
