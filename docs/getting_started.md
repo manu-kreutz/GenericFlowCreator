@@ -14,8 +14,8 @@ cmake --workflow --preset gcc-debug
 |-----------------|---------|
 | `gcc-debug`     | Debug build, all tests |
 | `gcc-release`   | Optimised, hardened build, all tests |
-| `gcc-coverage`  | Tests + gcovr report, fails below 95 % branch coverage |
-| `gcc-asan`      | AddressSanitizer + UndefinedBehaviorSanitizer |
+| `gcc-coverage`  | Tests + gcovr report, fails below 94 % branch coverage (goal: 95 %) |
+| `gcc-asan-ubsan`      | AddressSanitizer + UndefinedBehaviorSanitizer |
 | `gcc-tsan`      | ThreadSanitizer |
 | `gcc-fuzz`      | AFL++ instrumented fuzz targets |
 
@@ -25,5 +25,7 @@ cmake --workflow --preset gcc-debug
 cmake --build build/gcc-debug --target tidy   # clang-tidy (through clangd, supports modules)
 cmake --build --preset docs                   # this documentation -> build/gcc-debug/docs/html
 tools/fuzz.sh build/gcc-fuzz 60               # run every fuzz target for 60 s
+tools/check_format.sh [--fix]                 # check (or apply) clang-format and cmake-format
+tools/check_docs.py src tests                 # check the function documentation (DOC-002)
 pre-commit run --all-files                    # all pre-commit checks
 ```

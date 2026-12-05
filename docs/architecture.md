@@ -1,358 +1,374 @@
 # GenericFlowCreator (GFC) – Architecture
 
-> **Status:** Draft v0.1 · Traces to [requirements.md](requirements.md) (Draft v0.5).
-> Decisions marked **(ADR)** get their own record under `docs/adr/` (DOC-004) once accepted.
+> **Status:** Draft v0.3 · Traces to [requirements.md](requirements.md) (Draft v0.6).
+> Describes the code as it is; change this document together with the code. All diagrams are
+> [Mermaid](https://mermaid.js.org) (DOC-007); they render on GitHub and in the Sphinx documentation.
 
 ## 1. Goal and first use case
 
-GFC lets users assemble **flows** out of **nodes** whose pins carry physical quantities. Node types are
-not compiled into the application: they are described in JSON files and collected into **libraries**.
-The application checks every connection for physical compatibility and evaluates formulas that are
+GFC lets users assemble **flows** from **nodes** whose pins carry physical quantities. Node types
+are not compiled into the application. They are described in JSON files and collected into
+**libraries**. GFC checks every connection for physical compatibility and evaluates formulas that are
 also defined in JSON, so problems become visible while the flow is being built (GEN-001…003).
 
-The first use case is the **power plan of a festival**:
+The first use case is the **power plan of a festival** ([examples/power](https://github.com/manu-kreutz/GenericFlowCreator/tree/main/examples/power)):
 
-```
- Generator 250 kVA ── Main distributor 125 A ──┬── Sub-distributor 63 A (stage) ──┬── Sound system  3 × 6 kW
-                                               │                                   └── Lighting      3 × 4 kW
-                                               └── Sub-distributor 32 A (food) ──┬── Food stand A  3 × 2 kW
-                                                                                  ├── Food stand B  1 × 3 kW (L2)
-                                                                                  └── Coffee bar    1 × 2.5 kW (L1)
-```
-
-The user drags consumers, distributors, cables and supplies from the library onto the canvas and
-connects them. GFC then shows on every node and on the supply:
-
-- the load per phase (L1/L2/L3), the current per phase and the apparent power,
-- whether a breaker, socket, cable or generator is overloaded,
-- the phase imbalance, i.e. whether one phase carries too many consumers,
-- later, optionally: voltage drop over cable length, simultaneity factors, energy per day.
-
-Nothing in this list is specific to electricity. The same engine shall later serve water supply,
-data networks or any other domain that can be described as typed nodes with formulas.
-
-## 2. Concepts
-
-| Term | Meaning | Defined in |
-|------|---------|------------|
-| **Base dimension** | One of the SI base dimensions (length, mass, time, current, temperature, amount, luminous intensity). Fixed. | C++ (`gfc.core:units`) |
-| **Quantity kind** | A physical meaning with a dimension, e.g. `voltage`, `active_power`, `apparent_power`. Two kinds can share a dimension (W and VA are both kg·m²·s⁻³) and still must not be mixed. | C++ catalogue, JSON may add derived kinds |
-| **Unit** | A named scale of a quantity kind, e.g. `V`, `kW`, `kVA`, `mm²`. | C++ catalogue, JSON may add scaled units |
-| **Pin type** | A named record of quantity fields that travels over a link, e.g. `ac3_demand` = active power and power factor per phase. Pin types carry a *connector* tag (e.g. `CEE-32A-5p`) for mechanical compatibility. | JSON (library) |
-| **Node type** | A template: parameters, pins, formulas and checks. Example: *food stand*, *sub-distributor 32 A*. | JSON (library) |
-| **Library** | A versioned set of pin types, node types and unit extensions, e.g. `power.events`. | directory of JSON files |
-| **Node** | An instance of a node type in a flow, with concrete parameter values. | flow file |
-| **Link** | A connection from an output pin to an input pin. | flow file |
-| **Flow** | The document the user edits and saves: nodes, links, layout, referenced libraries. | flow file (JSON) |
-| **Diagnostic** | A located error, warning or info produced while loading, connecting or evaluating. | runtime |
-
-## 3. Modules and dependencies
-
-The module split follows ARC-001…008. `core` knows neither JSON nor ImGui.
-
-```
- gfc_gui (ImGui, GLFW, Vulkan)      gfc_cli                gfc_tests
-        │                              │                       │
-        └──────────────┬───────────────┴───────────────────────┘
-                       ▼
-             gfc_io_json (gfc.io.json)        ← translates JSON ⇄ core model, nothing else (ARC-008)
-                       ▼
- gfc_core (gfc.core)
-   :units      dimensions, quantity kinds, units, runtime Quantity, registry
-   :model      PinType, NodeType, Library, Flow, Node, Link (plain value types)
-   :expr       formula parser, dimension inference, evaluator
-   :validate   loading checks (UNT-003), connection checks (UNT-004)
-   :engine     evaluation order, incremental re-evaluation, results + diagnostics
-   :logger, :environment, :strong_type, :timestamp, :build_info   (exist today)
+```mermaid
+flowchart RL
+    sound["Sound system<br/>3 × 3 kW"] --> stage["Stage distributor<br/>32 A"]
+    light["Lighting<br/>3 × 2 kW"] --> stage
+    standA["Food stand A<br/>3 × 2 kW"] --> food["Food court<br/>32 A"]
+    standB["Food stand B<br/>3 kW on L2"] --> food
+    coffee["Coffee bar<br/>2.5 kW on L1"] --> food
+    cooling["Cooling<br/>1.5 kW on L1"] --> food
+    stage --> main["Main distributor<br/>125 A"]
+    food --> main
+    main --> gen["Generator<br/>100 kVA"]
 ```
 
-Domain knowledge (electricity, phases, CEE connectors) lives **only in JSON libraries**, never in C++.
-If a domain ever needs an algorithm that formulas cannot express (e.g. a meshed-network solver), it is
-added as a *function* that formulas can call (§6.3), not as special-cased node types.
+Arrows show the **data flow**: every consumer publishes its demand, and each distributor and the
+generator add up what arrives at their outlets. `gfc-cli evaluate examples` prints the load per
+phase, the current per phase, the generator load and every failed check. Here it reports the phase
+imbalance of the food court as a warning.
 
-## 4. Units: compile-time catalogue, runtime values
+Nothing in the C++ code knows about electricity. Phases, connectors, ratings and the rules all live in
+the library `power.events.json`. Other domains (water, data networks, …) get their own libraries.
 
-### 4.1 The problem
+## 2. Design principles
 
-mp-units checks dimensions **at compile time**: `quantity<si::volt>` and `quantity<si::ampere>` are
-different C++ types. A JSON file is read **at runtime**. Its content cannot become a new C++ type.
+| Principle | How the code follows it |
+|-----------|-------------------------|
+| **Modular, one-directional dependencies** (ARC-001) | Every layer is its own CMake target and C++ module; a module only imports modules below it (§3). |
+| **Exchangeable components** (ARC-004, ARC-008) | File formats, front-ends and the unit catalogue are behind value-type interfaces (§4). |
+| **Value semantics** (ARC-007, LNG-002) | All model types are regular: copyable, comparable, no shared ownership. Edits return a new `Flow`. Polymorphism uses `std::variant`, concepts and type erasure (`data::Format`), never inheritance. |
+| **Errors are values** (LNG-006) | Fallible functions return `std::expected`. Every error carries a location (file, JSON pointer, formula column). Exceptions are only caught at the boundary to nlohmann/json. |
+| **Bulletproof input handling** (GUI-006, TST-004) | Untrusted input (files, formulas, quantity strings, command lines) never reaches a contract or an unchecked operation. It has hard limits: file size, JSON depth, formula length and nesting, dimension exponents. Parsers and evaluators of trees work without unbounded recursion. Every input path has a fuzz target. |
+| **Check early** (UNT-003) | Formulas are type-checked once, when a library is loaded. A wrong formula is reported before anyone places the node. Connections are checked when they are made. |
+| **Contracts for programming errors** (LNG-003) | `GFC_PRE`/`GFC_POST`/`GFC_ASSERT` guard internal invariants. User input is validated before it can violate one. |
+| **Ownership: values first** (LNG-011) | Values before smart pointers before raw pointers; no `new`/`delete`, no pointer or reference members. Lookups return `core::OptionalRef<T>` (`std::optional<const T&>`), a short-lived borrow like `std::string_view`. Helper objects (parser, checker, evaluator) own their inputs or receive them as parameters. The only raw pointers are at C interfaces (`std::getenv`, libFuzzer), each wrapped once. |
+| **Modern C++** (LNG-012) | Ranges, views, `std::span` and `std::string_view` instead of index loops and pointer arithmetic: `core::findFirst`, `core::indexed`, `core::prefixLength`, `core::parseNumber`. |
+| **Self-explaining code, complete API docs** (LNG-013, DOC-002) | Descriptive names instead of comments in function bodies. Every function, type and member, private ones included, has Doxygen documentation with `@param[in]`/`[out]`/`[in,out]`; the docs build fails otherwise. |
 
-### 4.2 What works: a compiled-in catalogue (registry)
+## 3. Modules
 
-All quantity kinds and units that GFC knows are listed once in C++, using mp-units:
+```mermaid
+flowchart TB
+    subgraph frontends["Front-ends (replaceable, ARC-004)"]
+        cli["gfc.cli<br/>gfc-cli · composition root injects the file formats"]
+        gui["gfc_gui<br/>GUI (planned)"]
+    end
+    app["gfc.app<br/>find · load · validate · save"]
+    engine["gfc.engine<br/>evaluate a flow in data-flow order"]
+    json["gfc.io.json<br/>JSON ⇄ data::Value"]
+    subgraph model["gfc.model"]
+        definitions[":definitions<br/>PinType · NodeType · Library · Catalog"]
+        flow[":flow<br/>Node · Link · PinRef · Flow"]
+        libio[":library_io<br/>data::Value → Catalog"]
+        flowio[":flow_io<br/>data::Value ⇄ Flow"]
+        edit[":edit<br/>Flow in → Flow out"]
+    end
+    subgraph expr["gfc.expr"]
+        syntax[":syntax<br/>lexer · parser · flat AST"]
+        types[":types<br/>Type · Scope · Value"]
+        check[":check<br/>dimension & kind inference"]
+        evaluate[":evaluate"]
+    end
+    subgraph units["gfc.units"]
+        catalogue[":catalogue<br/>kinds & units verified by mp-units"]
+        dimension[":dimension"]
+        registry[":registry<br/>runtime Registry"]
+        quantity[":quantity<br/>parse · format"]
+    end
+    data["gfc.data<br/>Value tree · Format (type erasure) · FormatSet"]
+    core["gfc.core<br/>diagnostics · lookup · text · strong types · logger · environment"]
+    mpunits[("mp-units")]
+    nlohmann[("nlohmann/json")]
 
-```cpp
-// gfc.core:units – the catalogue (sketch)
-inline constexpr auto catalogue = std::tuple{
-    kind<"voltage",        isq::voltage>        { units<"V", "kV", "mV">(si::volt) },
-    kind<"current",        isq::electric_current>{ units<"A", "kA", "mA">(si::ampere) },
-    kind<"active_power",   isq::active_power>   { units<"W", "kW", "MW">(si::watt) },
-    kind<"apparent_power", isq::apparent_power> { units<"VA", "kVA">(si::volt * si::ampere) },
-    kind<"length",         isq::length>         { units<"m", "km">(si::metre) },
-    kind<"area",           isq::area>           { units<"mm2", "m2">(square(si::metre)) },
-    // … extended by adding a line and recompiling
-};
+    cli --> app & engine & json
+    gui -.-> app & engine
+    app --> model
+    engine --> model
+    json --> data
+    json -.private.-> nlohmann
+    model --> expr & data
+    expr --> units
+    units --> core
+    data --> core
+    catalogue -.compile time.-> mpunits
 ```
 
-At compile time this catalogue is turned into a **runtime registry**: for every kind its name, its
-dimension as exponents of the base dimensions and its parent kind; for every unit its symbol and its
-exact scale factor relative to the SI unit. mp-units computes all of these values, so they cannot
-disagree with the library (UNT-004, UNT-005). A unit test asserts the round trip for every entry.
+| Module (target) | Responsibility | Depends on | Third-party |
+|-----------------|----------------|------------|-------------|
+| `gfc.core` (`gfc_core`) | Foundation: `Diagnostic`/`Location`, lookups returning `OptionalRef`, number parsing on string views, `StrongType`, logger, environment, build info | – | spdlog (private) |
+| `gfc.units` (`gfc_units`) | Runtime type system of physical quantities, generated from the mp-units catalogue | core | mp-units |
+| `gfc.data` (`gfc_data`) | Format-neutral document tree and the file-format abstraction | core | – |
+| `gfc.expr` (`gfc_expr`) | Formula language: parse, check, evaluate | units | – |
+| `gfc.model` (`gfc_model`) | Definitions, flows, decoding/encoding, edit operations | expr, data | – |
+| `gfc.engine` (`gfc_engine`) | Evaluation of flows | model | – |
+| `gfc.app` (`gfc_app`) | Use cases shared by front-ends: load, validate, save | model | – |
+| `gfc.io.json` (`gfc_io_json`) | JSON format | data | nlohmann/json (private) |
+| `gfc.cli` (`gfc_cli_lib`, `gfc-cli`) | Command-line front-end | app, engine | – |
+| `gfc_gui` | GUI front-end (stub; next step) | core | ImGui, GLFW, Vulkan (planned) |
 
-When a JSON file says `"unit": "kW"`, the parser looks the symbol up in this registry. Unknown
-symbols and wrong kinds are rejected with file and JSON pointer (UNT-003).
+Only `gfc.units` exposes a third-party library (mp-units) to its users, because quantities are the
+domain (see the dependency rules in requirements §11). nlohmann/json and spdlog are private.
 
-So far this is exactly the "parser that knows all base units and maps JSON onto mp-units" idea, and
-it is the right foundation: the catalogue is the library of known physics, users only write JSON.
+## 4. Exchange points
 
-### 4.3 What does not work: one mp-units type per runtime value
+| What | Interface | Current implementation | To exchange or add |
+|------|-----------|------------------------|--------------------|
+| **File format** (ARC-008) | `data::FormatImplementation` concept, stored as `data::Format` (type-erased value) in a `data::FormatSet` | `io::json::Json` | Write a type with `name`, `extensions`, `parse`, `write`; add it to the `FormatSet` in the front-end's `main`. Nothing else changes, because validation happens on `data::Value`. |
+| **Front-end** (ARC-004) | `gfc.app` + `gfc.engine` + `gfc.model` edit operations | `gfc-cli` | A new front-end calls the same functions. Undo/redo is a list of `Flow` values. |
+| **Units and kinds** (UNT-005) | `units::Registry` | Built-in catalogue (`:catalogue`) + `kinds`/`units` sections of libraries | New unit or derived kind: JSON. New base dimension or kind with special semantics: one line in the catalogue. |
+| **Domain knowledge** | Libraries (`gfc.library/1`) | `power.events` | New JSON library; no code change. |
+| **Formula functions** | Built-in function set in `gfc.expr` | `sum min max avg abs sqrt if positions` | Add a case to `:check` and `:evaluate` (pure functions over `Value`). |
 
-The registry tells *which* type a JSON value has, but the C++ program still needs **one** type to
-store values whose kind is only known at runtime: in a node, in a link, in the result of a formula.
-The obvious attempt is `std::variant<quantity<V>, quantity<A>, quantity<W>, …>`. It fails because:
+## 5. Units: mp-units at compile time, safe runtime values
 
-- every formula operator needs a visitor over all N × N combinations, which explodes compile time;
-- results such as `U * I`, `P / U`, `I * I * R` or `P * t / (U * A)` produce types that are not in
-  the variant, and a user can always write one that is not;
-- units added by a library in JSON cannot be variant alternatives at all.
+### 5.1 Two levels
 
-### 4.4 Decision (ADR): runtime quantities, defined by mp-units
+A JSON file is read at runtime, but mp-units checks dimensions at compile time. GFC therefore uses two
+levels that are tied together:
 
-Values that cross the JSON / formula boundary use one runtime type:
-
-```cpp
-struct Dimension { std::array<std::int8_t, 7> exponent; };   // L M T I Θ N J
-struct Quantity  {
-    double   value;        // always stored in the coherent SI unit
-    KindId   kind;         // from the registry: voltage, active_power, …
-    // dimension is a property of the kind; it is checked on every operation
-};
+```mermaid
+flowchart LR
+    subgraph compile["Compile time (C++)"]
+        kindDef["KindDefinition<br/>voltage = checkedDimension&lt;isq::voltage, 2,1,-3,-1&gt;"]
+        unitDef["UnitDefinition<br/>kV = checkedFactor&lt;isq::voltage, kilo&lt;volt&gt;, volt&gt;"]
+        mp[("mp-units")]
+        mp -- "static_assert: exponents match" --> kindDef
+        mp -- "factor computed, unit must fit" --> unitDef
+    end
+    subgraph run["Runtime (definition files, formulas)"]
+        registry["units::Registry<br/>kinds · units (value type)"]
+        libs["kinds / units of libraries"]
+        quantity["units::Quantity<br/>SI value · Dimension · optional KindId"]
+        type["expr::Type<br/>category · Dimension · kind · index set"]
+    end
+    kindDef -- "Registry::builtin()" --> registry
+    unitDef -- "Registry::builtin()" --> registry
+    libs -- "addKind / addUnit" --> registry
+    registry -- "parseQuantity" --> quantity
+    registry -- "check" --> type
 ```
 
-- Arithmetic on `Quantity` combines dimensions at runtime (`×` adds exponents, `÷` subtracts, `+`/`−`
-  and comparisons require equal kinds). A mismatch is a diagnostic, not a crash.
-- Conversions to and from display units use the scale factors that mp-units produced (4.2), never
-  hand-written factors.
-- Inside C++ code where the kind *is* known at compile time (tests, built-in functions, future native
-  algorithms), values are converted into real `mp_units::quantity` types at the boundary and the
-  computation stays fully compile-time checked. `Quantity` is the strong type that crosses module
-  boundaries, so UNT-001 ("never plain doubles") still holds.
-- Formulas are type-checked **once when a library is loaded** (dimension inference, §6.2), not only
-  when they run. A wrong formula in a node type is reported before the user places the node.
+- **The catalogue is the compile-time type system.** It lists every base dimension, quantity kind and
+  unit once. Every dimension is checked with a `static_assert` against mp-units. Every conversion
+  factor is computed by mp-units. A unit that does not fit its quantity specification does not
+  compile. The runtime registry is generated from this catalogue, so it cannot disagree with mp-units
+  (UNT-001, UNT-002, UNT-004).
+- **Runtime values are safe because they carry their type.** A `Quantity` stores its value in coherent
+  SI units together with its dimension and kind. Every operation checks them: `2 kW + 3 kVA` and
+  `P + U` are rejected. The checker does this **once, when a library is loaded**: it infers the type of
+  every sub-expression, so a node type with a wrong formula never becomes usable. The evaluator then
+  only computes numbers.
+- **Why not one mp-units type per value?** A variant of all mp-units quantity types fails. Every
+  operator would need N × N cases, and results such as `P / U` or `I² · R` are types outside the
+  variant. Units added by a library could never be alternatives at all.
 
-Extending the physics therefore has two levels:
+### 5.2 Kind rules
 
-| Extension | How | Recompile? |
-|-----------|-----|-----------|
-| New unit of a known kind (`kWh`, `hp`) | JSON: symbol + factor + base unit | no |
-| New kind built from known dimensions (`energy_price`, `cable_resistance_per_length`) | JSON: name + defining expression (`ohm / m`) | no |
-| New base dimension (e.g. currency) or a kind with special mp-units semantics | C++ catalogue | yes |
+| Expression | Result |
+|------------|--------|
+| `a + b`, `a - b`, comparisons, `if` branches | same dimension required; named kinds must be equal (power ≠ apparent power) |
+| `a * b`, `a / b`, `a ^ n`, `sqrt(a)` | new dimension, **unnamed** kind; scaling by a plain number keeps the kind (`2 * P` is still power) |
+| assigning to a field, parameter or declared value | same dimension; the source kind must be unnamed or equal |
 
-### 4.5 Multi-phase and other structured values
+A single unit symbol gives a literal its kind (`2 kVA` is apparent power). Compound units give an
+unnamed quantity (`3 m/s`).
 
-Phases are not a physics concept, they are a **shape**: a field can be a vector over a named index set.
+### 5.3 Shapes
 
-```json
-{ "name": "P", "kind": "active_power", "over": "phases" }
+A value is a scalar or a vector over an **index set** declared in a library, e.g.
+`phases = [L1, L2, L3]`. Operations work element by element and broadcast scalars. `P[L2]` selects an
+element, `sum(P)` reduces a vector, and `positions(phases)` is `[1, 2, 3]`. This is how three phases
+work without any electrical code in GFC.
+
+## 6. Data flow through the system
+
+```mermaid
+flowchart TB
+    files[/"files and directories"/] --> load["app::load"]
+    load --> parse["Format::parse"] --> value["data::Value"]
+    value -- "format: gfc.library/1" --> addLibrary["model::addLibrary(Catalog, doc) → Catalog<br/>schema · units · kinds · index sets · pin types<br/>every formula parsed and checked"]
+    value -- "format: gfc.flow/1" --> decodeFlow["model::decodeFlow(Catalog, doc) → Flow<br/>addNode and connect: same rules as edits"]
+    addLibrary --> decodeFlow
+    decodeFlow --> edits["edits: addNode · connect · setParameter · removeNode<br/>(Flow → Flow)"]
+    edits --> evaluateFlow["engine::evaluate(Catalog, Flow) → Evaluation<br/>topological order · per node: values → outputs → checks"]
+    evaluateFlow --> show["front-end: print (CLI) · colour nodes (GUI)"]
+    edits --> save["app::saveFlow"]
 ```
 
-This field holds three values, `P[L1]`, `P[L2]` and `P[L3]`.
+The model is made of plain value types:
 
-Index sets (`phases = [L1, L2, L3]`) are declared in the library. Formulas can index them (`P[L2]`) and
-reduce over them (`max(P) - min(P)`). This keeps the engine free of electrical knowledge.
+```mermaid
+classDiagram
+    class Catalog {
+        Registry registry
+        map index_sets
+        vector~Library~ libraries
+        findNodeType(id) OptionalRef~NodeType~
+        findPinType(id) OptionalRef~PinType~
+    }
+    class Library {
+        string id
+        string version
+        vector~PinType~ pin_types
+        vector~NodeType~ node_types
+    }
+    class NodeType {
+        string id
+        vector~Parameter~ parameters
+        vector~PinDeclaration~ pins
+        vector~Definition~ values
+        vector~Definition~ outputs
+        vector~Check~ checks
+    }
+    class PinType {
+        string id
+        vector~Field~ fields
+    }
+    class Flow {
+        vector~string~ libraries
+        vector~Node~ nodes
+        vector~Link~ links
+        data::Value layout
+        findNode(id) OptionalRef~Node~
+    }
+    class Node {
+        string id
+        string type
+        map parameters
+    }
+    class Link {
+        PinRef from
+        PinRef to
+    }
+    Catalog *-- Library
+    Library *-- PinType
+    Library *-- NodeType
+    Flow *-- Node
+    Flow *-- Link
+    Node ..> NodeType : type id
+    Link ..> Node : pin references
+```
 
-## 5. JSON files
+`Catalog`, `Flow` and `Evaluation` are plain values. A front-end can keep old versions (undo), compare
+them, or evaluate in the background on a copy.
 
-All JSON shapes get a JSON schema (DOC-005). `gfc-cli validate` checks syntax, schema and physics
-(CLI-002). Every file carries a `"format"` version so files can be migrated later.
+## 7. Checks at three moments
 
-### 5.1 Library: pin types
+| Moment | What is checked | Result |
+|--------|-----------------|--------|
+| **Loading a library** | schema, unknown units/kinds, every formula's dimensions and kinds, every output field defined | library rejected with located errors (`file:/json/pointer:column`) |
+| **Connecting two pins** | output → input, equal pin types, matching connector tags, each pin linked at most once, no cycle | link refused with the reason |
+| **Evaluating** | the `checks` of every node (overload, imbalance, …), division by zero, unconnected inputs | node marked with failed checks or errors; the rest of the flow is still evaluated |
+
+A 32 A plug cannot be connected to a 16 A outlet: that is a type error. Five food stands on L1 is a
+rule violation that the user must be able to build and then see.
+
+## 8. File formats
+
+All documents carry a `format` tag. JSON schemas for both formats follow (DOC-005); until then the
+decoder is the reference, and it rejects unknown members. Names, values and layout follow the
+[JSON rulebook](json_rules.md) (DOC-009).
+
+### 8.1 Library (`gfc.library/1`)
 
 ```json
 {
   "format": "gfc.library/1",
-  "library": { "id": "power.events", "version": "0.1.0" },
+  "library": { "id": "power.events", "version": "0.1.0", "description": "Power distribution for events" },
   "index_sets": { "phases": ["L1", "L2", "L3"] },
-  "units": [ { "symbol": "kWh", "factor": 3600000, "of": "J" } ],
+  "kinds": [ { "name": "resistance_per_length", "unit": "ohm/m" } ],
+  "units": [ { "symbol": "ohm_per_km", "equals": "0.001 ohm/m", "kind": "resistance_per_length" } ],
   "pin_types": [
+    { "id": "ac3", "fields": [ { "name": "P", "kind": "power", "over": "phases" },
+                               { "name": "S", "kind": "apparent_power", "over": "phases" } ] }
+  ],
+  "node_types": [
     {
-      "id": "ac3",
-      "description": "Three-phase AC supply / demand, 230/400 V",
-      "fields": [
-        { "name": "P",   "kind": "active_power", "over": "phases" },
-        { "name": "cos", "kind": "dimensionless", "over": "phases" },
-        { "name": "U",   "kind": "voltage" }
-      ]
+      "id": "distributor.sub_32a",
+      "parameters": [ { "name": "I_rated", "kind": "current", "default": "32 A" },
+                      { "name": "U_phase", "kind": "voltage", "default": "230 V" } ],
+      "pins": [ { "name": "supply", "direction": "output", "type": "ac3", "connector": "cee32" },
+                { "name": "outlets", "direction": "input", "type": "ac3", "connector": "cee16", "count": 6 } ],
+      "values": [ { "name": "S", "formula": "sum(outlets[*].S)" },
+                  { "name": "I", "kind": "current", "formula": "S / U_phase" } ],
+      "outputs": { "supply.P": "sum(outlets[*].P)", "supply.S": "S" },
+      "checks": [ { "condition": "max(I) <= I_rated", "severity": "error",
+                    "message": "phase current {max(I)} exceeds the rating of {I_rated}" } ]
     }
   ]
 }
 ```
 
-### 5.2 Library: node types
+- Pin `direction` is the direction of the **data**. Each library chooses its convention; for power
+  plans the demand flows from consumers to the supply.
+- `values` are evaluated in order and may use parameters, input pin fields and earlier values.
+  `outputs` must define every field of every output pin. `checks` may also use output fields.
+- Input pin groups (`count`) are read with `pin[*].field`, which must be reduced with `sum`, `min`,
+  `max` or `avg`, or with `pin[i].field`. Unconnected pins are skipped (`sum` of nothing is 0).
 
-```json
-{
-  "id": "consumer.three_phase",
-  "title": "Three-phase consumer",
-  "parameters": [
-    { "name": "P_phase", "kind": "active_power",  "default": "2 kW" },
-    { "name": "cos_phi", "kind": "dimensionless", "default": 0.95 }
-  ],
-  "pins": [
-    { "name": "supply", "direction": "in", "type": "ac3", "connector": "CEE-16A-5p" }
-  ],
-  "outputs": {
-    "supply.P[*]":   "P_phase",
-    "supply.cos[*]": "cos_phi"
-  }
-}
-```
-
-```json
-{
-  "id": "distributor.sub_32a",
-  "title": "Sub-distributor 32 A",
-  "parameters": [
-    { "name": "I_rated",     "kind": "current",       "default": "32 A" },
-    { "name": "max_imbalance","kind": "active_power", "default": "3 kW" }
-  ],
-  "pins": [
-    { "name": "in",  "direction": "out", "type": "ac3", "connector": "CEE-32A-5p" },
-    { "name": "out", "direction": "in",  "type": "ac3", "connector": "CEE-16A-5p", "count": 6 }
-  ],
-  "outputs": {
-    "in.P[p]": "sum(out[*].P[p])",
-    "in.U":    "230 V"
-  },
-  "values": {
-    "I[p]": "in.P[p] / (in.U * avg(out[*].cos[p]))"
-  },
-  "checks": [
-    { "expr": "max(I) <= I_rated",              "severity": "error",
-      "message": "Phase current {max(I)} exceeds rating {I_rated}" },
-    { "expr": "max(in.P) - min(in.P) <= max_imbalance", "severity": "warning",
-      "message": "Phase imbalance {max(in.P) - min(in.P)}" }
-  ]
-}
-```
-
-Notes on the example:
-
-- **Demand flows upstream.** In the power domain the consumer *produces* its demand on the pin that
-  physically receives power, so pin `direction` describes the data flow, not the energy flow. A
-  library chooses its convention; the engine only needs a directed graph.
-- `out` with `"count": 6` creates six pins; `out[*]` addresses all of them, unconnected ones yield the
-  neutral element (0 W for `sum`).
-- A single-phase consumer has a parameter `phase` (`L1`/`L2`/`L3`) and writes its power into that
-  component only, so moving it to another phase is one parameter change in the GUI.
-
-### 5.3 Flow file (what the user saves)
+### 8.2 Flow (`gfc.flow/1`)
 
 ```json
 {
   "format": "gfc.flow/1",
-  "libraries": [ { "id": "power.events", "version": "^0.1" } ],
-  "nodes": [
-    { "id": "n1", "type": "supply.generator", "params": { "S_rated": "250 kVA" } },
-    { "id": "n7", "type": "consumer.three_phase", "params": { "P_phase": "2 kW" }, "label": "Food stand A" }
-  ],
-  "links": [ { "from": "n7.supply", "to": "n4.out[0]" } ],
-  "layout": { "n1": { "x": 40, "y": 120 }, "n7": { "x": 620, "y": 300 } }
+  "libraries": ["power.events"],
+  "nodes": [ { "id": "coffee", "type": "consumer.single_phase", "label": "Coffee bar",
+               "parameters": { "P": "2.5 kW", "phase": "1" } } ],
+  "links": [ { "from": "coffee.supply", "to": "food.outlets[2]" } ],
+  "layout": { }
 }
 ```
 
-- Nodes reference node types by library id and version. Only parameter values that differ from the
-  defaults are stored, so library updates propagate.
-- `layout` is GUI data. `core` keeps it opaque so the CLI can evaluate a flow without a GUI (CLI-006).
-- Results are never stored. They are recomputed when the flow is loaded.
+Only parameters that differ from the defaults are stored, in the text the user typed. `layout` belongs
+to the front-end and is kept unchanged. Results are never stored.
 
-## 6. Formulas
+### 8.3 Formula language
 
-### 6.1 Language
+Literals with units (`2 kW`, `230 V`, `0.95`, `50 %`); names (`P_phase`, `supply.P`, `outlets[*].P`,
+`outlets[2].P`); element access `P[L1]`; `+ - * /`, integer powers `^`; comparisons; `and or not`;
+functions `sum min max avg abs sqrt if positions`. Limits: 4096 characters, nesting depth 64.
 
-A small expression language, deliberately not Turing-complete:
+## 9. Robustness limits
 
-- literals with units (`2 kW`, `230 V`, `0.95`), parameters, pin fields (`in.P[L1]`), named values
-- `+ - * / ^`, comparisons, `and or not`, `if(c, a, b)`
-- reductions over index sets and pin groups: `sum`, `min`, `max`, `avg`, `count`
-- functions: `sqrt`, `abs`, …, and registered native functions (§3)
+| Input | Limit | Where |
+|-------|-------|-------|
+| File size | 16 MiB | `app::MAX_FILE_SIZE` |
+| JSON nesting | 128 levels | `io::json::MAX_DEPTH` |
+| Formula length / nesting | 4096 characters / 64 levels | `expr::MAX_FORMULA_LENGTH`, `expr::MAX_NESTING` |
+| Dimension exponents | ±32 | `units::MAX_EXPONENT` |
+| Pins per group | 1024 | library decoder |
+| Numbers | finite only; overflow, division by zero and `sqrt` of negatives are evaluation errors | `gfc.units`, `gfc.expr` |
 
-**(ADR)** GFC implements its own parser instead of embedding muparser or ExprTk: the parser must
-infer dimensions and kinds, report errors with exact source positions, and be fuzzed (TST-004).
-A recursive-descent parser for this grammar is small and has no dependency.
+Syntax trees are stored as flat arrays with children before parents. Checker and evaluator walk them
+in a loop, so even `1+1+…+1` with thousands of terms needs no recursion.
 
-### 6.2 Checking when a library is loaded
+## 10. Testing
 
-Every expression is parsed into a typed syntax tree. The checker infers the kind of each
-sub-expression from the registry and rejects, with JSON pointer and column:
+| Level | Where | What |
+|-------|-------|------|
+| Unit | `tests/unit/<module>` | every module, including all error messages of the decoders and the checker |
+| Integration | `tests/unit/engine`, `tests/unit/app` | the festival example end to end, file handling |
+| System | `tests/system` | the real `gfc-cli` on the examples and on invalid files |
+| Fuzz | `tests/fuzz` | command line, JSON, quantity strings, formulas (AFL++, corpus replayed in every build) |
+| Sanitizers | preset `gcc-asan-ubsan`, `gcc-tsan` | all tests under AddressSanitizer + UndefinedBehaviorSanitizer (abort on the first finding) and ThreadSanitizer |
 
-- `+`, `−`, comparisons between different kinds (`2 kW + 3 kVA`),
-- assignments whose kind does not match the target field,
-- references to unknown parameters, pins, fields or index names,
-- cycles between `values` of one node type.
+## 11. Roadmap
 
-### 6.3 Evaluation
-
-- The flow graph must be **acyclic** (v1). Cycles are rejected when the user tries to create the link.
-- The engine evaluates nodes in topological order, from the leaves (consumers) to the root (supply).
-- When one parameter or link changes, only the affected node and its downstream path are recomputed,
-  so the GUI updates on every edit.
-- Each node gets a result record (field values, named values, check outcomes) plus diagnostics.
-  The GUI renders them; the CLI prints them.
-
-## 7. Checks at the three moments
-
-| Moment | What is checked | Result |
-|--------|-----------------|--------|
-| **Loading a library** | schema, unknown units/kinds, formula dimensions (UNT-003) | library rejected or node type disabled, located diagnostic |
-| **Connecting two pins** | same pin type (or registered conversion), compatible connector, no cycle (UNT-004, GUI-004) | link refused, reason shown at the pin |
-| **Evaluating** | `checks` of every node: overload, imbalance, … | link allowed, node marked red/yellow, message with values |
-
-The difference matters: a 16 A plug on a 32 A socket is a *type* error and cannot be connected; five
-food stands on L1 is a *rule* violation the user must be able to build and then see.
-
-## 8. Errors
-
-- Everything fallible returns `std::expected<T, Diagnostics>` (LNG-006). Exceptions only at module
-  boundaries towards third-party code (nlohmann/json).
-- A `Diagnostic` holds severity, a source location (file + JSON pointer + column for formulas, or
-  node/pin id for runtime), a message and the values involved.
-- Invalid input never crashes the program (GUI-006). Contracts (LNG-003) guard programming errors,
-  not user input.
-
-## 9. Testing focus
-
-- `:units`: registry round trip against mp-units for every catalogue entry, dimension arithmetic.
-- `:expr`: parser and checker unit tests and a fuzz target (formula strings).
-- `:engine`: the festival flow of §1 as a golden test (expected currents, warnings).
-- `gfc.io.json`: fuzz targets for library and flow files; schema conformity of all shipped libraries.
-- System test: `gfc-cli validate` and `gfc-cli evaluate` on the shipped example libraries and flows.
-
-## 10. Roadmap
-
-1. `:units`: catalogue, registry, `Quantity`, unit parsing (`"2.5 kW"`).
-2. `:model` + `gfc.io.json`: load libraries and flows, `gfc-cli validate`.
-3. `:expr`: parser, checker, evaluator.
-4. `:engine`: evaluation and checks, `gfc-cli evaluate` printing the result tree.
-5. Library `power.events` with the festival example.
-6. GUI node editor on top of the same model.
-
-## 11. Impact on the requirements
-
-| ID | Change |
-|----|--------|
-| UNT-001 | Clarify: mp-units defines the units and is used where kinds are known at compile time; values whose kind is only known at runtime use `gfc::core::Quantity` (4.4). |
-| UNT-002 | Clarify: JSON maps to a kind in the compile-time-generated registry, not to a C++ type. |
-| UNT-004 | Unchanged in meaning: conversion factors come from mp-units, at compile time. |
-| GEN-002 | New units and derived kinds can be added in JSON without recompiling (4.4). |
-| new | Formula language and its load-time checking (§6), structured fields over index sets (4.5), the three check moments (§7). |
+1. JSON schemas for libraries and flows (DOC-005).
+2. GUI node editor on top of `gfc.app`/`gfc.model`/`gfc.engine` (§7 of the requirements).
+3. Library features: voltage drop over cable length, simultaneity factors, energy per day.
+4. Library dependencies (`requires`) and version ranges for flows.
 
 ## 12. Open points
 
 | # | Topic |
 |---|-------|
-| A-1 | Offset units (°C, °F): does the runtime `Quantity` need affine points, or are temperatures out of scope for v1? |
-| A-2 | Should pin types allow registered conversions (e.g. `ac3` → `ac1` with phase selection) or is that always a dedicated adapter node? |
-| A-3 | Library versioning: how a flow behaves when a referenced node type changes incompatibly. |
-| A-4 | Cyclic flows (feedback loops) in later domains: iterative solver or forbidden. |
-| A-5 | Whether checks may also be defined on the flow itself (e.g. "total ≤ grid connection") or only in node types. |
+| A-1 | Offset units (°C): affine quantities or out of scope? |
+| A-2 | Output pins that feed several inputs (fan-out) for domains like signals; today every pin has at most one link. |
+| A-3 | Behaviour of a flow when a referenced node type changes incompatibly (versioning). |
+| A-4 | Cyclic flows (feedback): iterative solver or forbidden (today: forbidden). |
+| A-5 | Checks defined on the flow itself (e.g. "total ≤ grid connection"). |

@@ -24,6 +24,7 @@ extensions = [
     "sphinx.ext.githubpages",
     "sphinx_copybutton",
     "sphinx_design",
+    "sphinxcontrib.mermaid",
 ]
 
 source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
@@ -31,6 +32,8 @@ root_doc = "index"
 exclude_patterns = ["_build", "Thumbs.db", ".DS_Store", "requirements.txt"]
 myst_enable_extensions = ["colon_fence", "deflist"]
 myst_heading_anchors = 3
+# Mermaid is the default for all diagrams (DOC-007): ```mermaid fences render on GitHub and in Sphinx.
+myst_fence_as_directive = ["mermaid"]
 nitpicky = False
 
 # -- Breathe (Doxygen XML) ---------------------------------------------------

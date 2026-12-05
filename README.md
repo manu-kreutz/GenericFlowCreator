@@ -28,14 +28,14 @@ Everything runs inside the **dev container**. The host only needs Docker and VS 
 cmake --workflow --preset gcc-debug
 ```
 
-| Workflow preset | Purpose |
-|-----------------|---------|
-| `gcc-debug`     | Debug build, all tests |
-| `gcc-release`   | Optimised, hardened build, all tests |
-| `gcc-coverage`  | Tests + gcovr report, fails below 95 % branch coverage (`build/gcc-coverage/coverage/index.html`) |
-| `gcc-asan`      | AddressSanitizer + UndefinedBehaviorSanitizer |
-| `gcc-tsan`      | ThreadSanitizer |
-| `gcc-fuzz`      | AFL++ instrumented fuzz targets (configure + build only, run them with `tools/fuzz.sh build/gcc-fuzz 60`) |
+| Workflow preset  | Purpose |
+|------------------|---------|
+| `gcc-debug`      | Debug build, all tests |
+| `gcc-release`    | Optimised, hardened build, all tests |
+| `gcc-coverage`   | Tests + gcovr report, fails below 94 % branch coverage (goal: 95 %) (`build/gcc-coverage/coverage/index.html`) |
+| `gcc-asan-ubsan` | All tests under AddressSanitizer + UndefinedBehaviorSanitizer; the first finding aborts the test |
+| `gcc-tsan`       | ThreadSanitizer |
+| `gcc-fuzz`       | AFL++ instrumented fuzz targets (configure + build only, run them with `tools/fuzz.sh build/gcc-fuzz 60`) |
 
 ### Individual steps
 
@@ -60,18 +60,35 @@ cmake --build build/gcc-debug --target tidy   # clang-tidy on all sources (runs 
 pre-commit run --all-files                    # all pre-commit checks
 ```
 
+## Try it
+
+```bash
+cmake --workflow --preset gcc-debug
+build/gcc-debug/src/cli/gfc-cli validate examples   # load and check the power library and the festival flow
+build/gcc-debug/src/cli/gfc-cli evaluate examples   # loads, currents and failed checks per node
+```
+
 ## Project layout
 
-```
-src/core     gfc.core module: logger, environment, strong types, build info (no GUI / format dependencies)
-src/cli      gfc-cli executable and its testable gfc.cli module
-src/gui      GUI executable (GLFW + Vulkan + Dear ImGui - next step)
-tests        GoogleTest unit tests, system tests, fuzz targets (AFL++), test support
-cmake        CMake modules: warnings, contracts, hardening, sanitizers, coverage, docs, dependencies
-tools        helper scripts (clang-tidy runner, fuzz runner)
-docs         Sphinx + Doxygen documentation sources
-.github      CI / docs / release workflows, issue and pull request templates
-```
+Every directory below has its own `README.md` with its purpose and Mermaid diagrams (DOC-008);
+[docs/architecture.md](docs/architecture.md) shows how they fit together.
+
+| Directory | Contents |
+|-----------|----------|
+| [src/core](src/core)       | `gfc.core`: diagnostics, lookups, number parsing, strong types, logger, environment, build info |
+| [src/units](src/units)     | `gfc.units`: physical quantities, compile-time catalogue verified by mp-units, runtime registry |
+| [src/data](src/data)       | `gfc.data`: format-neutral document tree and the file-format abstraction |
+| [src/io/json](src/io/json) | `gfc.io.json`: the JSON file format |
+| [src/expr](src/expr)       | `gfc.expr`: formula language – parse, check, evaluate |
+| [src/model](src/model)     | `gfc.model`: libraries, node types, flows, edit operations |
+| [src/engine](src/engine)   | `gfc.engine`: evaluation of flows |
+| [src/app](src/app)         | `gfc.app`: loading, validating and saving, shared by all front-ends |
+| [src/cli](src/cli)         | `gfc-cli` and its testable `gfc.cli` module |
+| [src/gui](src/gui)         | GUI executable (GLFW + Vulkan + Dear ImGui – next step) |
+| [examples](examples)       | libraries and flows, starting with the festival power plan |
+| [tests](tests)             | unit, system and fuzz tests |
+| [cmake](cmake)             | CMake modules: global flags, warnings, dependencies, tool targets – and the layout every CMake file follows |
+| `tools`, `docs`, `.github` | helper scripts (clang-tidy, formatting, documentation check, fuzzing), documentation sources, CI workflows |
 
 ## Conventions
 

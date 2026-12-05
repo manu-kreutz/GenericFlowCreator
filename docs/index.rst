@@ -19,6 +19,12 @@ and verified against a compile-time type system built on `mp-units <https://gith
 
       Concepts, modules, the units design, JSON formats and formulas.
 
+   .. grid-item-card:: JSON rulebook
+      :link: json_rules
+      :link-type: doc
+
+      Naming, values, formulas and layout of library and flow files.
+
    .. grid-item-card:: Requirements
       :link: requirements
       :link-type: doc
@@ -43,6 +49,7 @@ and verified against a compile-time type system built on `mp-units <https://gith
 
    getting_started
    architecture
+   json_rules
    requirements
    contributing
    api/index
