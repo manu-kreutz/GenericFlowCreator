@@ -1,24 +1,22 @@
-# This file is a bootstrap script for CPM.cmake.
-# It downloads CPM.cmake to a local directory and includes it.
+# Bootstrap for CPM.cmake (PLT-007): downloads a pinned, checksum-verified release once. The
+# download location honours the CPM_SOURCE_CACHE CMake/environment variable (set in the dev
+# container).
+set(CPM_DOWNLOAD_VERSION 0.43.2)
+set(CPM_HASH_SUM "49a3bef91ceb65bb66d57255e12d1ffd22abc2f6408fa9fe4534c544a2f232aa")
 
-# Set the cache directory for CPM.cmake
-if(NOT (CPM_SOURCE_CACHE OR (DEFINED ENV{CPM_SOURCE_CACHE} AND NOT $ENV{CPM_SOURCE_CACHE} STREQUAL "")))
-  set(CPM_SOURCE_CACHE ${CMAKE_BINARY_DIR}/cpm_packages)
-endif()
+if (CPM_SOURCE_CACHE)
+    set(CPM_DOWNLOAD_LOCATION "${CPM_SOURCE_CACHE}/cpm/CPM_${CPM_DOWNLOAD_VERSION}.cmake")
+elseif (DEFINED ENV{CPM_SOURCE_CACHE})
+    set(CPM_DOWNLOAD_LOCATION "$ENV{CPM_SOURCE_CACHE}/cpm/CPM_${CPM_DOWNLOAD_VERSION}.cmake")
+else ()
+    set(CPM_DOWNLOAD_LOCATION "${CMAKE_BINARY_DIR}/cmake/CPM_${CPM_DOWNLOAD_VERSION}.cmake")
+endif ()
 
-# Check if CPM.cmake is available and include it
-if(NOT CPM_DOWNLOADED)
-  if(EXISTS "${CPM_SOURCE_CACHE}/CPM.cmake")
-    include(${CPM_SOURCE_CACHE}/CPM.cmake)
-    set(CPM_DOWNLOADED TRUE)
-  else()
-    message(STATUS "Fetching CPM.cmake from GitHub ...")
-    # Using a release version instead of a raw file from a branch
-    file(DOWNLOAD
-      https://github.com/cpm-cmake/CPM.cmake/releases/download/v0.42.0/CPM.cmake
-      "${CPM_SOURCE_CACHE}/CPM.cmake"
-    )
-    include(${CPM_SOURCE_CACHE}/CPM.cmake)
-    set(CPM_DOWNLOADED TRUE)
-  endif()
-endif()
+get_filename_component(CPM_DOWNLOAD_LOCATION "${CPM_DOWNLOAD_LOCATION}" ABSOLUTE)
+
+file(DOWNLOAD
+     "https://github.com/cpm-cmake/CPM.cmake/releases/download/v${CPM_DOWNLOAD_VERSION}/CPM.cmake"
+     "${CPM_DOWNLOAD_LOCATION}" EXPECTED_HASH SHA256=${CPM_HASH_SUM}
+)
+
+include("${CPM_DOWNLOAD_LOCATION}")
