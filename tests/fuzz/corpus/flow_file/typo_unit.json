@@ -1,0 +1,9 @@
+{
+  "format": "gfc.flow/1",
+  "libraries": ["power.events"],
+  "nodes": [
+    { "id": "sound", "type": "consumer.three_phase", "parameters": { "P_phase": "3 kw", "cos_phi": "0,9" } },
+    { "id": "stage", "type": "distributor.sub_32a" }
+  ],
+  "links": [{ "from": "sound.supply", "to": "stage.outlets[0]" }]
+}

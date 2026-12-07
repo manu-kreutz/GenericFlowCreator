@@ -69,8 +69,13 @@ gfc_add_test(
 )
 gfc_add_test(
     gfc_units_unit_tests
-    SOURCES unit/units/units_test.cpp unit/units/mp_units_test.cpp
+    SOURCES unit/units/units_test.cpp unit/units/mp_units_test.cpp unit/units/dictionary_test.cpp
     LIBRARIES gfc::units
+)
+# The fuzzing dictionaries must list every unit and kind of the registry (TST-004).
+target_compile_definitions(
+    gfc_units_unit_tests
+    PRIVATE GFC_FUZZ_DICTIONARY_DIR="${PROJECT_SOURCE_DIR}/tests/fuzz/dictionaries"
 )
 gfc_add_test(
     gfc_data_unit_tests
