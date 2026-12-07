@@ -18,7 +18,7 @@
   <a href="https://github.com/manu-kreutz/GenericFlowCreator/actions/workflows/quality.yml"><img src="https://github.com/manu-kreutz/GenericFlowCreator/actions/workflows/quality.yml/badge.svg" alt="Quality"></a>
   <a href="https://codecov.io/gh/manu-kreutz/GenericFlowCreator"><img src="https://codecov.io/gh/manu-kreutz/GenericFlowCreator/graph/badge.svg" alt="codecov"></a>
   <a href="https://manu-kreutz.github.io/GenericFlowCreator/"><img src="https://github.com/manu-kreutz/GenericFlowCreator/actions/workflows/docs.yml/badge.svg" alt="Documentation"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/manu-kreutz/GenericFlowCreator" alt="License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/C%2B%2B-26-00599C?logo=cplusplus" alt="C++26">
 </p>
 

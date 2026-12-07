@@ -59,5 +59,22 @@ jobs:
       group: pages
       cancel-in-progress: false
     steps:
+      # Pages must be enabled once by hand (Settings > Pages > Source: GitHub Actions; a private repository
+      # needs a paid plan). Until then the deployment is skipped with a warning instead of failing main.
+      - name: Check that GitHub Pages is enabled
+        id: pages
+        uses: actions/github-script@v9
+        with:
+          script: |
+            try {
+              await github.rest.repos.getPages({ owner: context.repo.owner, repo: context.repo.repo });
+              core.setOutput('enabled', 'true');
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              core.warning('GitHub Pages is not enabled for this repository: documentation not deployed. '
+                + 'Enable it under Settings > Pages > Source: GitHub Actions.');
+              core.setOutput('enabled', 'false');
+            }
       - uses: actions/deploy-pages@v5
+        if: steps.pages.outputs.enabled == 'true'
         id: deployment

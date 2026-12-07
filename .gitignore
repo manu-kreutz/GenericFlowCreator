@@ -24,7 +24,9 @@ Thumbs.db
 *.swp
 *.swo
 
-# Core dumps of crashed processes (core_pattern "core" in the dev container)
+# Core dumps. The dev container turns them off (--ulimit=core=0 in devcontainer.json), because the WSL
+# kernel writes them as core.<pid> into the working directory. To inspect a crash, run it under gdb or
+# allow dumps for one shell with: ulimit -c unlimited
 core.[0-9]*
 
 # Release archives (tools/package.sh)
