@@ -1,0 +1,26 @@
+# gfc.app
+
+Use cases shared by all front-ends: find files in directories, read and parse them with the injected
+formats, load all libraries first and then every flow, and save flows. `gfc.app` depends on no file
+format; front-ends pass a `data::FormatSet`. Files larger than 16 MiB are rejected before reading.
+
+## Component diagram
+
+```mermaid
+flowchart TB
+    app["gfc.app (gfc_app)<br/>load · readDocument · saveFlow · Workspace"] --> model["gfc.model"] & data["gfc.data"]
+    front["gfc.cli · GUI"] -- "inject FormatSet" --> app
+```
+
+## Flow diagram
+
+```mermaid
+flowchart TB
+    paths[/"files and directories"/] -- "collectFiles (sorted)" --> files["files with a supported extension"]
+    files -- "readDocument" --> docs["Documents"]
+    docs -- "format: gfc.library/1" --> libs["addLibrary, in path order"] --> catalog["Catalog"]
+    docs -- "format: gfc.flow/1" --> flows["decodeFlow, after all libraries"]
+    catalog --> flows
+    flows --> workspace["Workspace<br/>catalog · flows · diagnostics"]
+    docs -- "other format" --> diag["diagnostic"] --> workspace
+```

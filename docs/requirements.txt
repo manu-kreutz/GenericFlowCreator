@@ -1,0 +1,8 @@
+# Sphinx documentation toolchain (DOC-001). Installed into the dev container and used by the CI.
+sphinx==9.2.0
+breathe==5.1.0
+sphinx-rtd-theme==3.1.0
+myst-parser==5.2.0
+sphinx-copybutton==0.5.2
+sphinx-design==0.8.0
+sphinxcontrib-mermaid==2.1.1

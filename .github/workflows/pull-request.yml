@@ -1,0 +1,66 @@
+# Checks the PR title (= squash commit message, DEV-005/DEV-009) and labels the PR by its type,
+# which groups it in the generated release notes (DEV-010).
+name: Pull request
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  pull-requests: write
+  issues: write
+
+jobs:
+  title:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: amannn/action-semantic-pull-request@v6
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            docs
+            test
+            refactor
+            build
+            ci
+            chore
+            perf
+            style
+            revert
+          requireScope: true
+
+      - name: Label by type
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const title = context.payload.pull_request.title;
+            const match = /^(\w+)(\([^)]+\))?(!)?:/.exec(title);
+            if (!match) return;
+            const [, type, , breaking] = match;
+            const byType = {
+              feat: 'enhancement', fix: 'bug', perf: 'performance', docs: 'documentation', test: 'tests',
+              build: 'build', ci: 'ci', chore: 'maintenance', refactor: 'maintenance', style: 'maintenance',
+              revert: 'maintenance',
+            };
+            const colors = {
+              enhancement: 'a2eeef', bug: 'd73a4a', performance: 'fbca04', documentation: '0075ca', tests: 'bfd4f2',
+              build: 'c5def5', ci: 'c5def5', maintenance: 'ededed', 'breaking-change': 'b60205',
+            };
+            const wanted = [byType[type], breaking ? 'breaking-change' : null].filter(Boolean);
+            const managed = Object.keys(colors);
+            for (const name of wanted) {
+              try {
+                await github.rest.issues.getLabel({ ...context.repo, name });
+              } catch {
+                await github.rest.issues.createLabel({ ...context.repo, name, color: colors[name] });
+              }
+            }
+            const number = context.payload.pull_request.number;
+            const current = (await github.rest.issues.listLabelsOnIssue({ ...context.repo, issue_number: number })).data.map(l => l.name);
+            for (const name of current.filter(l => managed.includes(l) && !wanted.includes(l))) {
+              await github.rest.issues.removeLabel({ ...context.repo, issue_number: number, name });
+            }
+            await github.rest.issues.addLabels({ ...context.repo, issue_number: number, labels: wanted });

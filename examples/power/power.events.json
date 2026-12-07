@@ -1,0 +1,139 @@
+{
+  "format": "gfc.library/1",
+  "library": {
+    "id": "power.events",
+    "version": "0.1.0",
+    "description": "Temporary three-phase power distribution (230/400 V) for events"
+  },
+  "index_sets": {
+    "phases": ["L1", "L2", "L3"]
+  },
+  "pin_types": [
+    {
+      "id": "ac3",
+      "description": "Demand of a three-phase connection, per phase. Data flows from the consumer towards the supply.",
+      "fields": [
+        { "name": "P", "kind": "power", "over": "phases" },
+        { "name": "S", "kind": "apparent_power", "over": "phases" }
+      ]
+    }
+  ],
+  "node_types": [
+    {
+      "id": "consumer.three_phase",
+      "title": "Three-phase consumer",
+      "description": "Balanced load on all three phases, e.g. a sound system or a food stand.",
+      "parameters": [
+        { "name": "P_phase", "kind": "power", "default": "2 kW", "description": "Active power per phase" },
+        { "name": "cos_phi", "kind": "dimensionless", "default": "0.95", "description": "Power factor" }
+      ],
+      "pins": [
+        { "name": "supply", "direction": "output", "type": "ac3" }
+      ],
+      "outputs": {
+        "supply.P": "P_phase",
+        "supply.S": "P_phase / cos_phi"
+      },
+      "checks": [
+        { "condition": "cos_phi > 0 and cos_phi <= 1", "message": "power factor {cos_phi} must be in (0, 1]" }
+      ]
+    },
+    {
+      "id": "consumer.single_phase",
+      "title": "Single-phase consumer",
+      "description": "Load on one phase, e.g. a coffee machine. Moving it to another phase is one parameter change.",
+      "parameters": [
+        { "name": "P", "kind": "power", "default": "2 kW", "description": "Active power" },
+        { "name": "cos_phi", "kind": "dimensionless", "default": "1", "description": "Power factor" },
+        { "name": "phase", "kind": "dimensionless", "default": "1", "description": "Phase the consumer is connected to: 1 = L1, 2 = L2, 3 = L3" }
+      ],
+      "pins": [
+        { "name": "supply", "direction": "output", "type": "ac3" }
+      ],
+      "outputs": {
+        "supply.P": "if(positions(phases) == phase, P, 0 W)",
+        "supply.S": "if(positions(phases) == phase, P / cos_phi, 0 VA)"
+      },
+      "checks": [
+        { "condition": "phase == 1 or phase == 2 or phase == 3", "message": "phase must be 1, 2 or 3, got {phase}" },
+        { "condition": "cos_phi > 0 and cos_phi <= 1", "message": "power factor {cos_phi} must be in (0, 1]" }
+      ]
+    },
+    {
+      "id": "distributor.sub_32a",
+      "title": "Sub-distributor 32 A",
+      "description": "CEE 32 A input, six CEE 16 A outlets.",
+      "parameters": [
+        { "name": "I_rated", "kind": "current", "default": "32 A", "description": "Rated current per phase" },
+        { "name": "U_phase", "kind": "voltage", "default": "230 V", "description": "Phase voltage" },
+        { "name": "max_imbalance", "kind": "power", "default": "3 kW", "description": "Largest allowed difference between the phase loads" }
+      ],
+      "pins": [
+        { "name": "supply", "direction": "output", "type": "ac3", "connector": "cee32" },
+        { "name": "outlets", "direction": "input", "type": "ac3", "connector": "cee16", "count": 6 }
+      ],
+      "values": [
+        { "name": "P", "formula": "sum(outlets[*].P)" },
+        { "name": "S", "formula": "sum(outlets[*].S)" },
+        { "name": "I", "kind": "current", "formula": "S / U_phase" }
+      ],
+      "outputs": {
+        "supply.P": "P",
+        "supply.S": "S"
+      },
+      "checks": [
+        { "condition": "max(I) <= I_rated", "message": "phase current {max(I)} exceeds the rating of {I_rated}" },
+        { "condition": "max(P) - min(P) <= max_imbalance", "severity": "warning", "message": "phase imbalance of {max(P) - min(P)} exceeds {max_imbalance}" }
+      ]
+    },
+    {
+      "id": "distributor.main_125a",
+      "title": "Main distributor 125 A",
+      "description": "CEE 125 A input, four CEE 32 A outlets.",
+      "parameters": [
+        { "name": "I_rated", "kind": "current", "default": "125 A", "description": "Rated current per phase" },
+        { "name": "U_phase", "kind": "voltage", "default": "230 V", "description": "Phase voltage" },
+        { "name": "max_imbalance", "kind": "power", "default": "10 kW", "description": "Largest allowed difference between the phase loads" }
+      ],
+      "pins": [
+        { "name": "supply", "direction": "output", "type": "ac3", "connector": "cee125" },
+        { "name": "outlets", "direction": "input", "type": "ac3", "connector": "cee32", "count": 4 }
+      ],
+      "values": [
+        { "name": "P", "formula": "sum(outlets[*].P)" },
+        { "name": "S", "formula": "sum(outlets[*].S)" },
+        { "name": "I", "kind": "current", "formula": "S / U_phase" }
+      ],
+      "outputs": {
+        "supply.P": "P",
+        "supply.S": "S"
+      },
+      "checks": [
+        { "condition": "max(I) <= I_rated", "message": "phase current {max(I)} exceeds the rating of {I_rated}" },
+        { "condition": "max(P) - min(P) <= max_imbalance", "severity": "warning", "message": "phase imbalance of {max(P) - min(P)} exceeds {max_imbalance}" }
+      ]
+    },
+    {
+      "id": "supply.generator",
+      "title": "Generator",
+      "description": "Three-phase generator with two CEE 125 A outlets.",
+      "parameters": [
+        { "name": "S_rated", "kind": "apparent_power", "default": "100 kVA", "description": "Rated apparent power" },
+        { "name": "U_phase", "kind": "voltage", "default": "230 V", "description": "Phase voltage" }
+      ],
+      "pins": [
+        { "name": "outlets", "direction": "input", "type": "ac3", "connector": "cee125", "count": 2 }
+      ],
+      "values": [
+        { "name": "S_phase", "formula": "sum(outlets[*].S)" },
+        { "name": "S_total", "formula": "sum(S_phase)" },
+        { "name": "I", "kind": "current", "formula": "S_phase / U_phase" },
+        { "name": "load", "formula": "S_total / S_rated" }
+      ],
+      "checks": [
+        { "condition": "max(S_phase) <= S_rated / 3", "message": "a phase draws {max(S_phase)}, more than a third of {S_rated}" },
+        { "condition": "load <= 0.8", "severity": "warning", "message": "generator load {load * 100} % is above 80 %" }
+      ]
+    }
+  ]
+}

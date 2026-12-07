@@ -1,0 +1,49 @@
+# ==================================================================================================
+# Hardening.cmake - security hardening for every target (LNG-010)
+# ==================================================================================================
+# Purpose  : Makes memory errors fail loudly instead of silently corrupting data, and makes exploits
+#            of remaining bugs harder. Active in every build type, not only in release builds.
+# Inputs   : GFC_ENABLE_HARDENING  option, default ON (top-level CMakeLists.txt)
+# Provides : global compile and link options. They are global on purpose: third-party code and the
+#            `std` module must be built with the same flags (see top-level CMakeLists.txt).
+# Usage    : include(Hardening) in the top-level CMakeLists.txt
+# ==================================================================================================
+
+if (NOT GFC_ENABLE_HARDENING)
+    return()
+endif ()
+
+# --- Compile options: all architectures -----------------------------------------------------------
+add_compile_options(
+    # libstdc++ checks the preconditions of its containers and algorithms at run time, e.g. an out-of-
+    # range operator[], front() on an empty vector or an invalid iterator range. Cheap enough to keep
+    # in release builds; a violation aborts with a message instead of reading foreign memory.
+    -D_GLIBCXX_ASSERTIONS
+    # Places a canary value before the return address of every function that has local arrays or
+    # locals whose address is taken; a stack buffer overflow is detected when the function returns.
+    -fstack-protector-strong
+    # Touches every page when the stack grows by more than one page, so a large allocation cannot
+    # jump over the guard page into another memory region ("stack clash").
+    -fstack-clash-protection
+    # Checks buffer sizes of memcpy, strcpy, sprintf, ... at compile time and at run time, level 3 also
+    # for sizes only known at run time. It needs optimisation, hence only for optimised builds. The
+    # -U first removes a level that a distribution compiler may already define by default.
+    $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:-U_FORTIFY_SOURCE>
+    $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:-D_FORTIFY_SOURCE=3>
+)
+
+# --- Compile options: x86_64 only -----------------------------------------------------------------
+if (CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    # Intel Control-flow Enforcement Technology: indirect jumps/calls may only land on marked
+    # instructions (IBT) and return addresses are checked against a shadow stack (SHSTK). Blocks
+    # return- and jump-oriented programming on CPUs that support it; a no-op on older CPUs.
+    add_compile_options(-fcf-protection=full)
+endif ()
+
+# --- Link options: Linux (ELF) only ---------------------------------------------------------------
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # -z,relro      : the relocation tables (e.g. the GOT) become read-only after start-up.
+    # -z,now        : resolves all symbols at start-up, so relro can cover the whole GOT ("full RELRO").
+    # -z,noexecstack: the stack is never executable, so code injected into it cannot run.
+    add_link_options(-Wl,-z,relro,-z,now,-z,noexecstack)
+endif ()

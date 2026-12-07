@@ -1,0 +1,78 @@
+# ==================================================================================================
+# tests/system - system tests of the real gfc-cli executable (TST-003)
+# ==================================================================================================
+# Purpose  : Runs gfc-cli like a user does and checks exit codes and output: help and version, the
+#            shipped examples, and invalid inputs that must be rejected.
+# Inputs   : target gfc_cli; GFC_TEST_FIXTURES (tests/CMakeLists.txt)
+# Provides : CTest tests system.cli.*
+# Usage    : ctest --preset gcc-debug -R system
+# ==================================================================================================
+
+set(_examples "${PROJECT_SOURCE_DIR}/examples")
+set(_data "${CMAKE_CURRENT_SOURCE_DIR}/data")
+
+# --- Command line handling ------------------------------------------------------------------------
+add_test(NAME system.cli.version COMMAND gfc_cli --version)
+set_tests_properties(
+    system.cli.version PROPERTIES PASS_REGULAR_EXPRESSION "^gfc-cli ${PROJECT_VERSION}\n$"
+)
+
+add_test(NAME system.cli.help COMMAND gfc_cli --help)
+set_tests_properties(system.cli.help PROPERTIES PASS_REGULAR_EXPRESSION "Usage: gfc-cli")
+
+# WILL_FAIL: the test passes if gfc-cli exits with a non-zero code.
+add_test(NAME system.cli.unknown_option COMMAND gfc_cli --does-not-exist)
+set_tests_properties(system.cli.unknown_option PROPERTIES WILL_FAIL TRUE)
+
+add_test(NAME system.cli.no_option COMMAND gfc_cli)
+set_tests_properties(system.cli.no_option PROPERTIES WILL_FAIL TRUE)
+
+# --- Shipped examples -----------------------------------------------------------------------------
+# The examples are valid and evaluate without errors; the festival has one known warning.
+add_test(NAME system.cli.validate_examples COMMAND gfc_cli validate ${_examples})
+set_tests_properties(
+    system.cli.validate_examples PROPERTIES PASS_REGULAR_EXPRESSION
+                                            "1 flow file\\(s\\) checked, 0 error\\(s\\)"
+)
+
+add_test(NAME system.cli.evaluate_festival COMMAND gfc_cli evaluate ${_examples})
+set_tests_properties(
+    system.cli.evaluate_festival PROPERTIES PASS_REGULAR_EXPRESSION
+                                            "phase imbalance of 4 kW exceeds 3 kW"
+)
+
+# --- Invalid inputs -------------------------------------------------------------------------------
+# A formula that adds power and voltage is rejected when the library is loaded (UNT-003).
+add_test(NAME system.cli.reject_invalid_library COMMAND gfc_cli validate ${_data}/invalid)
+set_tests_properties(system.cli.reject_invalid_library PROPERTIES WILL_FAIL TRUE)
+add_test(NAME system.cli.reject_invalid_library_message COMMAND gfc_cli validate ${_data}/invalid)
+set_tests_properties(
+    system.cli.reject_invalid_library_message
+    PROPERTIES PASS_REGULAR_EXPRESSION
+               "library.json:/node_types/0/outputs/out.P:3: error: cannot add power and voltage"
+)
+
+# An overloaded distributor makes the evaluation fail.
+add_test(NAME system.cli.overloaded COMMAND gfc_cli evaluate ${_examples}/power/power.events.json
+                                            ${_data}/overloaded.json
+)
+set_tests_properties(system.cli.overloaded PROPERTIES WILL_FAIL TRUE)
+add_test(NAME system.cli.overloaded_message
+         COMMAND gfc_cli evaluate ${_examples}/power/power.events.json ${_data}/overloaded.json
+)
+set_tests_properties(
+    system.cli.overloaded_message
+    PROPERTIES PASS_REGULAR_EXPRESSION "error: phase current 41.19 A exceeds the rating of 32 A"
+)
+
+# --- Common properties ----------------------------------------------------------------------------
+# All tests of this folder: coverage fixture, and logs in the build folder.
+get_property(
+    _system_tests
+    DIRECTORY
+    PROPERTY TESTS
+)
+set_tests_properties(
+    ${_system_tests} PROPERTIES FIXTURES_REQUIRED "${GFC_TEST_FIXTURES}" ENVIRONMENT
+                                "GFC_LOG_PATH=${CMAKE_CURRENT_BINARY_DIR}/log/"
+)

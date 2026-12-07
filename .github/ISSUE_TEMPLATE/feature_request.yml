@@ -1,0 +1,36 @@
+name: Feature request
+description: Suggest a new feature or an improvement.
+title: "[Feature]: "
+labels: [enhancement, triage]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: Which problem does the feature solve? Who needs it?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: input
+    id: requirements
+    attributes:
+      label: Related requirements
+      description: IDs from requirements.md, e.g. ARC-008, CLI-002 (or "new").
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options: [core, cli, gui, serialisation (io), build / tooling, documentation]
+    validations:
+      required: true

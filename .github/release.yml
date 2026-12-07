@@ -1,0 +1,22 @@
+# Categories of the automatically generated release notes (DEV-010).
+# PRs are labelled automatically from their Conventional Commit title (.github/workflows/pull-request.yml).
+changelog:
+  exclude:
+    labels: [ignore-for-release]
+  categories:
+    - title: 💥 Breaking changes
+      labels: [breaking-change]
+    - title: 🚀 Features
+      labels: [enhancement]
+    - title: 🐛 Bug fixes
+      labels: [bug]
+    - title: ⚡ Performance
+      labels: [performance]
+    - title: 📚 Documentation
+      labels: [documentation]
+    - title: 🧪 Tests
+      labels: [tests]
+    - title: 🔧 Build, CI and maintenance
+      labels: [build, ci, maintenance, dependencies]
+    - title: Other changes
+      labels: ["*"]

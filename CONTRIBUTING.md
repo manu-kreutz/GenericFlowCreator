@@ -1,0 +1,77 @@
+# Contributing
+
+Thanks for contributing to GenericFlowCreator! The binding rules are in [requirements.md](requirements.md);
+this page summarises the workflow. Please follow the
+[code of conduct](https://github.com/manu-kreutz/GenericFlowCreator/blob/main/CODE_OF_CONDUCT.md) and report
+security problems privately as described in the
+[security policy](https://github.com/manu-kreutz/GenericFlowCreator/blob/main/SECURITY.md).
+
+## Workflow
+
+1. **Open an issue** with one of the issue forms (bug report / feature request). Search existing
+   issues first to avoid duplicates.
+2. **Create a branch** from `main`, named after the change: `feat/<short-description>`,
+   `fix/<short-description>` or `docs/<short-description>` (other Conventional Commit types work the
+   same way, e.g. `ci/cache-cpm`).
+3. **Develop inside the dev container** (VS Code → *Reopen in Container*). Nothing needs to be installed on your machine.
+   The pre-commit hooks run on every commit.
+4. **Open a pull request** against `main` using the template. The PR title must follow
+   [Conventional Commits](https://www.conventionalcommits.org) **with a scope**, e.g. `feat(cli): add --validate`.
+   It becomes the commit message, because PRs are squash-merged. CI checks the title and labels the PR.
+5. **CI must be green.** The required checks are `ci-ok` and `quality-ok`, which collect:
+
+   | Workflow | Jobs |
+   |----------|------|
+   | CI       | build + tests (`gcc-debug`, `gcc-release`), coverage ≥ 94 % branch coverage (goal 95 %, Codecov) |
+   | Quality  | pre-commit, clang-tidy, ASan + UBSan, TSan, fuzzing |
+
+   PRs that change only documentation (Markdown, `docs/`, issue and PR templates) skip the build,
+   sanitizer and fuzz jobs; both checks still report success. Documentation is built separately on
+   every PR (warnings are errors).
+6. **Review**: the maintainer reviews PRs as time permits. Please keep PRs focused and answer review
+   comments with new commits instead of force-pushing, so the review history stays readable.
+
+## Commit and PR title format
+
+```
+type(scope): description
+```
+
+| Type | Use for | Release notes section |
+|------|---------|-----------------------|
+| `feat` | new functionality | Features |
+| `fix` | bug fixes | Bug fixes |
+| `perf` | performance improvements | Performance |
+| `docs` | documentation only | Documentation |
+| `test` | tests only | Tests |
+| `build`, `ci`, `chore`, `refactor`, `style`, `revert` | everything else | Build, CI and maintenance |
+
+Append `!` for breaking changes: `feat(core)!: rename NodeId`.
+
+## Local checks
+
+```bash
+cmake --workflow --preset gcc-debug      # build + tests
+cmake --workflow --preset gcc-coverage   # coverage gate
+cmake --build build/gcc-debug --target tidy
+cmake --build --preset docs
+pre-commit run --all-files               # also runs automatically on commit / push
+```
+
+## Releases and packages
+
+1. Bump `VERSION` in `CMakeLists.txt` in a PR (`chore(release): 0.2.0`) and merge it.
+2. Tag the merge commit and push the tag:
+
+   ```bash
+   git tag -a v0.2.0 -m "GenericFlowCreator 0.2.0"
+   git push origin v0.2.0
+   ```
+
+3. The **Release** workflow checks that the tag equals the CMake version, builds and tests
+   `gcc-release`, packages `gfc-cli` into a self-contained Linux archive (`tools/package.sh`) and
+   creates a **draft** release. Its notes contain the install instructions and every merged PR,
+   grouped by label and crediting each author and first-time contributor.
+4. The **Container image** workflow publishes `ghcr.io/manu-kreutz/gfc:<X.Y.Z>` and `:<X.Y>`. Every
+   push to `main` also updates `:latest`.
+5. Write the **Highlights** section of the draft and publish it.

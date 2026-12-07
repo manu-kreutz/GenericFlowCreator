@@ -1,0 +1,68 @@
+{
+	"name": "Generic Flow Creator",
+	"build": {
+		"dockerfile": "Dockerfile",
+		"context": "..",
+		"args": {
+			"USER_UID": "${localEnv:UID:1000}",
+			"USER_GID": "${localEnv:GID:1000}"
+		}
+	},
+	"containerEnv": {
+		"DISPLAY": "${localEnv:DISPLAY}",
+		"WAYLAND_DISPLAY": "${localEnv:WAYLAND_DISPLAY}",
+		"XDG_RUNTIME_DIR": "/tmp"
+	},
+	"runArgs": [
+		"--name=vscode_${localEnv:USER}_gfc_devcontainer",
+		"--network=host",
+		"--cap-add=SYS_PTRACE",
+		"--security-opt=seccomp=unconfined"
+	],
+	"mounts": [
+		"source=${localEnv:HOME}/.ssh,target=/home/flow/.ssh,type=bind,readonly",
+		"source=/tmp/.X11-unix,target=/tmp/.X11-unix,type=bind",
+		"source=gfc-cpm-cache,target=/home/flow/.cache/cpm,type=volume"
+	],
+	"remoteUser": "flow",
+	"customizations": {
+		"vscode": {
+			"extensions": [
+				"anthropic.claude-code",
+				"llvm-vs-code-extensions.vscode-clangd",
+				"ms-vscode.cpptools",
+				"ms-vscode.cmake-tools",
+				"cheshirekow.cmake-format",
+				"cschlosser.doxdocgen",
+				"mermaidchart.vscode-mermaid-chart",
+				"github.vscode-github-actions"
+			],
+			"settings": {
+				"github.copilot.chat.commitMessageGeneration.instructions": [
+					{
+						"text": "Use Conventional Commits with a mandatory scope: type(scope): description. Types: feat, fix, docs, test, refactor, build, ci, chore, perf, style, revert. Scope is the affected component (core, cli, gui, devcontainer, ci, cmake, docs), not a file name. Append ! after the scope for breaking changes. Imperative mood, lowercase, no trailing period."
+					}
+				],
+				"cmake.useCMakePresets": "always",
+				"cmake.configureOnOpen": true,
+				"C_Cpp.intelliSenseEngine": "disabled",
+				"C_Cpp.autocomplete": "disabled",
+				"C_Cpp.errorSquiggles": "disabled",
+				"C_Cpp.formatting": "disabled",
+				"clangd.path": "/usr/local/bin/clangd",
+				"clangd.arguments": [
+					"--compile-commands-dir=${workspaceFolder}/build/gcc-debug",
+					"--query-driver=/usr/local/bin/g++*",
+					"--clang-tidy",
+					"--header-insertion=never",
+					"--fallback-style=file"
+				],
+				"[cpp]": {
+					"editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd",
+					"editor.formatOnSave": true
+				}
+			}
+		}
+	},
+	"postCreateCommand": "sudo chown flow:flow /home/flow/.cache/cpm && pre-commit install --install-hooks"
+}

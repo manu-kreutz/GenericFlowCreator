@@ -1,0 +1,26 @@
+# gfc.engine
+
+Evaluates a flow: every node after the nodes linked into it. For each node the engine builds the
+environment (parameters and the values arriving at its inputs), evaluates the named values, then the
+output fields, then the checks. Errors stay local to the node that caused them, so the rest of the
+flow is still evaluated. `formatValue` shows results in readable units, e.g. `[L1 6 kW, L2 5 kW, L3 2 kW]`.
+
+## Component diagram
+
+```mermaid
+flowchart TB
+    engine["gfc.engine (gfc_engine)<br/>evaluate · formatValue · Evaluation · NodeResult"] --> model["gfc.model"]
+    model --> expr["gfc.expr"]
+    front["gfc.cli · GUI"] --> engine
+```
+
+## Flow diagram
+
+```mermaid
+flowchart TB
+    input["Catalog + Flow"] -- "evaluationOrder (topological)" --> order["node order"]
+    order --> env["inputEnvironment<br/>parameters + linked outputs"]
+    env --> values["values"] --> outputs["outputs<br/>stored for linked nodes"] --> checks["checks<br/>passed / message"]
+    outputs -. "next node" .-> env
+    checks --> result["Evaluation<br/>NodeResult per node"]
+```

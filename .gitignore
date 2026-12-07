@@ -1,0 +1,31 @@
+# Build and install trees (CMake presets)
+build/
+install/
+log/
+
+# Compilation database / clangd
+compile_commands.json
+.cache/
+
+# VS Code
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Editor temporary files
+*~
+*.bak
+*.swp
+*.swo
+
+# Core dumps of crashed processes (core_pattern "core" in the dev container)
+core.[0-9]*
+
+# Release archives (tools/package.sh)
+dist/

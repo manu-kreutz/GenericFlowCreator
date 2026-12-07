@@ -1,0 +1,47 @@
+# Decides whether a pull request changes code (DEV-012). PRs that change only documentation or
+# repository metadata skip the build, test, sanitizer and fuzz jobs; pushes, merge queues and manual
+# runs always run everything.
+name: Changes
+
+on:
+  workflow_call:
+    outputs:
+      code:
+        description: "'true' if the event may change build or test results"
+        value: ${{ jobs.changes.outputs.code }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.check.outputs.code }}
+    steps:
+      - id: check
+        uses: actions/github-script@v9
+        with:
+          script: |
+            if (context.eventName !== 'pull_request') {
+              core.setOutput('code', 'true');
+              return;
+            }
+            // Files that cannot change a build or test result. docs/requirements.txt is not one of
+            // them: it is part of the dev container image.
+            const docsOnly = [
+              /\.md$/,
+              /^docs\/(?!requirements\.txt$)/,
+              /^LICENSE$/,
+              /^\.github\/(ISSUE_TEMPLATE\/|PULL_REQUEST_TEMPLATE\.md$|release\.yml$|dependabot\.yml$)/,
+            ];
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              ...context.repo,
+              pull_number: context.payload.pull_request.number,
+              per_page: 100,
+            });
+            const code = files.filter(f => !docsOnly.some(re => re.test(f.filename)));
+            core.info(code.length ? `Code changes:\n${code.map(f => f.filename).join('\n')}` : 'Documentation only');
+            core.setOutput('code', code.length ? 'true' : 'false');

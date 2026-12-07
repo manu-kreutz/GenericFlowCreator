@@ -1,0 +1,132 @@
+# Build, tests and coverage (PLT-006, TST-*, DEV-012). Sanitizers, static analysis and fuzzing run in
+# quality.yml. The aggregate job `ci-ok` is the required status check of `main`; PRs that change only
+# documentation skip the build jobs and still pass it.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CPM_SOURCE_CACHE: /home/flow/.cache/cpm
+
+jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+
+  devcontainer:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    uses: ./.github/workflows/devcontainer.yml
+
+  build-and-test:
+    name: build + test (${{ matrix.preset }})
+    needs: devcontainer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: ${{ needs.devcontainer.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user root
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [gcc-debug, gcc-release]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }}
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: test-log-${{ matrix.preset }}
+          path: build/${{ matrix.preset }}/Testing/Temporary/
+          retention-days: 7
+
+  coverage:
+    needs: devcontainer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: ${{ needs.devcontainer.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user root
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: ${{ env.CPM_SOURCE_CACHE }}
+          key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+      - name: Configure
+        run: cmake --preset gcc-coverage
+      - name: Build
+        run: cmake --build --preset gcc-coverage
+      - name: Test
+        run: ctest --preset gcc-coverage
+      - name: Coverage report (fails below 94 % branch coverage, goal 95 %)
+        run: cmake --build --preset gcc-coverage-report
+      # The job runs as root in the container, the checkout belongs to another user: without this,
+      # git refuses the repository ("dubious ownership") and the Codecov uploader cannot read it.
+      - name: Trust the checkout for git
+        if: ${{ !cancelled() }}
+        run: git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+      - uses: codecov/codecov-action@v7
+        if: ${{ !cancelled() }}
+        # Upload only gcovr's report (it applies the project's filters and exclusions): no own search
+        # for coverage files and no gcov plugin, which would add third-party and standard headers.
+        with:
+          files: build/gcc-coverage/coverage/cobertura.xml
+          disable_search: true
+          plugins: noop
+          slug: ${{ github.repository }}
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-report
+          path: build/gcc-coverage/coverage/
+          retention-days: 7
+
+  ci-ok:
+    if: always()
+    needs: [changes, devcontainer, build-and-test, coverage]
+    runs-on: ubuntu-24.04
+    steps:
+      # Every job must succeed; "skipped" is accepted only when the PR changes no code.
+      - name: Check the results of all CI jobs
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          CODE: ${{ needs.changes.outputs.code }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "${NEEDS}"
+          accepted='["success"]'
+          [ "${CODE}" = "true" ] || accepted='["success","skipped"]'
+          failed="$(jq --argjson ok "${accepted}" '[.[] | select(.result as $r | $ok | index($r) | not)] | length' <<< "${NEEDS}")"
+          [ "${failed}" -eq 0 ] || { echo "::error::${failed} job(s) did not succeed"; exit 1; }

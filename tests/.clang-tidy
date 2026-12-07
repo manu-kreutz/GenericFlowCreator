@@ -1,0 +1,16 @@
+# Test-specific clang-tidy settings; everything else is inherited from the root configuration.
+# GoogleTest fixtures share state with their TEST_F bodies through protected members (the documented
+# GoogleTest pattern), so protected members are allowed and carry no '_' prefix in tests. Expected
+# values in assertions are literal test data, so the magic-number checks are off.
+InheritParentConfig: true
+Checks: >
+  -misc-non-private-member-variables-in-classes,
+  -cppcoreguidelines-non-private-member-variables-in-classes,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -readability-magic-numbers
+CheckOptions:
+  - key:      readability-identifier-naming.ProtectedMemberPrefix
+    value:    ''
+  # Test helpers that replace text take (from, to): the names say which is which.
+  - key:      bugprone-easily-swappable-parameters.IgnoredParameterNames
+    value:    'lhs;rhs;left;right;source;from;to;""'
