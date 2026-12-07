@@ -120,14 +120,18 @@ endif ()
 add_subdirectory(fuzz)
 
 # --- Source checks (DOC-002, LNG-008) -------------------------------------------------------------
-# Every function needs @brief, @param with direction, @tparam and @return - in the sources and in the
-# tests, which Doxygen does not read. Doxygen cannot check parameters of exported module functions
-# (OP-12), so a script does.
+# Every function in every language is documented: C++ with @brief, @param with direction, @tparam and
+# @return - in the sources and in the tests, which Doxygen does not read; Python with a docstring with
+# :param: and :returns:; shell functions with a comment naming their arguments. Doxygen cannot check
+# parameters of exported module functions (OP-12), so a script does.
 find_package(Python3 COMPONENTS Interpreter)
 if (Python3_Interpreter_FOUND)
-    add_test(NAME docs.function_documentation
-             COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/check_docs.py
-                     ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}
+    add_test(
+        NAME docs.function_documentation
+        COMMAND
+            Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/check_docs.py
+            ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/tools
+            ${PROJECT_SOURCE_DIR}/docs
     )
 endif ()
 
