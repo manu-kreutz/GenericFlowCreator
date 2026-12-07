@@ -2,6 +2,9 @@
 # Run manually: pre-commit run --all-files
 default_install_hook_types: [pre-commit, commit-msg, pre-push]
 default_stages: [pre-commit]
+# Fuzz seeds are raw inputs, byte for byte (some deliberately invalid, e.g. broken.json): no hook may
+# change or reject them.
+exclude: ^tests/fuzz/corpus/
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -27,7 +30,9 @@ repos:
         name: clang-format
         entry: clang-format -i --style=file
         language: system
-        files: \.(c|cc|cpp|cxx|h|hh|hpp|hxx|cppm|ixx)(\.in)?$
+        # Not *.in templates: clang-format breaks their @VARIABLE@ placeholders (same set as
+        # tools/check_format.sh).
+        files: \.(c|cc|cpp|cxx|h|hh|hpp|hxx|cppm|ixx)$
       - id: cmake-format
         name: cmake-format
         entry: cmake-format -i
