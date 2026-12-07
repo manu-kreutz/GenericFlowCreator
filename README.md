@@ -48,6 +48,16 @@ The first use case is the **power plan of a festival** ([examples/power](example
 phases, connectors, ratings and rules all come from `power.events.json`. Water, data networks or any
 other domain get their own library, with no change to the C++ code.
 
+### Why this project?
+
+GFC is my playground for two things I enjoy:
+
+- **Modern C++ together with AI.** I build GFC side by side with an AI assistant to try out the
+  newest C++ features in real code rather than in toy examples: modules, `import std;`, contracts,
+  compile-time unit checking with mp-units, and a strict CI around all of it.
+- **Festival power planning.** I plan festival power distribution for fun, and GFC checks my plans
+  (loads per phase, ratings, imbalance) before the first cable is laid.
+
 ### Highlights
 
 - **Data-defined node types**: parameters, pins, output formulas and checks are written in the library file ([JSON rulebook](docs/json_rules.md)).
