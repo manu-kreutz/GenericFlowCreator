@@ -24,10 +24,13 @@ target_link_libraries(
 
 # --- Executable -----------------------------------------------------------------------------------
 add_executable(gfc_cli main.cpp)
-set_target_properties(gfc_cli PROPERTIES OUTPUT_NAME gfc-cli)
+# INSTALL_RPATH $ORIGIN/../lib: the installed binary finds the libstdc++ and libgcc_s that
+# tools/package.sh ships in lib/, so the archive runs on distributions with an older GCC (DEV-010).
+set_target_properties(gfc_cli PROPERTIES OUTPUT_NAME gfc-cli INSTALL_RPATH "$ORIGIN/../lib")
 
 # main.cpp is the composition root: it injects the JSON format (ARC-008).
 target_link_libraries(gfc_cli PRIVATE gfc::cli_lib gfc::io_json gfc::project_warnings)
 
 # --- Install --------------------------------------------------------------------------------------
-install(TARGETS gfc_cli RUNTIME DESTINATION bin)
+# Component cli: tools/package.sh installs only this one (the GUI needs Vulkan/GLFW at run time).
+install(TARGETS gfc_cli RUNTIME DESTINATION bin COMPONENT cli)
