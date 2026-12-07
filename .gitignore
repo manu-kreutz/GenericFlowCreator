@@ -26,3 +26,6 @@ Thumbs.db
 
 # Core dumps of crashed processes (core_pattern "core" in the dev container)
 core.[0-9]*
+
+# Release archives (tools/package.sh)
+dist/
