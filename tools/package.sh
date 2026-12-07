@@ -15,7 +15,8 @@ fi
 readonly ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly BUILD_DIR="$1"
 readonly NAME="$2"
-readonly OUT_DIR="${3:-${ROOT_DIR}/dist}"
+# Absolute, because ldd prints absolute paths and the RUNPATH check below compares against them.
+readonly OUT_DIR="$(realpath -m "${3:-${ROOT_DIR}/dist}")"
 readonly PREFIX="${OUT_DIR}/${NAME}"
 
 rm -rf "${PREFIX}" "${PREFIX}.tar.gz" "${PREFIX}.tar.gz.sha256"
