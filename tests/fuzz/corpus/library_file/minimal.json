@@ -1,0 +1,18 @@
+{
+  "format": "gfc.library/1",
+  "library": { "id": "mini", "version": "0.1.0", "description": "One pin type, one node type" },
+  "pin_types": [
+    { "id": "dc", "description": "DC power", "fields": [{ "name": "P", "kind": "power" }] }
+  ],
+  "node_types": [
+    {
+      "id": "load",
+      "title": "Load",
+      "description": "A DC load",
+      "parameters": [{ "name": "P", "kind": "power", "default": "1 kW", "description": "Power" }],
+      "pins": [{ "name": "supply", "direction": "output", "type": "dc" }],
+      "outputs": { "supply.P": "P / 2" },
+      "checks": [{ "condition": "P > 0 W", "message": "power {P} must be positive" }]
+    }
+  ]
+}

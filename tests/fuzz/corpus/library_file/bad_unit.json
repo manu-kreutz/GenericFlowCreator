@@ -1,0 +1,7 @@
+{
+  "format": "gfc.library/1",
+  "library": { "id": "bad", "version": "0.1.0", "description": "Unit that does not fit its kind" },
+  "node_types": [
+    { "id": "x", "title": "X", "description": "", "parameters": [{ "name": "P", "kind": "power", "default": "3 m", "description": "" }] }
+  ]
+}

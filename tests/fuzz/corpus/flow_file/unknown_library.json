@@ -1,0 +1,1 @@
+{ "format": "gfc.flow/1", "libraries": ["water"], "nodes": [{ "id": "p", "type": "pump", "parameters": { "Q": "2 kW" } }], "links": [] }

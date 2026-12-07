@@ -1,0 +1,12 @@
+{
+  "format": "gfc.flow/1",
+  "libraries": ["power.events"],
+  "nodes": [
+    { "id": "a", "type": "distributor.sub_32a" },
+    { "id": "b", "type": "distributor.sub_32a" }
+  ],
+  "links": [
+    { "from": "a.supply", "to": "b.outlets[0]" },
+    { "from": "b.supply", "to": "a.outlets[0]" }
+  ]
+}

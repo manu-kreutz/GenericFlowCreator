@@ -2,7 +2,8 @@
 # tests/fuzz - fuzz targets for every untrusted input (TST-004)
 # ==================================================================================================
 # Purpose  : Each target feeds arbitrary bytes into one input path (command line, JSON, quantity
-#            strings, formulas) and checks that nothing crashes. Built in two ways:
+#            strings, formulas, library and flow files, edit sessions) and checks that nothing
+#            crashes and the target's invariants hold. Built in two ways:
 #            - preset gcc-fuzz (GFC_FUZZ=ON, compiler afl-g++-fast): AFL++ binaries for tools/fuzz.sh
 #            - all other presets: the same harnesses with a replay driver; the saved corpus runs as
 #              a regular CTest test, so every input that once found a bug stays a test.
@@ -74,6 +75,30 @@ gfc_add_fuzz_target(
     LIBRARIES gfc::expr
     CORPUS formula
 )
+
+# User files and user interactions. flow_file and edit_session start from the power example, which
+# GFC_EXAMPLES_DIR locates.
+gfc_add_fuzz_target(
+    library_file
+    SOURCES library_file_fuzz.cpp
+    LIBRARIES gfc::engine gfc::io_json gfc::model
+    CORPUS library_file
+)
+gfc_add_fuzz_target(
+    flow_file
+    SOURCES flow_file_fuzz.cpp
+    LIBRARIES gfc::app gfc::engine gfc::io_json gfc::model
+    CORPUS flow_file
+)
+gfc_add_fuzz_target(
+    edit_session
+    SOURCES edit_session_fuzz.cpp
+    LIBRARIES gfc::app gfc::engine gfc::io_json gfc::model
+    CORPUS edit_session
+)
+foreach (target flow_file_fuzz edit_session_fuzz)
+    target_compile_definitions(${target} PRIVATE GFC_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples")
+endforeach ()
 
 # --- Target list for tools/fuzz.sh ----------------------------------------------------------------
 # One line "<executable>|<corpus folder>" per target.
