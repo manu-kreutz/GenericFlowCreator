@@ -29,8 +29,9 @@ Closes #
 
 ## Checklist
 
-- [ ] Tests added or updated; branch coverage stays above 95 %
+- [ ] Tests added or updated; branch coverage stays at or above the 94 % gate (goal: 95 %)
 - [ ] Contracts (`GFC_PRE` / `GFC_POST` / `GFC_ASSERT`) specified for new functions
 - [ ] Public API documented (Doxygen), docs updated if behaviour changed
 - [ ] `requirements.md` updated if requirements changed
 - [ ] Fuzz target added or extended if new user input is processed
+- [ ] Breaking changes marked with `!` in the title and described above, with upgrade notes
