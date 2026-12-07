@@ -55,8 +55,7 @@ GFC is my playground for two things I enjoy:
 - **Modern C++ together with AI.** I build GFC side by side with an AI assistant to try out the
   newest C++ features in real code rather than in toy examples: modules, `import std;`, contracts,
   compile-time unit checking with mp-units, and a strict CI around all of it.
-- **Festival power planning.** I plan festival power distribution for fun, and GFC checks my plans
-  (loads per phase, ratings, imbalance) before the first cable is laid.
+- **Festival power planning.** I plan festivals (power distribution in my case) with friends, and GFC checks my plans (loads per phase, ratings, imbalance) before the first cable is laid.
 
 ### Highlights
 
