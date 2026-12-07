@@ -91,6 +91,11 @@ jobs:
         run: ctest --preset gcc-coverage
       - name: Coverage report (fails below 94 % branch coverage, goal 95 %)
         run: cmake --build --preset gcc-coverage-report
+      # The job runs as root in the container, the checkout belongs to another user: without this,
+      # git refuses the repository ("dubious ownership") and the Codecov uploader cannot read it.
+      - name: Trust the checkout for git
+        if: ${{ !cancelled() }}
+        run: git config --global --add safe.directory "${GITHUB_WORKSPACE}"
       - uses: codecov/codecov-action@v7
         if: ${{ !cancelled() }}
         with:
