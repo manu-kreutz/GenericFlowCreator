@@ -1,6 +1,6 @@
 # GenericFlowCreator (GFC) – Requirements
 
-> **Status:** Draft v0.7 · **Scope:** Global requirements baseline for the entire project.
+> **Status:** Draft v0.8 · **Scope:** Global requirements baseline for the entire project.
 > All design decisions, implementations and tests shall trace back to the requirement IDs in this document.
 
 ## 0. Conventions
@@ -172,8 +172,11 @@ Testing is of **utmost importance** for this project.
 | DEV-006 | Configure, build, test and coverage SHALL be possible with single commands (`cmake --workflow --preset <name>`). |
 | DEV-008 | **Issues and pull requests SHALL follow templates**: issue forms for bug reports and feature requests (blank issues disabled) and a pull request template (summary, linked issue, type of change, testing, checklist incl. requirement IDs). |
 | DEV-009 | Pull requests are merged by **squash merge**; the PR title therefore becomes the commit message and SHALL follow DEV-005. CI SHALL check the PR title and label the PR automatically by its type (`feat` → `enhancement`, `fix` → `bug`, `!` → `breaking-change`, …). |
-| DEV-010 | **Releases SHALL be automated**: pushing a tag `vX.Y.Z` (which must equal the CMake project version) creates a GitHub release whose notes are generated automatically, grouped by PR label, and list every merged PR with its author (`@user`) as well as all first-time contributors. |
+| DEV-010 | **Releases SHALL be automated**: pushing a tag `vX.Y.Z` (which must equal the CMake project version) creates a GitHub release whose notes are generated automatically, grouped by PR label, and list every merged PR with its author (`@user`) as well as all first-time contributors. The release is created as a draft with install instructions and SHALL carry a self-contained, tested Linux archive of `gfc-cli` (own C++ runtime, RUNPATH `$ORIGIN/../lib`, built by `tools/package.sh`) and its SHA-256 checksum; the maintainer adds the highlights and publishes it (v0.8). |
 | DEV-011 | GitHub Actions workflow files SHALL be checked with **actionlint** (pre-commit). |
+| DEV-012 | CI SHALL be split into the workflows **CI** (build, tests, coverage) and **Quality** (pre-commit, clang-tidy, sanitizers, fuzzing), each ending in one aggregate job (`ci-ok`, `quality-ok`) that is the required status check of `main`. Pull requests that change only documentation SHALL skip the build, sanitizer and fuzz jobs and still pass both checks (v0.8). |
+| DEV-013 | A **container image** of `gfc-cli` SHALL be published to GHCR (`ghcr.io/<owner>/gfc`): `latest` and `sha-<commit>` from `main`, `X.Y.Z` and `X.Y` from release tags. It SHALL contain the same archive as the release (DEV-010) and pass a smoke test before it is pushed; pull requests that change the image are built and smoke-tested without pushing (v0.8). |
+| DEV-014 | The repository SHALL contain a **security policy** (`SECURITY.md`, private reporting through GitHub security advisories) and a **code of conduct** (`CODE_OF_CONDUCT.md`, Contributor Covenant 2.1) (v0.8). |
 | DEV-007 | The project setup SHALL offer the feature set of **ModernCppStarter** (TheLartians/ModernCppStarter): CMake best practices, CPM dependency management, separated library/executable/test targets, CI workflows per platform, code coverage reporting, sanitizer and static-analysis options, auto-formatting, and automatic documentation generation. |
 
 ---
@@ -190,7 +193,7 @@ Testing is of **utmost importance** for this project.
 | DOC-007 | **Mermaid SHALL be the default for all diagrams** (Markdown files, Sphinx pages, READMEs): diagrams are written as ```` ```mermaid ```` code blocks, which render on GitHub and in Sphinx (`sphinxcontrib-mermaid`). ASCII art and image files are only allowed where Mermaid cannot express the content. |
 | DOC-008 | Every component directory (`src/<module>`) and every test directory (`tests/<level>`) SHALL contain a `README.md` describing its purpose. Component READMEs SHALL include a Mermaid **component diagram** (the module, its partitions and dependencies) and a Mermaid **flow diagram** (how data moves through the component). |
 | DOC-009 | Data files (libraries, flows) SHALL follow the **JSON rulebook** (`docs/json_rules.md`): lowercase definitions, underscores between words in bindings, quantities as `"<number> <unit>"` strings, a fixed member order and layout. Every rule has an ID (`JSN-nnn`) and is marked *enforced*, *planned* or *style*. The rulebook and the decoder SHALL be changed together (v0.7). |
-| DOC-006 | Projects that inspired GFC without being dependencies (Walnut, imgui-node-editor, ModernCppStarter, ros2_medkit for the documentation/CI setup) SHALL be credited in the README's *Acknowledgements* section. |
+| DOC-006 | Projects that inspired GFC (mp-units, imgui-node-editor, Walnut, ros2_medkit for the documentation/CI/release setup, ManyForge, ModernCppStarter) SHALL be credited with name, author and link in the README's *Thank you* section (v0.8). |
 
 ---
 
