@@ -104,10 +104,16 @@ struct NodePath
 /// @param[in] catalog  the loaded libraries.
 /// @param[in] flow     the flow to edit.
 /// @param[in] node     the new node; its parameter texts are parsed and checked.
-/// @return the new flow, or why the node cannot be added (duplicate or invalid id, unknown type,
+/// @return the new flow, or why the node cannot be added (duplicate or invalid id, id not UTF-8, unknown type,
 ///         invalid parameters).
 [[nodiscard]] EditResult addNode(const Catalog & catalog, Flow flow, Node node)
 {
+    // Not quoted in the message: invalid bytes would make the message itself invalid text. Without this
+    // check, saving would replace the invalid bytes and the reloaded flow would have another id.
+    if (!core::isUtf8(node.id))
+    {
+        return std::unexpected{ std::string{ "a node id must be valid UTF-8 text" } };
+    }
     if (node.id.empty() || node.id.contains('.') || node.id.contains('[') || node.id.contains(']'))
     {
         return std::unexpected{ std::format("'{}' is not a valid node id (non-empty, without '.', '[' and ']')", node.id) };

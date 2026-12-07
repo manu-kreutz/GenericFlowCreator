@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Checks the function documentation required by DOC-002.
+"""Checks the function documentation required by DOC-002 - in every language of the project.
 
-Every documented function, function template and function-like macro needs
+C++ (.cppm, .hpp, .cpp): every documented function, function template and function-like macro needs
   - a `@brief`,
   - a `@param[in|out|in,out] name` for every named parameter (macros: `@param name`),
   - a `@tparam Name` for every template parameter,
@@ -12,14 +12,23 @@ Doxygen does not read. Doxygen (WARN_IF_UNDOCUMENTED) fails on undocumented enti
 cannot reliably check the parameters of exported module functions (requirements OP-12). This script
 closes that gap.
 
+Python (.py): every function needs a docstring with a `:param name:` for every parameter (except
+`self` and `cls`) and a `:returns:` if it returns a value.
+
+Shell (.sh): every function needs a comment block directly above it that names every positional
+argument it uses (`$1`, `$2`, ...).
+
 Usage: check_docs.py <file or directory>...   (exit code 1 if a gap was found)
 """
+
+import ast
 
 import pathlib
 import re
 import sys
 
-SUFFIXES = {'.cppm', '.hpp', '.cpp'}
+CPP_SUFFIXES = {'.cppm', '.hpp', '.cpp'}
+SUFFIXES = CPP_SUFFIXES | {'.py', '.sh'}
 SPECIFIERS = r'\b(static|constexpr|consteval|inline|explicit|virtual|friend|extern\s+"C"|export)\b'
 NOT_FUNCTIONS = r'(class|struct|enum|union|concept|using|namespace|module|import|export\s+(module|import))\b'
 KEYWORDS = {'if', 'for', 'while', 'switch', 'return', 'sizeof', 'decltype', 'requires', 'alignas', 'noexcept',
@@ -27,7 +36,11 @@ KEYWORDS = {'if', 'for', 'while', 'switch', 'return', 'sizeof', 'decltype', 'req
 
 
 def split_top_level(text):
-    """Splits a parameter list at commas that are not nested in brackets."""
+    """Splits a parameter list at commas that are not nested in brackets.
+
+    :param text: the parameter list without the enclosing parentheses.
+    :returns: the parameters as written, without the separating commas.
+    """
     depth, current, parts = 0, '', []
     for character in text:
         if character in '<([{':
@@ -45,7 +58,14 @@ def split_top_level(text):
 
 
 def closing(text, begin, open_char, close_char):
-    """Returns the index of the bracket closing the one at `begin`, or None."""
+    """Finds the bracket that closes an opening one, taking nesting into account.
+
+    :param text: the text to search.
+    :param begin: the index of the opening bracket in `text`.
+    :param open_char: the opening bracket character, e.g. '('.
+    :param close_char: the matching closing bracket character, e.g. ')'.
+    :returns: the index of the closing bracket, or None if it is missing.
+    """
     depth = 0
     for index in range(begin, len(text)):
         if text[index] == open_char:
@@ -58,7 +78,12 @@ def closing(text, begin, open_char, close_char):
 
 
 def declaration(lines, start):
-    """Joins the declaration following a doc block, up to its body or terminating semicolon."""
+    """Joins the declaration following a doc block, up to its body or terminating semicolon.
+
+    :param lines: the lines of the file.
+    :param start: the index of the first line after the doc block.
+    :returns: the declaration as one string.
+    """
     text = ''
     for line in lines[start:start + 20]:
         stripped = line.strip()
@@ -71,7 +96,11 @@ def declaration(lines, start):
 
 
 def parameter_names(parameter_list):
-    """Returns the names of the named parameters in a parameter list."""
+    """Extracts the names of the named parameters in a parameter list.
+
+    :param parameter_list: the parameter list without the enclosing parentheses.
+    :returns: the parameter names; unnamed parameters and `void` are left out.
+    """
     names = []
     for parameter in split_top_level(parameter_list):
         parameter = parameter.split('=')[0].strip()
@@ -82,7 +111,11 @@ def parameter_names(parameter_list):
 
 
 def analyse_macro(text):
-    """Describes a function-like macro, or returns None for an object-like one."""
+    """Describes a function-like macro.
+
+    :param text: the `#define` line.
+    :returns: a description (name, params, tparams, needs_return, macro) or None for an object-like macro.
+    """
     match = re.match(r'#\s*define\s+([A-Za-z_][A-Za-z_0-9]*)\(([^)]*)\)', text)
     if not match:
         return None
@@ -91,7 +124,11 @@ def analyse_macro(text):
 
 
 def analyse(text):
-    """Describes the function declared in `text`, or returns None if it declares no function."""
+    """Describes the function declared in a text.
+
+    :param text: the declaration, as joined by `declaration`.
+    :returns: a description (name, params, tparams, needs_return, macro) or None if it declares no function.
+    """
     if text.startswith('#'):
         return analyse_macro(text)
     template_parameters = []
@@ -137,13 +174,24 @@ CONTROL = re.compile(r'(if|else|for|while|switch|catch|do|return|case|TEST|TEST_
 
 
 def is_return_type_line(line):
-    """Tells whether a line holds only the return type of a signature that continues on the next line."""
+    """Tells whether a line holds only the return type of a signature that continues on the next line.
+
+    :param line: the line (surrounding spaces are ignored).
+    :returns: True if it is not empty, no comment, preprocessor line or closing brace, and does not end with
+        one of `; { } ( ) : ,` - e.g. `[[nodiscard]] std::optional<int>`.
+    """
     stripped = line.strip()
     return bool(stripped) and not stripped.startswith(('/', '#', '}')) and not re.search(r'[;{}():,]\s*$', stripped)
 
 
 def continues_previous_line(lines, index):
-    """Tells whether a line continues an expression or condition of the line before."""
+    """Tells whether a line continues an expression or condition of the line before.
+
+    :param lines: the lines of the file.
+    :param index: the index of the line to test.
+    :returns: True if the line starts with an operator (`&&`, `||`, `?`, `:`, `+`, ...) or the line before
+        has more opening than closing parentheses.
+    """
     if lines[index].strip().startswith(('&&', '||', '?', ':', '+', '-', '*', '/', '<<', '|')):
         return True
     previous = lines[index - 1] if index > 0 else ''
@@ -151,7 +199,12 @@ def continues_previous_line(lines, index):
 
 
 def is_documented(lines, index):
-    """Tells whether the declaration starting at `index` is preceded by a doc block."""
+    """Tells whether a declaration is preceded by a doc block.
+
+    :param lines: the lines of the file.
+    :param index: the index of the first line of the declaration.
+    :returns: True if the lines above it (attributes and template heads skipped) end a `///` block.
+    """
     previous = index - 1
     while previous >= 0 and (re.match(r'\s*(template\b|requires\b|//(?!/)|\[\[)', lines[previous])
                              or is_return_type_line(lines[previous])):
@@ -160,7 +213,12 @@ def is_documented(lines, index):
 
 
 def undocumented_definitions(path, lines):
-    """Reports function definitions (one-line signature; body on the next or the same line) without a doc block."""
+    """Reports function definitions (one-line signature; body on the next or the same line) without a doc block.
+
+    :param path: the file, used in the printed messages.
+    :param lines: the lines of the file.
+    :returns: the number of undocumented definitions.
+    """
     gaps = 0
     for index, line in enumerate(lines[:-1]):
         stripped = line.strip()
@@ -183,7 +241,11 @@ def undocumented_definitions(path, lines):
 
 
 def check_file(path):
-    """Prints and counts the documentation gaps of one file."""
+    """Prints and counts the documentation gaps of one C++ file.
+
+    :param path: the file to check.
+    :returns: the number of functions with gaps.
+    """
     lines = path.read_text(encoding='utf-8').split('\n')
     gaps = undocumented_definitions(path, lines)
     index = 0
@@ -220,13 +282,92 @@ def check_file(path):
     return gaps
 
 
+def returns_value(function):
+    """Tells whether a Python function returns a value.
+
+    :param function: the function node of the syntax tree.
+    :returns: True if it has a return annotation other than None or a `return <value>` of its own
+        (returns of nested functions do not count).
+    """
+    if function.returns is not None:
+        return not (isinstance(function.returns, ast.Constant) and function.returns.value is None)
+    nested = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+    pending = list(ast.iter_child_nodes(function))
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.Return) and node.value is not None:
+            return True
+        if not isinstance(node, nested):
+            pending.extend(ast.iter_child_nodes(node))
+    return False
+
+
+def check_python(path):
+    """Prints and counts the documentation gaps of one Python file.
+
+    :param path: the file to check.
+    :returns: the number of functions with gaps.
+    """
+    tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+    gaps = 0
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        docstring = ast.get_docstring(node) or ''
+        problems = [] if docstring else ['no docstring']
+        arguments = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+        arguments += [a for a in (node.args.vararg, node.args.kwarg) if a is not None]
+        for argument in arguments:
+            if argument.arg not in {'self', 'cls'} and not re.search(rf':param {argument.arg}:', docstring):
+                problems.append(f':param {argument.arg}: missing')
+        if returns_value(node) and ':returns:' not in docstring:
+            problems.append(':returns: missing')
+        if problems:
+            gaps += 1
+            print(f'{path}:{node.lineno}: {node.name}: {", ".join(problems)}')
+    return gaps
+
+
+def check_shell(path):
+    """Prints and counts the documentation gaps of one shell script.
+
+    :param path: the file to check.
+    :returns: the number of functions with gaps.
+    """
+    lines = path.read_text(encoding='utf-8').split('\n')
+    gaps = 0
+    for index, line in enumerate(lines):
+        match = re.match(r'\s*(?:function\s+)?([A-Za-z_][A-Za-z_0-9]*)\s*\(\)\s*\{', line)
+        if not match:
+            continue
+        comment_start = index
+        while comment_start > 0 and lines[comment_start - 1].lstrip().startswith('#'):
+            comment_start -= 1
+        comment = '\n'.join(lines[comment_start:index])
+        end = index + 1
+        while end < len(lines) and not lines[end].startswith('}'):
+            end += 1
+        used = sorted(set(re.findall(r'\$\{?([1-9])\b', '\n'.join(lines[index:end]))))
+        problems = [] if comment else ['no comment block above the function']
+        problems += [f'argument ${number} not described' for number in used if comment and f'${number}' not in comment]
+        if problems:
+            gaps += 1
+            print(f'{path}:{index + 1}: {match.group(1)}: {", ".join(problems)}')
+    return gaps
+
+
 def main(arguments):
-    """Checks all C++ sources below the given files or directories."""
+    """Checks all C++, Python and shell sources below the given files or directories.
+
+    :param arguments: the files and directories to check.
+    :returns: the process exit code, 1 if a gap was found.
+    """
     paths = []
     for argument in arguments:
         root = pathlib.Path(argument)
         paths += sorted(p for p in root.rglob('*') if p.suffix in SUFFIXES) if root.is_dir() else [root]
-    gaps = sum(check_file(path) for path in paths)
+    checks = {'.py': check_python, '.sh': check_shell}
+    gaps = sum(checks.get(path.suffix, check_file)(path) for path in paths)
     print(f'check_docs: {len(paths)} file(s), {gaps} function(s) with documentation gaps')
     return 1 if gaps else 0
 

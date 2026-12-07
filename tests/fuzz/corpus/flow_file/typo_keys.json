@@ -1,0 +1,6 @@
+{
+  "format": "gfc.flow/1",
+  "libraries": ["power.events"],
+  "node": [{ "id": "a", "typ": "consumer.three_phase", "paramters": { "P_phase": "2 kW" } }],
+  "links": [{ "form": "a.supply", "to": "b.outlets[0]" }]
+}

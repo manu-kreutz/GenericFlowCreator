@@ -43,6 +43,14 @@ repos:
         entry: actionlint
         language: system
         files: ^\.github/workflows/.*\.ya?ml$
+      # The fuzzing dictionaries are generated from units, functions, JSON keys, the CLI and the
+      # examples; a change to any of them must regenerate the dictionaries (TST-004).
+      - id: fuzz-dictionaries
+        name: fuzz dictionaries up to date
+        entry: python3 -I tools/make_fuzz_dictionaries.py --check
+        language: system
+        pass_filenames: false
+        files: ^(src/units/catalogue\.cppm|src/expr/evaluate\.cppm|src/model/(library|flow)_io\.cppm|src/cli/cli\.cppm|examples/.*\.json|tests/fuzz/dictionaries/.*|tools/make_fuzz_dictionaries\.py)$
       - id: build-and-test
         name: build and test (gcc-debug workflow)
         entry: cmake --workflow --preset gcc-debug

@@ -1,0 +1,14 @@
+{
+  "format": "gfc.library/1",
+  "library": { "id": "typo", "version": "0.1.0", "description": "Typical mistakes" },
+  "pin_types": [{ "id": "dc", "fields": [{ "name": "P", "kind": "Power" }] }],
+  "node_types": [
+    {
+      "id": "load",
+      "parameters": [{ "name": "P", "kind": "power", "default": "1 KW" }],
+      "pins": [{ "name": "supply", "direction": "Output", "type": "dc" }],
+      "outputs": { "supply.P": "Max(P, 0 W)" },
+      "checks": [{ "condition": "P => 0 W", "severity": "warn", "message": "{P" }]
+    }
+  ]
+}

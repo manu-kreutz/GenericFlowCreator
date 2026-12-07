@@ -342,6 +342,10 @@ TEST(Edit, ChangesNodes)
               "parameter 'P' needs power, got current");
     EXPECT_EQ(gfc::model::addNode(loaded, flow, Node{ .id = "", .type = "load", .label = {}, .parameters = {} }).error(),
               "'' is not a valid node id (non-empty, without '.', '[' and ']')");
+    // Found by the edit_session fuzz target: saving would replace the invalid byte, so reloading gave another id.
+    EXPECT_EQ(gfc::model::addNode(loaded, flow, Node{ .id = "n\xFF", .type = "load", .label = {}, .parameters = {} }).error(),
+              "a node id must be valid UTF-8 text");
+    EXPECT_TRUE(gfc::model::addNode(loaded, flow, Node{ .id = "b\xC3\xBChne", .type = "load", .label = {}, .parameters = {} }).has_value());
 
     flow = *gfc::model::removeNode(flow, "a");
     EXPECT_TRUE(flow.links.empty());

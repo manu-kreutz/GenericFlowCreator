@@ -69,6 +69,36 @@ TEST(Engine, ReportsFailedChecksAfterAnEdit)
     EXPECT_EQ(food.checks.at(0).message, "phase current 52.09 A exceeds the rating of 32 A");
 }
 
+// Found by the edit_session fuzz target: with cos_phi = 0 the sound system computes supply.P but not
+// supply.S. Its outputs are published all or nothing, and every node downstream reports the missing
+// input instead of a total without the sound system (an important note for the editor).
+TEST(Engine, ReportsInputsOfNodesThatFailed)
+{
+    const auto workspace = festival();
+    const auto edited =
+        gfc::model::setParameter(workspace.catalog, workspace.flows.front().second, "sound", { .name = "cos_phi", .text = "0" });
+    ASSERT_TRUE(edited.has_value());
+    const auto evaluation = gfc::engine::evaluate(workspace.catalog, *edited);
+    ASSERT_TRUE(evaluation.has_value());
+
+    const gfc::engine::NodeResult sound = evaluation->find("sound").value();
+    EXPECT_FALSE(sound.complete());
+    EXPECT_FALSE(sound.diagnostics.empty());
+
+    const gfc::engine::NodeResult stage = evaluation->find("stage").value();
+    EXPECT_FALSE(stage.complete());
+    ASSERT_EQ(stage.diagnostics.size(), 1U);
+    EXPECT_EQ(stage.diagnostics.front().message, "input 'outlets[0]' is not available: node 'sound' could not be evaluated");
+    EXPECT_EQ(stage.diagnostics.front().location.pointer, "/inputs/outlets[0]");
+
+    EXPECT_EQ(evaluation->find("main").value().diagnostics.front().message,
+              "input 'outlets[0]' is not available: node 'stage' could not be evaluated");
+    EXPECT_EQ(evaluation->find("gen").value().diagnostics.front().message,
+              "input 'outlets[0]' is not available: node 'main' could not be evaluated");
+    EXPECT_TRUE(evaluation->find("food").value().complete());
+    EXPECT_TRUE(evaluation->find("light").value().complete());
+}
+
 constexpr std::string_view LIBRARY = R"({
   "format": "gfc.library/1",
   "library": { "id": "t", "version": "1" },
@@ -127,7 +157,8 @@ TEST(Engine, ReportsEvaluationErrorsPerNode)
     EXPECT_EQ(sink.diagnostics.front().message, "check '1 / 0 > 1': division by zero");
 
     EXPECT_EQ(evaluation->find("b")->diagnostics.front().message, "out.v: division by zero");
-    EXPECT_EQ(evaluation->find("k2")->diagnostics.front().message, "ratio: 'in.v' has no value");
+    // Linked to a node that failed: names the cause. Not linked at all ("lonely"): the formula reports it.
+    EXPECT_EQ(evaluation->find("k2")->diagnostics.front().message, "input 'in[0]' is not available: node 'b' could not be evaluated");
     EXPECT_EQ(evaluation->find("lonely")->diagnostics.front().message, "ratio: 'in.v' has no value");
     EXPECT_EQ(evaluation->find("ghost")->diagnostics.front().message, "unknown node type 'vanished'");
 

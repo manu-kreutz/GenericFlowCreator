@@ -64,12 +64,18 @@ gfc_add_test(
             unit/core/build_info_test.cpp
             unit/core/diagnostics_test.cpp
             unit/core/lookup_test.cpp
+            unit/core/text_test.cpp
     LIBRARIES gfc::core
 )
 gfc_add_test(
     gfc_units_unit_tests
-    SOURCES unit/units/units_test.cpp unit/units/mp_units_test.cpp
+    SOURCES unit/units/units_test.cpp unit/units/mp_units_test.cpp unit/units/dictionary_test.cpp
     LIBRARIES gfc::units
+)
+# The fuzzing dictionaries must list every unit and kind of the registry (TST-004).
+target_compile_definitions(
+    gfc_units_unit_tests
+    PRIVATE GFC_FUZZ_DICTIONARY_DIR="${PROJECT_SOURCE_DIR}/tests/fuzz/dictionaries"
 )
 gfc_add_test(
     gfc_data_unit_tests
@@ -114,14 +120,18 @@ endif ()
 add_subdirectory(fuzz)
 
 # --- Source checks (DOC-002, LNG-008) -------------------------------------------------------------
-# Every function needs @brief, @param with direction, @tparam and @return - in the sources and in the
-# tests, which Doxygen does not read. Doxygen cannot check parameters of exported module functions
-# (OP-12), so a script does.
+# Every function in every language is documented: C++ with @brief, @param with direction, @tparam and
+# @return - in the sources and in the tests, which Doxygen does not read; Python with a docstring with
+# :param: and :returns:; shell functions with a comment naming their arguments. Doxygen cannot check
+# parameters of exported module functions (OP-12), so a script does.
 find_package(Python3 COMPONENTS Interpreter)
 if (Python3_Interpreter_FOUND)
-    add_test(NAME docs.function_documentation
-             COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/check_docs.py
-                     ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}
+    add_test(
+        NAME docs.function_documentation
+        COMMAND
+            Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/check_docs.py
+            ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/tools
+            ${PROJECT_SOURCE_DIR}/docs
     )
 endif ()
 

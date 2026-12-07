@@ -2,6 +2,7 @@
 # Runs every AFL++ fuzz target of a gcc-fuzz build for a bounded time (TST-004).
 #
 # Usage: tools/fuzz.sh [build-dir] [seconds-per-target] [parallel-jobs]   (defaults: build/gcc-fuzz, 60, number of CPUs)
+# Each target fuzzes with the dictionaries listed in <build-dir>/fuzz_targets.txt (tests/fuzz/dictionaries).
 # Targets run in parallel, one AFL++ instance (one CPU) per target, at most parallel-jobs at a time.
 # Findings are written to <build-dir>/fuzz-findings/<target>/; the script fails if any crash or hang was found.
 set -euo pipefail
@@ -26,14 +27,22 @@ export GFC_LOG_PATH="${BUILD_DIR}/fuzz-log/"
 
 mkdir -p "${BUILD_DIR}/fuzz-findings"
 
-# Fuzzes one target and writes its summary line to <findings>.result; exit status 1 on a finding.
+# Fuzzes one target and writes its summary line to <findings>.result.
+# Arguments: $1 the fuzz executable, $2 its seed corpus folder, $3 its dictionaries (comma separated,
+#            may be empty). Exit status: 0 if nothing was found, 1 on a crash, hang or afl-fuzz failure.
 fuzz_target() {
-    local executable="$1" corpus="$2"
-    local name findings crashes hangs execs
+    local executable="$1" corpus="$2" dictionaries="$3"
+    local name findings crashes hangs execs dictionary
+    local extras=() dictionary_list=()
+    # Dictionaries (comma separated): right and wrong tokens AFL++ inserts as a whole (-x, at most 4).
+    IFS=',' read -r -a dictionary_list <<<"${dictionaries}"
+    for dictionary in "${dictionary_list[@]}"; do
+        extras+=(-x "${dictionary}")
+    done
     name="$(basename "${executable}")"
     findings="${BUILD_DIR}/fuzz-findings/${name}"
     rm -rf "${findings}" "${findings}.result"
-    if ! afl-fuzz -V "${SECONDS_PER_TARGET}" -i "${corpus}" -o "${findings}" -- "${executable}" >"${findings}.log" 2>&1; then
+    if ! afl-fuzz -V "${SECONDS_PER_TARGET}" "${extras[@]}" -i "${corpus}" -o "${findings}" -- "${executable}" >"${findings}.log" 2>&1; then
         echo "${name}: afl-fuzz failed, see ${findings}.log" >"${findings}.result"
         return 1
     fi
@@ -54,7 +63,8 @@ for line in "${targets[@]}"; do
         wait -n || failed=1
         running=$((running - 1))
     fi
-    fuzz_target "${line%%|*}" "${line#*|}" &
+    IFS='|' read -r executable corpus dictionaries <<<"${line}"
+    fuzz_target "${executable}" "${corpus}" "${dictionaries}" &
     running=$((running + 1))
 done
 while (( running > 0 )); do
