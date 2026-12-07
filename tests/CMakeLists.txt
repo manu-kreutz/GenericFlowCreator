@@ -64,6 +64,7 @@ gfc_add_test(
             unit/core/build_info_test.cpp
             unit/core/diagnostics_test.cpp
             unit/core/lookup_test.cpp
+            unit/core/text_test.cpp
     LIBRARIES gfc::core
 )
 gfc_add_test(
