@@ -4,3 +4,6 @@ contact_links:
   - name: Documentation
     url: https://manu-kreutz.github.io/GenericFlowCreator/
     about: Read the documentation before opening an issue.
+  - name: Security vulnerability
+    url: https://github.com/manu-kreutz/GenericFlowCreator/security/advisories/new
+    about: Report security problems privately (see SECURITY.md), never in a public issue.
