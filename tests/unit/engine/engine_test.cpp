@@ -69,6 +69,24 @@ TEST(Engine, ReportsFailedChecksAfterAnEdit)
     EXPECT_EQ(food.checks.at(0).message, "phase current 52.09 A exceeds the rating of 32 A");
 }
 
+// Found by the edit_session fuzz target: with cos_phi = 0 the sound system computes supply.P but not
+// supply.S. The half-computed pin used to reach the stage distributor and broke a contract; now the
+// node publishes no outputs and the rest of the flow is still evaluated.
+TEST(Engine, PublishesOutputsAllOrNothing)
+{
+    const auto workspace = festival();
+    const auto edited =
+        gfc::model::setParameter(workspace.catalog, workspace.flows.front().second, "sound", { .name = "cos_phi", .text = "0" });
+    ASSERT_TRUE(edited.has_value());
+    const auto evaluation = gfc::engine::evaluate(workspace.catalog, *edited);
+    ASSERT_TRUE(evaluation.has_value());
+
+    const gfc::engine::NodeResult sound = evaluation->find("sound").value();
+    EXPECT_FALSE(sound.complete());
+    EXPECT_FALSE(sound.diagnostics.empty());
+    EXPECT_TRUE(evaluation->find("food").value().complete());
+}
+
 constexpr std::string_view LIBRARY = R"({
   "format": "gfc.library/1",
   "library": { "id": "t", "version": "1" },

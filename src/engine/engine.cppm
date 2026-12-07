@@ -277,6 +277,9 @@ using OutputStore = std::map<PinKey, std::map<std::string, expr::Value, std::les
         environment.values.insert_or_assign(definition.target, *value);
         result.values.push_back({ .name = definition.target, .type = definition.type, .value = std::move(*value) });
     }
+    // A node publishes its outputs all or nothing: if one output field fails, linked nodes see the pin
+    // as not computed instead of a pin with missing fields (found by the edit_session fuzz target).
+    OutputStore computed;
     for (const model::Definition & definition : type->outputs)
     {
         auto value = run(definition, "outputs");
@@ -286,10 +289,11 @@ using OutputStore = std::map<PinKey, std::map<std::string, expr::Value, std::les
         }
         result.outputs.push_back({ .name = definition.target, .type = definition.type, .value = *value });
         const std::size_t dot = definition.target.find('.');
-        outputs[PinKey{ .node = node.id, .pin = definition.target.substr(0, dot) }].insert_or_assign(definition.target.substr(dot + 1),
-                                                                                                     *value);
+        computed[PinKey{ .node = node.id, .pin = definition.target.substr(0, dot) }].insert_or_assign(definition.target.substr(dot + 1),
+                                                                                                      *value);
         environment.values.insert_or_assign(definition.target, std::move(*value));
     }
+    outputs.merge(computed);
 
     for (const model::Check & check : type->checks)
     {
