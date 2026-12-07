@@ -98,8 +98,13 @@ jobs:
         run: git config --global --add safe.directory "${GITHUB_WORKSPACE}"
       - uses: codecov/codecov-action@v7
         if: ${{ !cancelled() }}
+        # Upload only gcovr's report (it applies the project's filters and exclusions): no own search
+        # for coverage files and no gcov plugin, which would add third-party and standard headers.
         with:
           files: build/gcc-coverage/coverage/cobertura.xml
+          disable_search: true
+          plugins: noop
+          slug: ${{ github.repository }}
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
       - uses: actions/upload-artifact@v7
