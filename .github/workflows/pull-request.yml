@@ -14,31 +14,24 @@ jobs:
   title:
     runs-on: ubuntu-24.04
     steps:
-      - uses: amannn/action-semantic-pull-request@v6
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          types: |
-            feat
-            fix
-            docs
-            test
-            refactor
-            build
-            ci
-            chore
-            perf
-            style
-            revert
-          requireScope: true
-
-      - name: Label by type
+      # Checked with a script instead of a third-party action: this workflow runs with write permissions,
+      # and the third-party action made every run end in startup_failure, so the required `title` check
+      # never reported and blocked every pull request.
+      - name: Check title and label by type
         uses: actions/github-script@v9
         with:
           script: |
+            const types = ['feat', 'fix', 'docs', 'test', 'refactor', 'build', 'ci', 'chore', 'perf', 'style', 'revert'];
             const title = context.payload.pull_request.title;
-            const match = /^(\w+)(\([^)]+\))?(!)?:/.exec(title);
-            if (!match) return;
+            // type(scope)!: description, with a mandatory scope (DEV-005).
+            const match = /^(\w+)\(([^()\s]+)\)(!)?: \S/.exec(title);
+            if (!match || !types.includes(match[1])) {
+              core.setFailed(
+                `PR title "${title}" does not follow Conventional Commits with a scope (DEV-005, DEV-009).\n` +
+                `Expected "type(scope): description" or "type(scope)!: description", type one of: ${types.join(', ')}.`,
+              );
+              return;
+            }
             const [, type, , breaking] = match;
             const byType = {
               feat: 'enhancement', fix: 'bug', perf: 'performance', docs: 'documentation', test: 'tests',
