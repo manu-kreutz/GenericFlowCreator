@@ -51,19 +51,22 @@ repos:
         language: system
         pass_filenames: false
         files: ^(src/units/catalogue\.cppm|src/expr/evaluate\.cppm|src/model/(library|flow)_io\.cppm|src/cli/cli\.cppm|examples/.*\.json|tests/fuzz/dictionaries/.*|tools/make_fuzz_dictionaries\.py)$
+      # The build-and-test and clang-tidy hooks run before a push only if the pushed commits change a
+      # file they depend on; CI runs both on every pull request anyway (DEV-004). The tests also check
+      # the formatting and the function documentation of tools/ and of the Python and shell files in docs/.
       - id: build-and-test
         name: build and test (gcc-debug workflow)
         entry: cmake --workflow --preset gcc-debug
         language: system
         pass_filenames: false
-        always_run: true
+        files: ^(src/|tests/|cmake/|tools/|examples/|docs/.*\.(py|sh)$|CMakeLists\.txt$|CMakePresets\.json$|\.clang-format$|\.cmake-format$)
         stages: [pre-push]
       - id: clang-tidy
         name: clang-tidy (via clangd, needs the gcc-debug build)
         entry: tools/clang-tidy.sh
         language: system
         pass_filenames: false
-        always_run: true
+        files: ^(src/|tests/|cmake/|tools/clang-tidy\.sh$|CMakeLists\.txt$|CMakePresets\.json$|\.clang-tidy$|\.clangd$)
         stages: [pre-push]
 
   - repo: https://github.com/compilerla/conventional-pre-commit
