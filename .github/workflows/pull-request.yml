@@ -2,8 +2,11 @@
 # which groups it in the generated release notes (DEV-010).
 name: Pull request
 
+# pull_request, not pull_request_target: GitHub refuses pull_request_target on public repositories by
+# default (the run ends in startup_failure), and the required `title` check then never reports. The job
+# checks out no code, so running the PR's own version of this file is safe.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:
@@ -14,32 +17,29 @@ jobs:
   title:
     runs-on: ubuntu-24.04
     steps:
-      - uses: amannn/action-semantic-pull-request@v6
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          types: |
-            feat
-            fix
-            docs
-            test
-            refactor
-            build
-            ci
-            chore
-            perf
-            style
-            revert
-          requireScope: true
-
-      - name: Label by type
+      # A script instead of a third-party action keeps outside code out of a job with write permissions.
+      - name: Check title and label by type
         uses: actions/github-script@v9
         with:
           script: |
+            const types = ['feat', 'fix', 'docs', 'test', 'refactor', 'build', 'ci', 'chore', 'perf', 'style', 'revert'];
             const title = context.payload.pull_request.title;
-            const match = /^(\w+)(\([^)]+\))?(!)?:/.exec(title);
-            if (!match) return;
+            // type(scope)!: description, with a mandatory scope (DEV-005).
+            const match = /^(\w+)\(([^()\s]+)\)(!)?: \S/.exec(title);
+            if (!match || !types.includes(match[1])) {
+              core.setFailed(
+                `PR title "${title}" does not follow Conventional Commits with a scope (DEV-005, DEV-009).\n` +
+                `Expected "type(scope): description" or "type(scope)!: description", type one of: ${types.join(', ')}.`,
+              );
+              return;
+            }
             const [, type, , breaking] = match;
+            // A pull request from a fork gets a read-only token: the title is checked, labels are skipped.
+            const pr = context.payload.pull_request;
+            if (pr.head.repo?.full_name !== pr.base.repo.full_name) {
+              core.notice('Pull request from a fork: labels are not set (read-only token).');
+              return;
+            }
             const byType = {
               feat: 'enhancement', fix: 'bug', perf: 'performance', docs: 'documentation', test: 'tests',
               build: 'build', ci: 'ci', chore: 'maintenance', refactor: 'maintenance', style: 'maintenance',
