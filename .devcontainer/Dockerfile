@@ -118,3 +118,8 @@ ENV DEBIAN_FRONTEND=dialog
 
 USER ${USER_NAME}
 WORKDIR /home/${USER_NAME}
+
+# Create the cache folders as the user. Otherwise Docker creates ~/.cache as root when it mounts
+# the CPM cache volume at ~/.cache/cpm, and tools such as pre-commit cannot write to ~/.cache.
+# A new, empty volume also takes over the owner of the folder it is mounted on.
+RUN mkdir -p /home/${USER_NAME}/.cache/cpm
