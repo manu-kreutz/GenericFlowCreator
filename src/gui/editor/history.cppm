@@ -18,9 +18,11 @@ public:
     /// @brief Starts a history.
     /// @param[in] initial  the current value.
     /// @param[in] limit    the largest number of undo steps kept; older ones are dropped.
-    explicit History(T initial, std::size_t limit = 200) GFC_PRE(limit > 0) :
+    /// @pre @p limit is positive.
+    explicit History(T initial, std::size_t limit = 200) :
         _limit(limit)
     {
+        GFC_ASSERT(limit > 0); // precondition; GFC_PRE is not checked in templates (gfc/contracts.hpp)
         _states.push_back(std::move(initial));
     }
 
@@ -66,16 +68,20 @@ public:
 
     /// @brief Goes back one step.
     /// @return the now current value.
-    const T & undo() GFC_PRE(canUndo())
+    /// @pre a step can be undone.
+    const T & undo()
     {
+        GFC_ASSERT(canUndo()); // precondition; GFC_PRE is not checked in templates (gfc/contracts.hpp)
         --_position;
         return current();
     }
 
     /// @brief Goes forward one step.
     /// @return the now current value.
-    const T & redo() GFC_PRE(canRedo())
+    /// @pre a step can be redone.
+    const T & redo()
     {
+        GFC_ASSERT(canRedo()); // precondition; GFC_PRE is not checked in templates (gfc/contracts.hpp)
         ++_position;
         return current();
     }
