@@ -1,3 +1,7 @@
+module;
+
+#include "gfc/contracts.hpp"
+
 /// Geometry of the drawn flow: link curves and what lies under a point or inside a rectangle.
 export module gfc.editor:hit_test;
 
@@ -14,9 +18,13 @@ export namespace gfc::editor {
 /// @param[in] from  the output pin centre.
 /// @param[in] to    the input pin centre.
 /// @return start, two control points and end.
-[[nodiscard]] std::array<ui::Vec2, 4> linkCurve(ui::Vec2 from, ui::Vec2 to) noexcept
+[[nodiscard]] ui::Bezier linkCurve(ui::Vec2 from, ui::Vec2 to) noexcept
 {
-    const float handle = std::max(40.0F, std::abs(to.x - from.x) * 0.5F);
+    constexpr float MIN_HANDLE = 40.0F; // keeps a visible S-curve when the pins are almost above each other
+    // The control points lie horizontally next to the pins, so the link leaves the output to the right and
+    // enters the input from the left; their distance (the handle) grows with the horizontal gap:
+    //   handle = max(MIN_HANDLE, |to.x − from.x| / 2),  P₁ = from + (handle, 0),  P₂ = to − (handle, 0).
+    const float handle = std::max(MIN_HANDLE, std::abs(to.x - from.x) * 0.5F);
     return { from, from + ui::Vec2{ .x = handle, .y = 0.0F }, to - ui::Vec2{ .x = handle, .y = 0.0F }, to };
 }
 
@@ -24,10 +32,19 @@ export namespace gfc::editor {
 /// @param[in] points  start, two control points and end.
 /// @param[in] t       the curve parameter in [0, 1].
 /// @return the point at @p t.
-[[nodiscard]] constexpr ui::Vec2 bezierPoint(const std::array<ui::Vec2, 4> & points, float t) noexcept
+/// @pre 0 ≤ @p t ≤ 1.
+[[nodiscard]] constexpr ui::Vec2 bezierPoint(const ui::Bezier & points, float t) GFC_PRE(t >= 0.0F && t <= 1.0F)
 {
+    // Bernstein form of a cubic Bézier curve, with u = 1 − t:
+    //   B(t) = u³·P₀ + 3u²t·P₁ + 3ut²·P₂ + t³·P₃
+    constexpr float INNER_WEIGHT = 3.0F; // binomial coefficient C(3, 1) = C(3, 2) = 3 of the inner control points
     const float u = 1.0F - t;
-    return (points[0] * (u * u * u)) + (points[1] * (3.0F * u * u * t)) + (points[2] * (3.0F * u * t * t)) + (points[3] * (t * t * t));
+    const float w0 = u * u * u;
+    const float w1 = INNER_WEIGHT * u * u * t;
+    const float w2 = INNER_WEIGHT * u * t * t;
+    const float w3 = t * t * t;
+    const auto & [start, start_control, end_control, end] = points;
+    return (start * w0) + (start_control * w1) + (end_control * w2) + (end * w3);
 }
 
 /// @brief Computes the distance from a point to a line segment.
@@ -39,9 +56,15 @@ export namespace gfc::editor {
 {
     const ui::Vec2 segment = b - a;
     const float length_squared = ui::lengthSquared(segment);
-    const float t = length_squared <= 0.0F
-                        ? 0.0F
-                        : std::clamp((((point.x - a.x) * segment.x) + ((point.y - a.y) * segment.y)) / length_squared, 0.0F, 1.0F);
+    if (length_squared <= 0.0F)
+    {
+        return ui::length(point - a); // the segment is a single point
+    }
+    // Project the point onto the line through a and b, and clamp the projection to the segment:
+    //   t = ((point − a) · (b − a)) / |b − a|²,  t ∈ [0, 1];  closest point = a + t · (b − a)
+    const ui::Vec2 relative = point - a;
+    const float dot = (relative.x * segment.x) + (relative.y * segment.y);
+    const float t = std::clamp(dot / length_squared, 0.0F, 1.0F);
     return ui::length(point - (a + (segment * t)));
 }
 
@@ -49,11 +72,13 @@ export namespace gfc::editor {
 /// @param[in] points  the curve.
 /// @param[in] point   the point.
 /// @return the approximate shortest distance.
-[[nodiscard]] float curveDistance(const std::array<ui::Vec2, 4> & points, ui::Vec2 point) noexcept
+[[nodiscard]] float curveDistance(const ui::Bezier & points, ui::Vec2 point)
 {
+    // The curve is sampled at t = k / SEGMENTS (k = 0 … SEGMENTS) and the distance is the smallest distance
+    // to the polyline through the samples; 24 segments are accurate to well under a pixel for link curves.
     constexpr int SEGMENTS = 24;
     float best = std::numeric_limits<float>::max();
-    ui::Vec2 previous = points[0];
+    ui::Vec2 previous = points.front();
     for (int step = 1; step <= SEGMENTS; ++step)
     {
         const ui::Vec2 next = bezierPoint(points, static_cast<float>(step) / static_cast<float>(SEGMENTS));
@@ -82,9 +107,10 @@ struct Scene
     /// @brief The canvas rectangle of a node.
     /// @param[in] index  the index of the view.
     /// @return the rectangle, or an empty rectangle at the origin if the node has no position.
-    [[nodiscard]] ui::Rect rect(std::size_t index) const
+    /// @pre @p index is a valid view index.
+    [[nodiscard]] ui::Rect rect(std::size_t index) const GFC_PRE(index < views.size())
     {
-        const NodeView & view = views[index];
+        const NodeView & view = views.at(index);
         const auto position = positions.get().find(view.id);
         return ui::Rect::fromSize(position == positions.get().end() ? ui::Vec2{} : position->second, view.size);
     }
@@ -99,18 +125,18 @@ struct Scene
         {
             return std::nullopt;
         }
-        return findPin(views[*index], ref)
-            .transform(
-                [&](const PinView & pin)
-                {
-                    return rect(*index).min + pin.offset;
-                });
+        const NodeView & view = views.at(*index);
+        return findPin(view, ref).transform(
+            [&](const PinView & pin)
+            {
+                return rect(*index).min + pin.offset; // pin offsets are relative to the node's corner
+            });
     }
 
     /// @brief The curve of a link.
     /// @param[in] link  the link.
     /// @return the curve, or std::nullopt if a pin of the link does not exist.
-    [[nodiscard]] std::optional<std::array<ui::Vec2, 4>> curve(const model::Link & link) const
+    [[nodiscard]] std::optional<ui::Bezier> curve(const model::Link & link) const
     {
         const auto from = pinCenter(link.from);
         const auto to = pinCenter(link.to);
@@ -133,7 +159,7 @@ struct Scene
     std::ranges::stable_partition(order,
                                   [&](std::size_t index)
                                   {
-                                      return !selection.contains(views[index].id);
+                                      return !selection.contains(views.at(index).id);
                                   });
     return order;
 }
@@ -160,8 +186,11 @@ struct Scene
 /// @param[in] point   the canvas point.
 /// @param[in] radius  the largest distance in canvas units.
 /// @return the pin, or std::nullopt.
-[[nodiscard]] std::optional<model::PinRef> pinAt(const Scene & scene, ui::Vec2 point, float radius)
+/// @pre @p radius is not negative.
+[[nodiscard]] std::optional<model::PinRef> pinAt(const Scene & scene, ui::Vec2 point, float radius) GFC_PRE(radius >= 0.0F)
 {
+    // Squared distances are compared with radius², which orders the same way as the distances but needs no
+    // square root per pin.
     std::optional<model::PinRef> best;
     float best_distance = radius * radius;
     for (const auto & [index, view] : std::views::enumerate(scene.views))
@@ -185,7 +214,8 @@ struct Scene
 /// @param[in] point      the canvas point.
 /// @param[in] tolerance  the largest distance in canvas units.
 /// @return the index of the link, or std::nullopt.
-[[nodiscard]] std::optional<std::size_t> linkAt(const Scene & scene, ui::Vec2 point, float tolerance)
+/// @pre @p tolerance is not negative.
+[[nodiscard]] std::optional<std::size_t> linkAt(const Scene & scene, ui::Vec2 point, float tolerance) GFC_PRE(tolerance >= 0.0F)
 {
     std::optional<std::size_t> best;
     float best_distance = tolerance;

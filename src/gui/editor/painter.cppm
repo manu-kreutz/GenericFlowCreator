@@ -182,7 +182,30 @@ private:
     static constexpr float STATUS_RADIUS = 4.0F;     ///< Radius of the status dot.
     static constexpr float BADGE_ROUNDING = 4.0F;    ///< Corner radius of a badge.
     static constexpr float HOVER_GROWTH = 1.3F;      ///< Size factor of the hovered pin.
-    static constexpr float HIGHLIGHT_GROWTH = 1.4F;  ///< Width factor of highlighted links.
+    static constexpr float HIGHLIGHT_GROWTH = 1.4F;
+    static constexpr float LINK_HIGHLIGHT_TINT = 0.35F;   ///< Share of the text colour in a highlighted link.
+    static constexpr float GRID_DOT_PER_ZOOM = 2.4F;      ///< Grid dot size at zoom 1.
+    static constexpr float GRID_DOT_MIN = 1.2F;           ///< Smallest grid dot, so the grid stays visible.
+    static constexpr float GRID_DOT_MAX = 3.0F;           ///< Largest grid dot, so the grid stays quiet.
+    static constexpr float SELECTION_GAP = 1.5F;          ///< Space between a selected node and its accent ring.
+    static constexpr float SELECTION_WIDTH = 2.0F;        ///< Width of the accent ring of a selected node.
+    static constexpr float LINKED_PIN_BORDER = 2.0F;      ///< Width of the surface-coloured border of a linked pin.
+    static constexpr float OPEN_PIN_RING = 1.5F;          ///< Width of the ring of an open (unlinked) pin.
+    static constexpr float SELECTION_BOX_ROUNDING = 2.0F; ///< Corner radius of the rubber band.  ///< Width factor of highlighted links.
+
+    /// How a link is drawn.
+    enum class LinkLook : std::uint8_t
+    {
+        NORMAL,      ///< In the link colour.
+        HIGHLIGHTED, ///< Hovered or attached to a selected node: brighter and wider.
+    };
+
+    /// How a pin is drawn.
+    enum class PinLook : std::uint8_t
+    {
+        OPEN,   ///< No link ends here: a ring.
+        LINKED, ///< A link ends here: filled.
+    };
 
     /// How a node is emphasised.
     struct Emphasis
@@ -226,15 +249,28 @@ private:
     void paintGrid(const Canvas & canvas, ui::Vec2 view_size) const
     {
         const float spacing = gridSpacing(canvas.zoom());
-        const float dot = std::clamp(2.4F * canvas.zoom(), 1.2F, 3.0F);
+        const float dot = std::clamp(GRID_DOT_PER_ZOOM * canvas.zoom(), GRID_DOT_MIN, GRID_DOT_MAX);
         const ui::Vec2 dot_size{ .x = dot, .y = dot };
         const ui::Fill fill{ .color = _palette.grid, .rounding = dot * 0.5F };
         const ui::Vec2 first{ .x = gridStart(canvas.offset().x, spacing), .y = gridStart(canvas.offset().y, spacing) };
-        for (float y = first.y; y < view_size.y + spacing; y += spacing)
+        // The dots run from the first grid line to one spacing past the view's far edge. Per axis, the k-th line
+        // (k ≥ 0) lies at first + k · spacing, so the line count is ⌈(view_size + spacing − first) / spacing⌉.
+        const ui::Vec2 one_more{ .x = spacing, .y = spacing };
+        const ui::Vec2 covered = view_size + one_more - first;
+        const auto lines = [spacing](float length)
         {
-            for (float x = first.x; x < view_size.x + spacing; x += spacing)
+            return static_cast<int>(std::ceil(length / spacing));
+        };
+        const int rows = lines(covered.y);
+        const int columns = lines(covered.x);
+        for (int row = 0; row < rows; ++row)
+        {
+            for (int column = 0; column < columns; ++column)
             {
-                const ui::Vec2 position{ .x = x, .y = y };
+                const ui::Vec2 position{
+                    .x = first.x + (static_cast<float>(column) * spacing),
+                    .y = first.y + (static_cast<float>(row) * spacing),
+                };
                 list().fillRect(ui::Rect::fromSize(position, dot_size), fill);
             }
         }
@@ -255,22 +291,23 @@ private:
             }
             const bool highlighted = hovered == static_cast<std::size_t>(index) || state.selection.contains(link.from.node)
                                      || state.selection.contains(link.to.node);
-            list().bezier(state.canvas.toView(*curve), linkStroke(highlighted, state.canvas.zoom()));
+            const LinkLook look = highlighted ? LinkLook::HIGHLIGHTED : LinkLook::NORMAL;
+            list().bezier(state.canvas.toView(*curve), linkStroke(look, state.canvas.zoom()));
         }
     }
 
     /// @brief The stroke of a link.
-    /// @param[in] highlighted  whether the link is highlighted.
-    /// @param[in] zoom         the zoom factor.
+    /// @param[in] look  normal or highlighted.
+    /// @param[in] zoom  the zoom factor.
     /// @return colour and width of the link.
-    [[nodiscard]] ui::Stroke linkStroke(bool highlighted, float zoom) const noexcept
+    [[nodiscard]] ui::Stroke linkStroke(LinkLook look, float zoom) const
     {
         const float thickness = _style.link_thickness * zoom;
-        if (highlighted)
+        if (look == LinkLook::HIGHLIGHTED)
         {
-            return { .color = ui::mix(_palette.link, _palette.text, 0.35F), .thickness = thickness * HIGHLIGHT_GROWTH };
+            return { .color = ui::mix(_palette.link, _palette.text, LINK_HIGHLIGHT_TINT), .thickness = thickness * HIGHLIGHT_GROWTH };
         }
-        return { .color = _palette.link.withAlpha(0.9F), .thickness = thickness };
+        return { .color = _palette.link.withAlpha(ui::opacity::NEAR_OPAQUE), .thickness = thickness };
     }
 
     /// @brief Paints the visible nodes in drawing order (selected nodes on top).
@@ -280,6 +317,8 @@ private:
     /// @param[in] visible  the visible canvas area.
     void paintNodes(const Scene & scene, const EditorState & state, const Overlay & overlay, const ui::Rect & visible) const
     {
+        // Pins stick out of the node edges by their radius; one pin diameter of slack keeps them painted
+        // while their node is just outside the view.
         const ui::Rect area = visible.expanded(_style.pin_radius * 2.0F);
         for (const std::size_t index : drawOrder(scene.views, state.selection))
         {
@@ -288,7 +327,7 @@ private:
             {
                 continue;
             }
-            const NodeView & view = scene.views[index];
+            const NodeView & view = scene.views.at(index);
             const PlacedNode node{ view, state.canvas.toView(rect.min), state.canvas.zoom() };
             const Emphasis emphasis{ .selected = state.selection.contains(view.id), .hovered = overlay.hovered_node == index };
             paintNode(node, emphasis);
@@ -335,8 +374,9 @@ private:
         const float rounding = node.scaled(_style.rounding);
         if (emphasis.selected)
         {
-            const float gap = node.scaled(1.5F);
-            list().strokeRect(node.rect().expanded(gap), { .color = _palette.accent, .thickness = node.scaled(2.0F) }, rounding + gap);
+            const float gap = node.scaled(SELECTION_GAP);
+            const ui::Stroke ring{ .color = _palette.accent, .thickness = node.scaled(SELECTION_WIDTH) };
+            list().strokeRect(node.rect().expanded(gap), ring, rounding + gap); // the ring's corners follow the node's
             return;
         }
         const ui::Color color = emphasis.hovered ? _palette.text_muted : _palette.border;
@@ -377,7 +417,7 @@ private:
         const ui::Vec2 dot{ .x = node.width() - _style.padding, .y = _style.header_height * 0.5F };
         const ui::Circle status{ .center = node.at(dot), .radius = node.scaled(STATUS_RADIUS) };
         list().fillCircle(status, statusColor(node.view().status, _palette));
-        list().strokeCircle(status, { .color = _palette.text_on_accent.withAlpha(0.8F) });
+        list().strokeCircle(status, { .color = _palette.text_on_accent.withAlpha(ui::opacity::DOMINANT) });
     }
 
     /// @brief Paints the pin labels: inputs at the left edge, outputs right-aligned at the right edge.
@@ -446,8 +486,8 @@ private:
         const ui::Rect box = node.at(local);
         const ui::Color color = severityColor(badge.severity, _palette);
         const float rounding = node.scaled(BADGE_ROUNDING);
-        list().fillRect(box, { .color = color.withAlpha(0.15F), .rounding = rounding });
-        list().strokeRect(box, { .color = color.withAlpha(0.6F) }, rounding);
+        list().fillRect(box, { .color = color.withAlpha(ui::opacity::SUBTLE), .rounding = rounding });
+        list().strokeRect(box, { .color = color.withAlpha(ui::opacity::STRONG) }, rounding);
         const ui::Vec2 text{ .x = local.min.x + inset, .y = centeredText(top, _style.badge_height, _style.text_size) };
         list().text(node.at(text), nodeText(node, ui::FontRole::SEMIBOLD, color), badge.message);
     }
@@ -461,33 +501,34 @@ private:
         {
             const float growth = hovered == pin.ref ? HOVER_GROWTH : 1.0F;
             const ui::Circle circle{ .center = node.at(pin.offset), .radius = node.scaled(_style.pin_radius * growth) };
-            paintPin(circle, pin.linked, node.zoom());
+            paintPin(circle, pin.linked ? PinLook::LINKED : PinLook::OPEN, node.zoom());
         }
     }
 
     /// @brief Paints one pin: filled when linked, a ring when open.
     /// @param[in] circle  the pin in view coordinates.
-    /// @param[in] linked  whether a link ends at the pin.
+    /// @param[in] look    open or linked.
     /// @param[in] zoom    the zoom factor.
-    void paintPin(const ui::Circle & circle, bool linked, float zoom) const
+    void paintPin(const ui::Circle & circle, PinLook look, float zoom) const
     {
-        if (linked)
+        if (look == PinLook::LINKED)
         {
             list().fillCircle(circle, _palette.link);
-            list().strokeCircle(circle, { .color = _palette.surface, .thickness = 2.0F * zoom });
+            list().strokeCircle(circle, { .color = _palette.surface, .thickness = LINKED_PIN_BORDER * zoom });
             return;
         }
-        const ui::Circle ring{ .center = circle.center, .radius = circle.radius - (0.75F * zoom) };
+        // The ring is inset by half its width, so it lies inside the pin circle.
+        const ui::Circle ring{ .center = circle.center, .radius = circle.radius - (OPEN_PIN_RING * 0.5F * zoom) };
         list().fillCircle(circle, _palette.surface);
-        list().strokeCircle(ring, { .color = _palette.link, .thickness = 1.5F * zoom });
+        list().strokeCircle(ring, { .color = _palette.link, .thickness = OPEN_PIN_RING * zoom });
     }
 
     /// @brief Paints the rubber band of a box selection.
     /// @param[in] box  the box in view coordinates.
     void paintSelectionBox(const ui::Rect & box) const
     {
-        list().fillRect(box, { .color = _palette.accent.withAlpha(0.12F), .rounding = 2.0F });
-        list().strokeRect(box, { .color = _palette.accent.withAlpha(0.8F) }, 2.0F);
+        list().fillRect(box, { .color = _palette.accent.withAlpha(ui::opacity::SUBTLE), .rounding = SELECTION_BOX_ROUNDING });
+        list().strokeRect(box, { .color = _palette.accent.withAlpha(ui::opacity::DOMINANT) }, SELECTION_BOX_ROUNDING);
     }
 
     std::reference_wrapper<ui::DrawList> _list; ///< The draw list.

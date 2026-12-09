@@ -274,10 +274,12 @@ private:
                | std::views::transform(
                    [](const core::Diagnostic & diagnostic)
                    {
-                       return Problem{ .severity = diagnostic.severity,
-                                       .source = diagnostic.location.source,
-                                       .message = diagnostic.message,
-                                       .node = std::nullopt };
+                       return Problem{
+                           .severity = diagnostic.severity,
+                           .source = diagnostic.location.source,
+                           .message = diagnostic.message,
+                           .node = std::nullopt,
+                       };
                    })
                | std::ranges::to<std::vector>();
     }
@@ -293,7 +295,7 @@ private:
         if (!_evaluation.has_value())
         {
             return {
-                { .severity = core::Severity::ERROR, .source = path().string(), .message = _evaluation.error(), .node = std::nullopt }
+                { .severity = core::Severity::ERROR, .source = path().string(), .message = _evaluation.error(), .node = std::nullopt },
             };
         }
         std::vector<Problem> problems;

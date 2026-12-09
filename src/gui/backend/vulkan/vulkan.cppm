@@ -48,6 +48,7 @@ class Renderer
 public:
     static constexpr std::uint32_t API_VERSION = VK_API_VERSION_1_3; ///< Needed for dynamic rendering.
     static constexpr std::size_t FRAMES_IN_FLIGHT = 2;               ///< Frames the CPU may record ahead.
+    static constexpr std::uint32_t DOUBLE_BUFFERING = 2;             ///< Images shown and drawn at the same time.
 
     /// @brief Creates instance, device and swapchain.
     /// @param[in] extensions      the instance extensions the platform needs for presenting.
@@ -68,16 +69,20 @@ public:
         for (std::size_t index = 0; index < FRAMES_IN_FLIGHT; ++index)
         {
             vk::raii::CommandPool pool{ _device,
-                                        { .flags = vk::CommandPoolCreateFlagBits::eResetCommandBuffer,
-                                          .queueFamilyIndex = _queue_family } };
+                                        {
+                                            .flags = vk::CommandPoolCreateFlagBits::eResetCommandBuffer,
+                                            .queueFamilyIndex = _queue_family,
+                                        } };
             vk::raii::CommandBuffers buffers{
                 _device,
                 { .commandPool = *pool, .level = vk::CommandBufferLevel::ePrimary, .commandBufferCount = 1 }
             };
-            _frames.push_back({ .pool = std::move(pool),
-                                .commands = std::move(buffers.front()),
-                                .image_available = vk::raii::Semaphore{ _device, vk::SemaphoreCreateInfo{} },
-                                .in_flight = vk::raii::Fence{ _device, { .flags = vk::FenceCreateFlagBits::eSignaled } } });
+            _frames.push_back({
+                .pool = std::move(pool),
+                .commands = std::move(buffers.front()),
+                .image_available = vk::raii::Semaphore{ _device, vk::SemaphoreCreateInfo{} },
+                .in_flight = vk::raii::Fence{ _device, { .flags = vk::FenceCreateFlagBits::eSignaled } },
+            });
         }
         recreateSwapchain(framebuffer);
         log::info("Vulkan renderer on '{}' ({} swapchain images)", deviceName(), _images.size());
@@ -106,8 +111,8 @@ public:
         {
             return false;
         }
-        if (_swapchain_stale || framebuffer.width != static_cast<int>(_extent.width)
-            || framebuffer.height != static_cast<int>(_extent.height))
+        if (_swapchain_stale || std::cmp_not_equal(framebuffer.width, _extent.width)
+            || std::cmp_not_equal(framebuffer.height, _extent.height))
         {
             recreateSwapchain(framebuffer);
         }
@@ -126,27 +131,36 @@ public:
         frame.commands.endRendering();
         transition(frame.commands, vk::ImageLayout::eColorAttachmentOptimal, vk::ImageLayout::ePresentSrcKHR);
         frame.commands.end();
-        const vk::SemaphoreSubmitInfo wait{ .semaphore = *frame.image_available,
-                                            .stageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput };
+        const vk::SemaphoreSubmitInfo wait{
+            .semaphore = *frame.image_available,
+            .stageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+        };
         const vk::CommandBufferSubmitInfo commands{ .commandBuffer = *frame.commands };
-        const vk::SemaphoreSubmitInfo signal{ .semaphore = *_render_finished.at(_image_index),
-                                              .stageMask = vk::PipelineStageFlagBits2::eAllCommands };
-        _queue.submit2(vk::SubmitInfo2{ .waitSemaphoreInfoCount = 1,
-                                        .pWaitSemaphoreInfos = &wait,
-                                        .commandBufferInfoCount = 1,
-                                        .pCommandBufferInfos = &commands,
-                                        .signalSemaphoreInfoCount = 1,
-                                        .pSignalSemaphoreInfos = &signal },
-                       *frame.in_flight);
+        const vk::SemaphoreSubmitInfo signal{
+            .semaphore = *_render_finished.at(_image_index),
+            .stageMask = vk::PipelineStageFlagBits2::eAllCommands,
+        };
+        _queue.submit2(
+            vk::SubmitInfo2{
+                .waitSemaphoreInfoCount = 1,
+                .pWaitSemaphoreInfos = &wait,
+                .commandBufferInfoCount = 1,
+                .pCommandBufferInfos = &commands,
+                .signalSemaphoreInfoCount = 1,
+                .pSignalSemaphoreInfos = &signal,
+            },
+            *frame.in_flight);
         const vk::Semaphore finished = *_render_finished.at(_image_index);
         const vk::SwapchainKHR swapchain = *_swapchain;
         try
         {
-            const vk::Result result = _queue.presentKHR({ .waitSemaphoreCount = 1,
-                                                          .pWaitSemaphores = &finished,
-                                                          .swapchainCount = 1,
-                                                          .pSwapchains = &swapchain,
-                                                          .pImageIndices = &_image_index });
+            const vk::Result result = _queue.presentKHR({
+                .waitSemaphoreCount = 1,
+                .pWaitSemaphores = &finished,
+                .swapchainCount = 1,
+                .pSwapchains = &swapchain,
+                .pImageIndices = &_image_index,
+            });
             _swapchain_stale = _swapchain_stale || result == vk::Result::eSuboptimalKHR;
         }
         catch (const vk::OutOfDateKHRError &)
@@ -154,7 +168,7 @@ public:
             _swapchain_stale = true;
         }
         _recording = false;
-        _frame_index = (_frame_index + 1) % FRAMES_IN_FLIGHT;
+        _frame_index = (_frame_index + 1) % FRAMES_IN_FLIGHT; // the frame slots are used round-robin
     }
 
     /// @brief Waits until the GPU has finished all submitted work.
@@ -176,15 +190,17 @@ public:
     /// @return instance, device, queue and swapchain properties.
     [[nodiscard]] NativeHandles handles() const
     {
-        return { .instance = *_instance,
-                 .physical_device = *_physical_device,
-                 .device = *_device,
-                 .queue_family = _queue_family,
-                 .queue = *_queue,
-                 .color_format = static_cast<VkFormat>(_format),
-                 .min_image_count = _min_image_count,
-                 .image_count = static_cast<std::uint32_t>(_images.size()),
-                 .api_version = API_VERSION };
+        return {
+            .instance = *_instance,
+            .physical_device = *_physical_device,
+            .device = *_device,
+            .queue_family = _queue_family,
+            .queue = *_queue,
+            .color_format = static_cast<VkFormat>(_format),
+            .min_image_count = _min_image_count,
+            .image_count = static_cast<std::uint32_t>(_images.size()),
+            .api_version = API_VERSION,
+        };
     }
 
     /// @brief The name of the GPU.
@@ -233,19 +249,27 @@ private:
         commands.reset();
         commands.begin({ .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit });
         transition(commands, vk::ImageLayout::eUndefined, vk::ImageLayout::eColorAttachmentOptimal);
+        constexpr float OPAQUE = 1.0F;
+        const std::array channels{
+            Color::normalized(clear.r),
+            Color::normalized(clear.g),
+            Color::normalized(clear.b),
+            OPAQUE,
+        };
+        const vk::ClearColorValue clear_colour{ .float32 = channels };
         const vk::RenderingAttachmentInfo attachment{
             .imageView = *_image_views.at(_image_index),
             .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
             .loadOp = vk::AttachmentLoadOp::eClear,
             .storeOp = vk::AttachmentStoreOp::eStore,
-            .clearValue =
-                vk::ClearColorValue{
-                    std::array{ Color::normalized(clear.r), Color::normalized(clear.g), Color::normalized(clear.b), 1.0F } },
+            .clearValue = { .color = clear_colour },
         };
-        commands.beginRendering({ .renderArea = { .offset = {}, .extent = _extent },
-                                  .layerCount = 1,
-                                  .colorAttachmentCount = 1,
-                                  .pColorAttachments = &attachment });
+        commands.beginRendering({
+            .renderArea = { .offset = {}, .extent = _extent },
+            .layerCount = 1,
+            .colorAttachmentCount = 1,
+            .pColorAttachments = &attachment,
+        });
         _recording = true;
     }
 
@@ -284,11 +308,13 @@ private:
             .apiVersion = API_VERSION,
         };
         return { context,
-                 { .pApplicationInfo = &application,
-                   .enabledLayerCount = static_cast<std::uint32_t>(layers.size()),
-                   .ppEnabledLayerNames = layers.data(),
-                   .enabledExtensionCount = static_cast<std::uint32_t>(extensions.size()),
-                   .ppEnabledExtensionNames = extensions.data() } };
+                 {
+                     .pApplicationInfo = &application,
+                     .enabledLayerCount = static_cast<std::uint32_t>(layers.size()),
+                     .ppEnabledLayerNames = layers.data(),
+                     .enabledExtensionCount = static_cast<std::uint32_t>(extensions.size()),
+                     .ppEnabledExtensionNames = extensions.data(),
+                 } };
     }
 
     /// @brief Finds a queue family that can draw and present to the surface.
@@ -333,46 +359,54 @@ private:
                && vulkan13.synchronization2 == vk::True && supportsSwapchain(device) && findQueueFamily(device, surface).has_value();
     }
 
-    /// @brief Rates a GPU: discrete before integrated before everything else (e.g. software renderers).
+    /// How well a GPU suits the renderer, from worst to best; ratings compare in this order.
+    enum class GpuRating : std::uint8_t
+    {
+        UNSUITABLE, ///< Lacks Vulkan 1.3 features, a swapchain or a queue that presents to the window.
+        OTHER,      ///< Virtual GPUs and software renderers (e.g. llvmpipe): the last resort.
+        INTEGRATED, ///< Shares memory with the CPU.
+        DISCRETE,   ///< A dedicated GPU: the fastest.
+    };
+
+    /// @brief Rates a GPU: discrete before integrated before everything else.
     /// @param[in] device   the GPU.
     /// @param[in] surface  the window surface.
-    /// @return the rating; negative if the GPU is not suitable.
-    [[nodiscard]] static int suitability(const vk::raii::PhysicalDevice & device, const vk::raii::SurfaceKHR & surface)
+    /// @return the rating; UNSUITABLE if the GPU cannot run the renderer.
+    [[nodiscard]] static GpuRating rate(const vk::raii::PhysicalDevice & device, const vk::raii::SurfaceKHR & surface)
     {
         if (!isSuitable(device, surface))
         {
-            return -1;
+            return GpuRating::UNSUITABLE;
         }
         switch (device.getProperties().deviceType)
         {
         case vk::PhysicalDeviceType::eDiscreteGpu:
-            return 3;
+            return GpuRating::DISCRETE;
         case vk::PhysicalDeviceType::eIntegratedGpu:
-            return 2;
+            return GpuRating::INTEGRATED;
         case vk::PhysicalDeviceType::eVirtualGpu:
         case vk::PhysicalDeviceType::eCpu:
         case vk::PhysicalDeviceType::eOther:
-            return 1;
+            return GpuRating::OTHER;
         }
-        return 1;
+        return GpuRating::OTHER; // device types added by later Vulkan versions
     }
 
     /// @brief Picks the best GPU with Vulkan 1.3, dynamic rendering, a swapchain and a suitable queue.
-    /// Prefers discrete over integrated GPUs over everything else (e.g. software renderers).
     /// @param[in] instance  the instance.
     /// @param[in] surface   the window surface.
-    /// @return the physical device.
+    /// @return the physical device with the best GpuRating.
     /// @throws std::runtime_error if no device is suitable.
     [[nodiscard]] static vk::raii::PhysicalDevice pickPhysicalDevice(const vk::raii::Instance & instance,
                                                                      const vk::raii::SurfaceKHR & surface)
     {
         vk::raii::PhysicalDevices devices{ instance };
-        const auto score = [&](const vk::raii::PhysicalDevice & device)
+        const auto rating = [&surface](const vk::raii::PhysicalDevice & device)
         {
-            return suitability(device, surface);
+            return rate(device, surface);
         };
-        const auto best = std::ranges::max_element(devices, {}, score);
-        if (best == devices.end() || score(*best) < 0)
+        const auto best = std::ranges::max_element(devices, {}, rating);
+        if (best == devices.end() || rating(*best) == GpuRating::UNSUITABLE)
         {
             throw std::runtime_error{ "no GPU supports Vulkan 1.3 with dynamic rendering and presenting to the window" };
         }
@@ -393,11 +427,13 @@ private:
         };
         const std::array<const char *, 1> extensions{ vk::KHRSwapchainExtensionName };
         return { physical_device,
-                 { .pNext = &features.get<vk::PhysicalDeviceFeatures2>(),
-                   .queueCreateInfoCount = 1,
-                   .pQueueCreateInfos = &queue,
-                   .enabledExtensionCount = static_cast<std::uint32_t>(extensions.size()),
-                   .ppEnabledExtensionNames = extensions.data() } };
+                 {
+                     .pNext = &features.get<vk::PhysicalDeviceFeatures2>(),
+                     .queueCreateInfoCount = 1,
+                     .pQueueCreateInfos = &queue,
+                     .enabledExtensionCount = static_cast<std::uint32_t>(extensions.size()),
+                     .ppEnabledExtensionNames = extensions.data(),
+                 } };
     }
 
     /// @brief Chooses the swapchain format: 8-bit UNORM, because Dear ImGui's and the palette's colours are
@@ -431,16 +467,20 @@ private:
     /// @return the image extent.
     [[nodiscard]] static vk::Extent2D chooseExtent(const vk::SurfaceCapabilitiesKHR & capabilities, Extent framebuffer)
     {
+        // A current width of UINT32_MAX means "the swapchain decides" (e.g. Wayland); then the framebuffer size
+        // is used, clamped to what the surface supports. Otherwise the surface's size must be used as it is.
         if (capabilities.currentExtent.width != std::numeric_limits<std::uint32_t>::max())
         {
             return capabilities.currentExtent;
         }
-        return { .width = std::clamp(static_cast<std::uint32_t>(framebuffer.width),
-                                     capabilities.minImageExtent.width,
-                                     capabilities.maxImageExtent.width),
-                 .height = std::clamp(static_cast<std::uint32_t>(framebuffer.height),
-                                      capabilities.minImageExtent.height,
-                                      capabilities.maxImageExtent.height) };
+        return {
+            .width = std::clamp(static_cast<std::uint32_t>(framebuffer.width),
+                                capabilities.minImageExtent.width,
+                                capabilities.maxImageExtent.width),
+            .height = std::clamp(static_cast<std::uint32_t>(framebuffer.height),
+                                 capabilities.minImageExtent.height,
+                                 capabilities.maxImageExtent.height),
+        };
     }
 
     /// @brief Chooses the image count: one more than the minimum, so the CPU rarely waits for the display.
@@ -448,7 +488,9 @@ private:
     /// @return the image count.
     [[nodiscard]] static std::uint32_t chooseImageCount(const vk::SurfaceCapabilitiesKHR & capabilities) noexcept
     {
-        const std::uint32_t wanted = std::max(capabilities.minImageCount, 2U) + 1;
+        // Triple buffering: at least double buffering plus one spare image, within the surface's limits
+        // (a maximum of 0 means "no limit").
+        const std::uint32_t wanted = std::max(capabilities.minImageCount, DOUBLE_BUFFERING) + 1;
         return capabilities.maxImageCount > 0 ? std::min(wanted, capabilities.maxImageCount) : wanted;
     }
 
@@ -460,21 +502,23 @@ private:
         const vk::SurfaceCapabilitiesKHR capabilities = _physical_device.getSurfaceCapabilitiesKHR(*_surface);
         const vk::SurfaceFormatKHR format = chooseFormat();
         _extent = chooseExtent(capabilities, framebuffer);
-        _min_image_count = std::max(capabilities.minImageCount, 2U);
+        _min_image_count = std::max(capabilities.minImageCount, DOUBLE_BUFFERING);
         vk::raii::SwapchainKHR next{ _device,
-                                     { .surface = *_surface,
-                                       .minImageCount = chooseImageCount(capabilities),
-                                       .imageFormat = format.format,
-                                       .imageColorSpace = format.colorSpace,
-                                       .imageExtent = _extent,
-                                       .imageArrayLayers = 1,
-                                       .imageUsage = vk::ImageUsageFlagBits::eColorAttachment,
-                                       .imageSharingMode = vk::SharingMode::eExclusive,
-                                       .preTransform = capabilities.currentTransform,
-                                       .compositeAlpha = vk::CompositeAlphaFlagBitsKHR::eOpaque,
-                                       .presentMode = choosePresentMode(),
-                                       .clipped = vk::True,
-                                       .oldSwapchain = *_swapchain } };
+                                     {
+                                         .surface = *_surface,
+                                         .minImageCount = chooseImageCount(capabilities),
+                                         .imageFormat = format.format,
+                                         .imageColorSpace = format.colorSpace,
+                                         .imageExtent = _extent,
+                                         .imageArrayLayers = 1,
+                                         .imageUsage = vk::ImageUsageFlagBits::eColorAttachment,
+                                         .imageSharingMode = vk::SharingMode::eExclusive,
+                                         .preTransform = capabilities.currentTransform,
+                                         .compositeAlpha = vk::CompositeAlphaFlagBitsKHR::eOpaque,
+                                         .presentMode = choosePresentMode(),
+                                         .clipped = vk::True,
+                                         .oldSwapchain = *_swapchain,
+                                     } };
         // Views of the old images go before the old swapchain, which owns those images.
         _image_views.clear();
         _render_finished.clear();
@@ -496,7 +540,8 @@ private:
                     .image = image,
                     .viewType = vk::ImageViewType::e2D,
                     .format = _format,
-                    .subresourceRange = { .aspectMask = vk::ImageAspectFlagBits::eColor, .levelCount = 1, .layerCount = 1 } });
+                    .subresourceRange = { .aspectMask = vk::ImageAspectFlagBits::eColor, .levelCount = 1, .layerCount = 1 },
+                });
             _render_finished.emplace_back(_device, vk::SemaphoreCreateInfo{});
         }
     }

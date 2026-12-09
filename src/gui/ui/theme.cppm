@@ -13,6 +13,18 @@ enum class ThemeKind : std::uint8_t
     LIGHT,
 };
 
+/// The opacity steps of the design, from barely visible to almost opaque. Tints, overlays and borders use
+/// these steps instead of ad-hoc alpha values, so all widgets have the same visual weight.
+namespace opacity {
+inline constexpr float FAINT = 0.03F;      ///< Zebra stripes of tables.
+inline constexpr float SUBTLE = 0.15F;     ///< Tinted backgrounds (badges, rubber band).
+inline constexpr float SOFT = 0.25F;       ///< Selected rows and headers.
+inline constexpr float MEDIUM = 0.4F;      ///< Pressed headers, text selection, modal dimming.
+inline constexpr float STRONG = 0.6F;      ///< Pressed buttons, tinted borders.
+inline constexpr float DOMINANT = 0.8F;    ///< Borders on tinted backgrounds.
+inline constexpr float NEAR_OPAQUE = 0.9F; ///< Links, which must stay readable over the grid.
+} // namespace opacity
+
 /// Number of accent colours for node categories.
 inline constexpr std::size_t CATEGORY_COLORS = 6;
 

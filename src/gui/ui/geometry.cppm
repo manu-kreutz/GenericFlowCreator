@@ -1,3 +1,7 @@
+module;
+
+#include "gfc/contracts.hpp"
+
 /// Points, sizes and rectangles in pixels or canvas units: the vocabulary of every GUI module.
 export module gfc.ui:geometry;
 
@@ -38,8 +42,8 @@ struct Vec2
     /// @brief Divides the vector.
     /// @param[in] divisor  the divisor.
     /// @return both components divided by @p divisor.
-    /// @pre @p divisor is not zero.
-    [[nodiscard]] constexpr Vec2 operator/(float divisor) const noexcept
+    /// @pre @p divisor is neither zero nor NaN.
+    [[nodiscard]] constexpr Vec2 operator/(float divisor) const GFC_PRE(divisor < 0.0F || divisor > 0.0F)
     {
         return { .x = x / divisor, .y = y / divisor };
     }
@@ -58,6 +62,14 @@ struct Vec2
     /// @return true if both vectors are equal.
     [[nodiscard]] constexpr bool operator==(const Vec2 &) const = default;
 };
+
+/// @brief Tells whether both components are finite numbers (no infinity, no NaN).
+/// @param[in] vector  the vector.
+/// @return true if x and y are finite.
+[[nodiscard]] constexpr bool isFinite(Vec2 vector) noexcept
+{
+    return std::isfinite(vector.x) && std::isfinite(vector.y);
+}
 
 /// @brief Computes the squared length of a vector (cheap, for comparisons).
 /// @param[in] vector  the vector.
@@ -95,7 +107,8 @@ struct Rect
     /// @param[in] position  the top-left corner.
     /// @param[in] size      the width and height.
     /// @return the rectangle.
-    [[nodiscard]] static constexpr Rect fromSize(Vec2 position, Vec2 size) noexcept
+    /// @pre the size is not negative (and not NaN), so that min is the top-left corner.
+    [[nodiscard]] static constexpr Rect fromSize(Vec2 position, Vec2 size) GFC_PRE(size.x >= 0.0F && size.y >= 0.0F)
     {
         return { .min = position, .max = position + size };
     }
@@ -150,6 +163,8 @@ struct Rect
     /// @return true if both rectangles share at least one point.
     [[nodiscard]] constexpr bool overlaps(const Rect & other) const noexcept
     {
+        // Two intervals [a₀, a₁] and [b₀, b₁] overlap iff a₀ ≤ b₁ and b₀ ≤ a₁; two rectangles overlap iff
+        // their x intervals and their y intervals both overlap (separating axis test).
         return min.x <= other.max.x && other.min.x <= max.x && min.y <= other.max.y && other.min.y <= max.y;
     }
 
@@ -158,7 +173,8 @@ struct Rect
     /// @return the expanded rectangle.
     [[nodiscard]] constexpr Rect expanded(float amount) const noexcept
     {
-        return { .min = min - Vec2{ amount, amount }, .max = max + Vec2{ amount, amount } };
+        const Vec2 margin{ .x = amount, .y = amount };
+        return { .min = min - margin, .max = max + margin };
     }
 
     /// @brief Moves the rectangle.
@@ -174,14 +190,24 @@ struct Rect
     [[nodiscard]] constexpr bool operator==(const Rect &) const = default;
 };
 
+/// @brief Tells whether both corners are finite.
+/// @param[in] rect  the rectangle.
+/// @return true if all coordinates are finite numbers.
+[[nodiscard]] constexpr bool isFinite(const Rect & rect) noexcept
+{
+    return isFinite(rect.min) && isFinite(rect.max);
+}
+
 /// @brief Computes the smallest rectangle containing two rectangles.
 /// @param[in] a  the first rectangle.
 /// @param[in] b  the second rectangle.
 /// @return the bounding rectangle of @p a and @p b.
 [[nodiscard]] constexpr Rect unite(const Rect & a, const Rect & b) noexcept
 {
-    return { .min = { .x = std::min(a.min.x, b.min.x), .y = std::min(a.min.y, b.min.y) },
-             .max = { .x = std::max(a.max.x, b.max.x), .y = std::max(a.max.y, b.max.y) } };
+    return {
+        .min = { .x = std::min(a.min.x, b.min.x), .y = std::min(a.min.y, b.min.y) },
+        .max = { .x = std::max(a.max.x, b.max.x), .y = std::max(a.max.y, b.max.y) },
+    };
 }
 
 /// A circle.
@@ -194,6 +220,9 @@ struct Circle
     /// @return true if both circles are equal.
     [[nodiscard]] constexpr bool operator==(const Circle &) const = default;
 };
+
+/// A cubic Bézier curve by its four control points: start, two inner control points, end.
+using Bezier = std::array<Vec2, 4>;
 
 /// The size of a framebuffer or window in whole pixels.
 struct Extent

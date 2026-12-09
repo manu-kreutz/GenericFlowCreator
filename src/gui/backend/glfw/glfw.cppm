@@ -15,14 +15,20 @@ import gfc.ui;
 
 export namespace gfc::ui::glfw {
 
+/// Initial window size in screen coordinates: room for the canvas and the side panels on a full HD screen.
+inline constexpr Extent DEFAULT_WINDOW_SIZE{ .width = 1600, .height = 960 };
+
+/// Smallest window size in screen coordinates: the title bar, the menus and a usable canvas still fit.
+inline constexpr Extent MIN_WINDOW_SIZE{ .width = 800, .height = 500 };
+
 /// How the window is created.
 struct WindowSpec
 {
-    std::string title{ "GenericFlowCreator" };      ///< Title.
-    Extent size{ .width = 1600, .height = 960 };    ///< Initial size in screen coordinates.
-    Extent min_size{ .width = 800, .height = 500 }; ///< Smallest size.
-    bool custom_title_bar{ true };                  ///< Draw the title bar in the UI where the platform allows it.
-    ChromeMetrics chrome;                           ///< Sizes of the custom title bar and the resize border.
+    std::string title{ "GenericFlowCreator" }; ///< Title.
+    Extent size{ DEFAULT_WINDOW_SIZE };        ///< Initial size in screen coordinates.
+    Extent min_size{ MIN_WINDOW_SIZE };        ///< Smallest size.
+    bool custom_title_bar{ true };             ///< Draw the title bar in the UI where the platform allows it.
+    ChromeMetrics chrome;                      ///< Sizes of the custom title bar and the resize border.
 };
 
 /// Initialises GLFW for the lifetime of the object.
@@ -76,11 +82,11 @@ public:
     /// @param[in] spec  how to create it.
     /// @throws std::runtime_error if the window cannot be created.
     explicit Platform(WindowSpec spec) :
-        _spec(std::move(spec))
+        _spec(std::move(spec)),
+        _custom_title_bar(_spec.custom_title_bar && glfwGetPlatform() != GLFW_PLATFORM_WAYLAND)
     {
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); // Vulkan renders, so no OpenGL context
         glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
-        _custom_title_bar = _spec.custom_title_bar && glfwGetPlatform() != GLFW_PLATFORM_WAYLAND;
         glfwWindowHint(GLFW_DECORATED, _custom_title_bar ? GLFW_FALSE : GLFW_TRUE);
         _window.reset(glfwCreateWindow(_spec.size.width, _spec.size.height, _spec.title.c_str(), nullptr, nullptr));
         if (_window == nullptr)
@@ -90,7 +96,7 @@ public:
         glfwSetWindowSizeLimits(_window.get(), _spec.min_size.width, _spec.min_size.height, GLFW_DONT_CARE, GLFW_DONT_CARE);
         glfwSetWindowUserPointer(_window.get(), this);
         installCallbacks();
-        _native_drag = native::supportsWindowDrag(_window.get());
+        _native_drag = native::supportsWindowDrag();
         log::info("window created ({} platform, {} title bar)", platformName(), _custom_title_bar ? "custom" : "system");
     }
 
@@ -113,7 +119,7 @@ public:
     }
 
     /// @brief Sleeps until the window system reports an event (used while minimised).
-    void waitEvents()
+    static void waitEvents()
     {
         glfwWaitEvents();
     }
@@ -187,7 +193,7 @@ public:
         {
             return;
         }
-        if (_native_drag && native::beginWindowDrag(_window.get(), nativeDirection(region)))
+        if (_native_drag && native::beginWindowDrag(*_window, nativeDirection(region)))
         {
             _released_by_drag = true;
             return;
@@ -199,9 +205,11 @@ public:
         int height{};
         glfwGetWindowPos(_window.get(), &x, &y);
         glfwGetWindowSize(_window.get(), &width, &height);
-        _manual_drag = ManualDrag{ .region = region,
-                                   .start_window = Rect::fromSize(toVec(x, y), toVec(width, height)),
-                                   .start_cursor = screenCursor() };
+        _manual_drag = ManualDrag{
+            .region = region,
+            .start_window = Rect::fromSize(toVec(x, y), toVec(width, height)),
+            .start_cursor = screenCursor(),
+        };
     }
 
     /// @brief Sets the system window title.
@@ -215,14 +223,14 @@ public:
 
     /// @brief The GLFW window, for backends that integrate with GLFW (e.g. Dear ImGui's GLFW backend).
     /// @return the native window.
-    [[nodiscard]] GLFWwindow * nativeWindow() const noexcept
+    [[nodiscard]] GLFWwindow & nativeWindow() const noexcept
     {
-        return _window.get();
+        return *_window;
     }
 
     /// @brief The Vulkan instance extensions needed to present to this window.
     /// @return the extension names (static strings owned by GLFW).
-    [[nodiscard]] std::vector<const char *> vulkanExtensions() const
+    [[nodiscard]] static std::vector<const char *> vulkanExtensions()
     {
         std::uint32_t count = 0;
         const char ** names = glfwGetRequiredInstanceExtensions(&count);
@@ -327,30 +335,31 @@ private:
 
     /// @brief Maps a chrome region to a _NET_WM_MOVERESIZE direction.
     /// @param[in] region  the region (not CLIENT).
-    /// @return the direction (8 = move).
-    [[nodiscard]] static constexpr int nativeDirection(ChromeRegion region) noexcept
+    /// @return the direction; MOVE for the caption.
+    [[nodiscard]] static constexpr native::MoveResize nativeDirection(ChromeRegion region) noexcept
     {
+        using enum native::MoveResize;
         switch (region)
         {
         case ChromeRegion::TOP_LEFT:
-            return 0;
+            return SIZE_TOP_LEFT;
         case ChromeRegion::TOP:
-            return 1;
+            return SIZE_TOP;
         case ChromeRegion::TOP_RIGHT:
-            return 2;
+            return SIZE_TOP_RIGHT;
         case ChromeRegion::RIGHT:
-            return 3;
+            return SIZE_RIGHT;
         case ChromeRegion::BOTTOM_RIGHT:
-            return 4;
+            return SIZE_BOTTOM_RIGHT;
         case ChromeRegion::BOTTOM:
-            return 5;
+            return SIZE_BOTTOM;
         case ChromeRegion::BOTTOM_LEFT:
-            return 6;
+            return SIZE_BOTTOM_LEFT;
         case ChromeRegion::LEFT:
-            return 7;
+            return SIZE_LEFT;
         case ChromeRegion::CAPTION:
         case ChromeRegion::CLIENT:
-            return 8;
+            return MOVE;
         }
         std::unreachable();
     }
@@ -381,8 +390,10 @@ private:
             return;
         }
         const Vec2 min_size = toVec(_spec.min_size.width, _spec.min_size.height);
-        const Rect next =
-            dragWindow(_manual_drag->start_window, _manual_drag->region, screenCursor() - _manual_drag->start_cursor, min_size);
+        // The drag is measured in screen coordinates, Δ = cursor now − cursor at the start, because window
+        // coordinates move along with the window while it is dragged.
+        const Vec2 delta = screenCursor() - _manual_drag->start_cursor;
+        const Rect next = dragWindow(_manual_drag->start_window, _manual_drag->region, delta, min_size);
         glfwSetWindowPos(_window.get(), static_cast<int>(next.min.x), static_cast<int>(next.min.y));
         if (isResize(_manual_drag->region))
         {
@@ -418,8 +429,15 @@ private:
         int width{};
         int height{};
         glfwGetWindowSize(_window.get(), &width, &height);
-        const ChromeRegion region =
-            _custom_title_bar ? hitTest(toVec(width, height), cursor, _spec.chrome, true, maximized()) : ChromeRegion::CLIENT;
+        // The platform only finds the resize borders (over_interactive = true never yields CAPTION); the UI's
+        // title bar decides about the caption, because only it knows where its menus and buttons are.
+        const ChromeQuery query{
+            .window_size = toVec(width, height),
+            .cursor = cursor,
+            .over_interactive = true,
+            .maximized = maximized(),
+        };
+        const ChromeRegion region = _custom_title_bar ? hitTest(query, _spec.chrome) : ChromeRegion::CLIENT;
         if (region != std::exchange(_hovered_region, region))
         {
             _cursor.reset(glfwCreateStandardCursor(cursorShape(region)));
@@ -483,18 +501,20 @@ private:
     static void onDrop(GLFWwindow * window, int count, const char ** paths)
     {
         const std::span<const char *> dropped{ paths, static_cast<std::size_t>(std::max(count, 0)) };
-        of(window)._events.emplace_back(FilesDropped{ .paths = dropped
-                                                               | std::views::filter(
-                                                                   [](const char * path)
-                                                                   {
-                                                                       return path != nullptr;
-                                                                   })
-                                                               | std::views::transform(
-                                                                   [](const char * path)
-                                                                   {
-                                                                       return std::filesystem::path{ path };
-                                                                   })
-                                                               | std::ranges::to<std::vector>() });
+        of(window)._events.emplace_back(FilesDropped{
+            .paths = dropped
+                     | std::views::filter(
+                         [](const char * path)
+                         {
+                             return path != nullptr;
+                         })
+                     | std::views::transform(
+                         [](const char * path)
+                         {
+                             return std::filesystem::path{ path };
+                         })
+                     | std::ranges::to<std::vector>(),
+        });
     }
 
     /// @brief GLFW callback: the cursor moved.
@@ -511,6 +531,7 @@ private:
     /// @param[in] button  the button.
     /// @param[in] action  GLFW_PRESS or GLFW_RELEASE.
     /// @param[in] mods    modifier keys (unused).
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the signature of GLFWmousebuttonfun
     static void onMouseButton(GLFWwindow * window, int button, int action, int mods)
     {
         static_cast<void>(mods);
