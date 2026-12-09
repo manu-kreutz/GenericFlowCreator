@@ -25,12 +25,14 @@ target_sources(
            backend.cppm
            chrome.cppm
            color.cppm
+           context.cppm
            draw.cppm
            event.cppm
            geometry.cppm
            layer.cppm
            layer_stack.cppm
            theme.cppm
+           window.cppm
 )
 
 # --- Dependencies ---------------------------------------------------------------------------------

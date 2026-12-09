@@ -471,7 +471,7 @@ public:
 
     /// @brief The window controls.
     /// @return the platform's controls.
-    [[nodiscard]] WindowControls & controls() noexcept
+    [[nodiscard]] glfw::Platform & controls() noexcept
     {
         return _platform.controls();
     }

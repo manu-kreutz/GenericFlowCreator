@@ -8,8 +8,8 @@ import std;
 import :color;
 import :event;
 import :geometry;
-import :layer;
 import :theme;
+import :window;
 
 export namespace gfc::ui {
 
@@ -20,7 +20,7 @@ concept PlatformBackend = requires(P & platform, const P & const_platform) {
     { platform.waitEvents() } -> std::same_as<void>;
     { const_platform.framebufferSize() } -> std::same_as<Extent>;
     { const_platform.contentScale() } -> std::same_as<float>;
-    { platform.controls() } -> std::same_as<WindowControls &>;
+    { platform.controls() } -> WindowReference;
 };
 
 /// A GPU renderer that presents frames to the platform's window (e.g. Vulkan, Metal, OpenGL).
@@ -38,7 +38,7 @@ concept Backend = requires(B & backend, const B & const_backend, Color clear, Th
     { backend.beginFrame() } -> std::same_as<bool>;
     { backend.endFrame(clear) } -> std::same_as<void>;
     { backend.applyTheme(theme) } -> std::same_as<void>;
-    { backend.controls() } -> std::same_as<WindowControls &>;
+    { backend.controls() } -> WindowReference;
     { const_backend.clock() } -> std::same_as<std::chrono::steady_clock::time_point>;
 };
 
