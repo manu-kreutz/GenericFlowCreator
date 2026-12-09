@@ -1,0 +1,491 @@
+/// What the editor shows for every node: title, pins, values, failed checks and the resulting size.
+/// Built from the model and the evaluation; independent of any UI library.
+export module gfc.editor:node_view;
+
+import std;
+import gfc.core;
+import gfc.engine;
+import gfc.expr;
+import gfc.model;
+import gfc.ui;
+
+export namespace gfc::editor {
+
+/// Sizes of the node drawing in canvas units (at 100 % zoom).
+struct NodeStyle
+{
+    float min_width{ 200.0F };     ///< Narrowest node.
+    float max_width{ 400.0F };     ///< Widest node; longer text is clipped.
+    float header_height{ 30.0F };  ///< Height of the coloured title bar.
+    float row_height{ 20.0F };     ///< Height of a value row.
+    float pin_row_height{ 20.0F }; ///< Height of a pin row.
+    float padding{ 12.0F };        ///< Inner horizontal padding.
+    float section_gap{ 6.0F };     ///< Space between the sections of a node.
+    float label_gap{ 16.0F };      ///< Least space between a label and its value.
+    float badge_height{ 22.0F };   ///< Height of a failed-check badge.
+    float rounding{ 8.0F };        ///< Corner radius.
+    float pin_radius{ 5.5F };      ///< Radius of a pin.
+    float title_size{ 14.0F };     ///< Font size of the title.
+    float text_size{ 12.5F };      ///< Font size of rows, pins and badges.
+    float link_thickness{ 2.5F };  ///< Width of links.
+    float grid_spacing{ 24.0F };   ///< Distance between grid dots.
+};
+
+/// The overall state of a node after evaluation.
+enum class NodeStatus : std::uint8_t
+{
+    OK,          ///< Evaluated, all checks passed.
+    WARNING,     ///< A check of severity warning failed.
+    ERROR,       ///< A check of severity error failed, or the node could not be evaluated.
+    UNEVALUATED, ///< No evaluation is available (e.g. the flow has a cycle).
+};
+
+/// A pin as drawn on a node.
+struct PinView
+{
+    model::PinRef ref;            ///< The pin.
+    model::Direction direction{}; ///< Input (left edge) or output (right edge).
+    std::string label;            ///< Displayed name, e.g. "outlets 3".
+    std::string type;             ///< Pin type id.
+    ui::Vec2 offset;              ///< Centre relative to the node's top-left corner.
+    bool linked{};                ///< Whether a link ends at this pin.
+    float label_width{};          ///< Width of the label in canvas units.
+
+    /// @brief Compares all members.
+    /// @return true if both pins are equal.
+    [[nodiscard]] bool operator==(const PinView &) const = default;
+};
+
+/// What a row shows.
+enum class RowKind : std::uint8_t
+{
+    PARAMETER, ///< A parameter of the node.
+    VALUE,     ///< A computed value.
+};
+
+/// A "label  value" row, e.g. "I  L1  51.82 A".
+struct RowView
+{
+    RowKind kind{};       ///< Parameter or computed value.
+    std::string label;    ///< Name, e.g. "I"; empty for the second and later elements of a vector.
+    std::string sublabel; ///< Element label of vectors, e.g. "L1".
+    std::string value;    ///< Formatted value.
+    bool is_default{};    ///< Whether a parameter keeps its default value.
+    float value_width{};  ///< Width of the value in canvas units.
+
+    /// @brief Compares all members.
+    /// @return true if both rows are equal.
+    [[nodiscard]] bool operator==(const RowView &) const = default;
+};
+
+/// A failed check or an evaluation error shown on the node.
+struct BadgeView
+{
+    core::Severity severity{}; ///< Severity.
+    std::string message;       ///< Message.
+
+    /// @brief Compares all members.
+    /// @return true if both badges are equal.
+    [[nodiscard]] bool operator==(const BadgeView &) const = default;
+};
+
+/// Everything needed to draw and hit-test a node.
+struct NodeView
+{
+    std::string id;                ///< Node id.
+    std::string title;             ///< Label, or the id if the node has no label.
+    std::string type_title;        ///< Title of the node type.
+    std::size_t category{};        ///< Index of the header colour (see nodeCategories).
+    NodeStatus status{};           ///< Overall state.
+    std::vector<PinView> pins;     ///< Inputs first, then outputs.
+    std::vector<RowView> rows;     ///< Parameters, then values.
+    std::vector<BadgeView> badges; ///< Failed checks and errors.
+    ui::Vec2 size;                 ///< Size in canvas units.
+    float rows_top{};              ///< Offset of the first row from the top.
+    float badges_top{};            ///< Offset of the first badge from the top.
+    float label_column{};          ///< Width of the widest row label (aligns the sublabels).
+    float sublabel_column{};       ///< Width of the widest sublabel.
+
+    /// @brief Compares all members.
+    /// @return true if both views are equal.
+    [[nodiscard]] bool operator==(const NodeView &) const = default;
+};
+
+/// @brief Lists the node categories of the loaded libraries: the part of a node type id before the first
+/// dot ("consumer", "distributor", "supply"), in the order the libraries define them. A category keeps its
+/// colour as long as the libraries do not change.
+/// @param[in] catalog  the loaded libraries.
+/// @return the categories in order of first appearance.
+[[nodiscard]] std::vector<std::string> nodeCategories(const model::Catalog & catalog)
+{
+    std::vector<std::string> categories;
+    for (const model::Library & library : catalog.libraries)
+    {
+        for (const model::NodeType & type : library.node_types)
+        {
+            std::string category{ std::string_view{ type.id }.substr(0, type.id.find('.')) };
+            if (!std::ranges::contains(categories, category))
+            {
+                categories.push_back(std::move(category));
+            }
+        }
+    }
+    return categories;
+}
+
+/// @brief Finds the colour index of a node type.
+/// @param[in] categories  the categories from nodeCategories.
+/// @param[in] type_id     the node type id.
+/// @return the index into Palette::categories.
+[[nodiscard]] std::size_t categoryIndex(std::span<const std::string> categories, std::string_view type_id) noexcept
+{
+    const std::string_view category = type_id.substr(0, type_id.find('.'));
+    const auto found = std::ranges::find(categories, category);
+    const auto index = static_cast<std::size_t>(found - categories.begin());
+    return index % ui::CATEGORY_COLORS;
+}
+
+/// @brief Derives the overall state of a node from its evaluation result.
+/// @param[in] result  the result, or std::nullopt if the flow was not evaluated.
+/// @return the node status.
+[[nodiscard]] NodeStatus nodeStatus(core::OptionalRef<engine::NodeResult> result) noexcept
+{
+    if (!result.has_value())
+    {
+        return NodeStatus::UNEVALUATED;
+    }
+    const auto failed = [&](core::Severity severity)
+    {
+        return std::ranges::any_of(result->checks,
+                                   [severity](const engine::CheckOutcome & check)
+                                   {
+                                       return !check.passed && check.severity == severity;
+                                   });
+    };
+    if (!result->complete() || failed(core::Severity::ERROR))
+    {
+        return NodeStatus::ERROR;
+    }
+    return failed(core::Severity::WARNING) ? NodeStatus::WARNING : NodeStatus::OK;
+}
+
+/// Builds the node views of one flow.
+///
+/// Everything the nodes share (libraries, flow, colour categories, text measurement, sizes) is given
+/// once to the constructor, so building a node needs only the node and its result. `build` runs three
+/// small steps: collect the content (pins, rows, badges), measure it, and place the sections.
+class NodeViewBuilder
+{
+public:
+    /// @brief Prepares building the views of a flow.
+    /// @param[in] catalog  the loaded libraries; must outlive the builder.
+    /// @param[in] flow     the flow; must outlive the builder.
+    /// @param[in] measure  measures text in the backend's fonts; must outlive the builder.
+    /// @param[in] style    the node sizes.
+    NodeViewBuilder(const model::Catalog & catalog, const model::Flow & flow, ui::TextMeasure measure, const NodeStyle & style) :
+        _catalog(catalog),
+        _flow(flow),
+        _categories(nodeCategories(catalog)),
+        _measure(measure),
+        _style(style)
+    {}
+
+    /// @brief Builds the view of one node.
+    /// @param[in] node    a node of the flow.
+    /// @param[in] result  its evaluation result, or std::nullopt if the flow was not evaluated.
+    /// @return the node view with its size and pin positions.
+    [[nodiscard]] NodeView build(const model::Node & node, core::OptionalRef<engine::NodeResult> result) const
+    {
+        NodeView view{ .id = node.id,
+                       .title = node.label.empty() ? node.id : node.label,
+                       .type_title = node.type,
+                       .category = categoryIndex(_categories, node.type),
+                       .status = nodeStatus(result),
+                       .pins = {},
+                       .rows = {},
+                       .badges = {},
+                       .size = {},
+                       .rows_top = {},
+                       .badges_top = {},
+                       .label_column = {},
+                       .sublabel_column = {} };
+        addTypeContent(node, view);
+        if (result.has_value())
+        {
+            addResultContent(*result, view);
+        }
+        place(view, measure(view));
+        return view;
+    }
+
+    /// @brief Builds the views of all nodes of the flow.
+    /// @param[in] evaluation  the evaluation of the flow, or std::nullopt if it could not be evaluated.
+    /// @return one view per node, in the order of the flow's nodes.
+    [[nodiscard]] std::vector<NodeView> buildAll(core::OptionalRef<engine::Evaluation> evaluation) const
+    {
+        std::vector<NodeView> views;
+        views.reserve(_flow.get().nodes.size());
+        for (const model::Node & node : _flow.get().nodes)
+        {
+            const auto result = evaluation.and_then(
+                [&](const engine::Evaluation & complete)
+                {
+                    return complete.find(node.id);
+                });
+            views.push_back(build(node, result));
+        }
+        return views;
+    }
+
+private:
+    // --- Content ------------------------------------------------------------------------------
+
+    /// @brief Adds what the node type defines: the pins and one row per parameter.
+    /// @param[in]     node  the node.
+    /// @param[in,out] view  receives pins and rows, or an error badge if the type is unknown.
+    void addTypeContent(const model::Node & node, NodeView & view) const
+    {
+        const auto type = _catalog.get().findNodeType(node.type);
+        if (!type.has_value())
+        {
+            view.status = NodeStatus::ERROR;
+            view.badges.push_back({ .severity = core::Severity::ERROR, .message = std::format("unknown node type '{}'", node.type) });
+            return;
+        }
+        view.type_title = type->title;
+        addPins(node, *type, view);
+        for (const model::Parameter & parameter : type->parameters)
+        {
+            const auto override_value = node.parameters.find(parameter.name);
+            const bool is_default = override_value == node.parameters.end();
+            view.rows.push_back({ .kind = RowKind::PARAMETER,
+                                  .label = parameter.name,
+                                  .sublabel = {},
+                                  .value = is_default ? parameter.default_text : override_value->second.text,
+                                  .is_default = is_default,
+                                  .value_width = {} });
+        }
+    }
+
+    /// @brief Adds the pins of a node type, inputs first; a pin group adds one pin per member.
+    /// @param[in]     node  the node.
+    /// @param[in]     type  its node type.
+    /// @param[in,out] view  receives the pins (positions are set by place()).
+    void addPins(const model::Node & node, const model::NodeType & type, NodeView & view) const
+    {
+        for (const model::Direction direction : { model::Direction::INPUT, model::Direction::OUTPUT })
+        {
+            for (const model::PinDeclaration & pin : type.pins
+                                                         | std::views::filter(
+                                                             [direction](const model::PinDeclaration & candidate)
+                                                             {
+                                                                 return candidate.direction == direction;
+                                                             }))
+            {
+                for (std::size_t index = 0; index < pin.count; ++index)
+                {
+                    model::PinRef ref{ .node = node.id, .pin = pin.name, .index = index };
+                    const bool linked = isLinked(ref);
+                    view.pins.push_back({ .ref = std::move(ref),
+                                          .direction = direction,
+                                          .label = pin.count > 1 ? std::format("{} {}", pin.name, index + 1) : pin.name,
+                                          .type = pin.type,
+                                          .offset = {},
+                                          .linked = linked,
+                                          .label_width = {} });
+                }
+            }
+        }
+    }
+
+    /// @brief Tells whether a link starts or ends at a pin.
+    /// @param[in] ref  the pin.
+    /// @return true if the pin is linked.
+    [[nodiscard]] bool isLinked(const model::PinRef & ref) const
+    {
+        return std::ranges::any_of(_flow.get().links,
+                                   [&](const model::Link & link)
+                                   {
+                                       return link.from == ref || link.to == ref;
+                                   });
+    }
+
+    /// @brief Adds what the evaluation computed: value rows, failed checks and errors.
+    /// @param[in]     result  the node's evaluation result.
+    /// @param[in,out] view    receives rows and badges.
+    void addResultContent(const engine::NodeResult & result, NodeView & view) const
+    {
+        for (const engine::NamedValue & value : result.values)
+        {
+            addValueRows(value, view.rows);
+        }
+        for (const engine::CheckOutcome & check : result.checks
+                                                      | std::views::filter(
+                                                          [](const engine::CheckOutcome & outcome)
+                                                          {
+                                                              return !outcome.passed;
+                                                          }))
+        {
+            view.badges.push_back({ .severity = check.severity, .message = check.message });
+        }
+        for (const core::Diagnostic & diagnostic : result.diagnostics)
+        {
+            view.badges.push_back({ .severity = diagnostic.severity, .message = diagnostic.message });
+        }
+    }
+
+    /// @brief Adds the rows of one computed value: one row for a scalar, one per element for a vector.
+    /// @param[in]     value  the value.
+    /// @param[in,out] rows   receives the rows.
+    void addValueRows(const engine::NamedValue & value, std::vector<RowView> & rows) const
+    {
+        const model::Catalog & catalog = _catalog.get();
+        const auto labels = value.type.index_set.and_then(
+            [&](const std::string & name) -> std::optional<std::span<const std::string>>
+            {
+                const auto found = catalog.index_sets.find(name);
+                return found == catalog.index_sets.end() ? std::nullopt : std::optional{ std::span<const std::string>{ found->second } };
+            });
+        if (!labels.has_value() || value.value.elements.size() <= 1)
+        {
+            rows.push_back(valueRow(value.name, {}, engine::formatValue(value.type, value.value, catalog)));
+            return;
+        }
+        for (const auto & [index, element] : std::views::enumerate(value.value.elements))
+        {
+            const auto position = static_cast<std::size_t>(index);
+            rows.push_back(valueRow(position == 0 ? value.name : std::string{},
+                                    position < labels->size() ? (*labels)[position] : std::to_string(position + 1),
+                                    engine::formatValue(value.type, expr::Value{ { element } }, catalog)));
+        }
+    }
+
+    /// @brief Creates a row of a computed value.
+    /// @param[in] label     the value name (empty for later elements of a vector).
+    /// @param[in] sublabel  the element label of a vector.
+    /// @param[in] value     the formatted value.
+    /// @return the row.
+    [[nodiscard]] static RowView valueRow(std::string label, std::string sublabel, std::string value)
+    {
+        return { .kind = RowKind::VALUE,
+                 .label = std::move(label),
+                 .sublabel = std::move(sublabel),
+                 .value = std::move(value),
+                 .is_default = false,
+                 .value_width = {} };
+    }
+
+    // --- Measuring ----------------------------------------------------------------------------
+
+    /// @brief Measures a text.
+    /// @param[in] font  the font.
+    /// @param[in] size  the font size.
+    /// @param[in] text  the text.
+    /// @return its width in canvas units.
+    [[nodiscard]] float textWidth(ui::FontRole font, float size, std::string_view text) const
+    {
+        return _measure(font, size, text).x;
+    }
+
+    /// @brief Measures all texts of a node and stores the widths the painter needs for alignment.
+    /// @param[in,out] view  the node view; receives column and text widths.
+    /// @return the node width: the widest content plus padding, clamped to the style's limits.
+    [[nodiscard]] float measure(NodeView & view) const
+    {
+        const float content = std::max({ textWidth(ui::FontRole::SEMIBOLD, _style.title_size, view.title),
+                                         measureRows(view),
+                                         measurePins(view),
+                                         measureBadges(view) });
+        return std::clamp(content + (2.0F * _style.padding), _style.min_width, _style.max_width);
+    }
+
+    /// @brief Measures the rows: the label and sublabel columns and every value.
+    /// @param[in,out] view  the node view; receives the column widths and the value widths.
+    /// @return the width of the widest row.
+    [[nodiscard]] float measureRows(NodeView & view) const
+    {
+        for (const RowView & row : view.rows)
+        {
+            view.label_column = std::max(view.label_column, textWidth(ui::FontRole::MONO, _style.text_size, row.label));
+            view.sublabel_column = std::max(view.sublabel_column, textWidth(ui::FontRole::MONO, _style.text_size, row.sublabel));
+        }
+        const float labels = view.label_column + (view.sublabel_column > 0.0F ? view.sublabel_column + (_style.label_gap * 0.5F) : 0.0F);
+        float widest = 0.0F;
+        for (RowView & row : view.rows)
+        {
+            row.value_width = textWidth(ui::FontRole::MONO, _style.text_size, row.value);
+            widest = std::max(widest, labels + _style.label_gap + row.value_width);
+        }
+        return widest;
+    }
+
+    /// @brief Measures the pin labels.
+    /// @param[in,out] view  the node view; receives the label widths.
+    /// @return the widest input label plus the widest output label plus a gap.
+    [[nodiscard]] float measurePins(NodeView & view) const
+    {
+        std::array<float, 2> widest{};
+        for (PinView & pin : view.pins)
+        {
+            pin.label_width = textWidth(ui::FontRole::REGULAR, _style.text_size, pin.label);
+            float & side = widest.at(static_cast<std::size_t>(pin.direction));
+            side = std::max(side, pin.label_width);
+        }
+        return widest[0] + widest[1] + _style.label_gap;
+    }
+
+    /// @brief Measures the badges.
+    /// @param[in] view  the node view.
+    /// @return the width of the widest badge.
+    [[nodiscard]] float measureBadges(const NodeView & view) const
+    {
+        float widest = 0.0F;
+        for (const BadgeView & badge : view.badges)
+        {
+            widest = std::max(widest, textWidth(ui::FontRole::SEMIBOLD, _style.text_size, badge.message) + _style.padding);
+        }
+        return widest;
+    }
+
+    // --- Placing ------------------------------------------------------------------------------
+
+    /// @brief Places the sections top to bottom (header, pins, rows, badges) and the pins on the edges.
+    /// @param[in,out] view   the node view; receives pin offsets, section offsets and the size.
+    /// @param[in]     width  the node width.
+    void place(NodeView & view, float width) const
+    {
+        const float pins_top = _style.header_height + _style.section_gap;
+        std::array<std::size_t, 2> pin_rows{};
+        for (PinView & pin : view.pins)
+        {
+            std::size_t & row = pin_rows.at(static_cast<std::size_t>(pin.direction));
+            pin.offset = { .x = pin.direction == model::Direction::INPUT ? 0.0F : width,
+                           .y = pins_top + ((static_cast<float>(row) + 0.5F) * _style.pin_row_height) };
+            ++row;
+        }
+        const std::size_t pin_row_count = std::ranges::max(pin_rows);
+        const float gap_after_pins = pin_row_count > 0 && !view.rows.empty() ? _style.section_gap : 0.0F;
+        view.rows_top = pins_top + (static_cast<float>(pin_row_count) * _style.pin_row_height) + gap_after_pins;
+        const float rows_bottom = view.rows_top + (static_cast<float>(view.rows.size()) * _style.row_height);
+        view.badges_top = rows_bottom + (view.badges.empty() ? 0.0F : _style.section_gap);
+        const float badges_bottom = view.badges_top + (static_cast<float>(view.badges.size()) * (_style.badge_height + _style.section_gap));
+        view.size = { .x = width, .y = badges_bottom + _style.section_gap };
+    }
+
+    std::reference_wrapper<const model::Catalog> _catalog; ///< The loaded libraries.
+    std::reference_wrapper<const model::Flow> _flow;       ///< The flow.
+    std::vector<std::string> _categories;                  ///< Node categories (header colours).
+    ui::TextMeasure _measure;                              ///< Text measurement of the UI backend.
+    NodeStyle _style;                                      ///< Node sizes.
+};
+
+/// @brief Finds a pin of a node view.
+/// @param[in] view  the node view.
+/// @param[in] ref   the pin.
+/// @return the pin view, or std::nullopt if the node has no such pin.
+[[nodiscard]] core::OptionalRef<PinView> findPin(const NodeView & view, const model::PinRef & ref)
+{
+    return core::findFirst(view.pins, ref, &PinView::ref);
+}
+
+} // namespace gfc::editor

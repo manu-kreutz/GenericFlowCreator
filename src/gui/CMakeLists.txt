@@ -1,19 +1,16 @@
 # ==================================================================================================
-# GenericFlowCreator - graphical front-end (GUI-001)
+# GenericFlowCreator - graphical front-end (GUI-001 ... GUI-007)
 # ==================================================================================================
-# Purpose  : The node editor. Currently a placeholder that only prints its version; GLFW, Vulkan
-#            and Dear ImGui are added in the GUI implementation step (GUI-001, GUI-007).
-# Provides : executable gfc_gui (file name GenericFlowCreator)
-# Depends  : private gfc::core
-# Usage    : build/<preset>/src/gui/GenericFlowCreator
+# Purpose  : The backends (GLFW platform, Vulkan renderer, Dear ImGui) and the GUI executable. The
+#            backend-free libraries gfc.ui and gfc.editor are added by src/CMakeLists.txt, because they
+#            are built and tested even without the GUI.
+# Inputs   : GFC_FONT_DIRS  font directories from cmake/Dependencies.cmake
+# Provides : libraries gfc::ui_glfw, gfc::ui_vulkan, gfc::ui_imgui, gfc::gui_app;
+#            executable gfc_gui (file name GenericFlowCreator)
+# Usage    : build/<preset>/src/gui/app/GenericFlowCreator [PATH...]
 # ==================================================================================================
 
-# --- Executable -----------------------------------------------------------------------------------
-add_executable(gfc_gui main.cpp)
-set_target_properties(gfc_gui PROPERTIES OUTPUT_NAME GenericFlowCreator)
-
-# --- Dependencies ---------------------------------------------------------------------------------
-target_link_libraries(gfc_gui PRIVATE gfc::core gfc::project_warnings)
-
-# --- Install --------------------------------------------------------------------------------------
-install(TARGETS gfc_gui RUNTIME DESTINATION bin)
+add_subdirectory(backend/glfw)
+add_subdirectory(backend/vulkan)
+add_subdirectory(backend/imgui)
+add_subdirectory(app)

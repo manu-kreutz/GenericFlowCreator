@@ -1,0 +1,498 @@
+module;
+
+#include "gfc/contracts.hpp"
+
+/// Paints the node editor into a backend-neutral draw list: grid, links, nodes and the selection box, in
+/// the style of the README hero images (GUI-002, GUI-003).
+export module gfc.editor:painter;
+
+import std;
+import gfc.core;
+import gfc.model;
+import gfc.ui;
+import :canvas;
+import :hit_test;
+import :node_view;
+import :state;
+
+export namespace gfc::editor {
+
+/// Pointer feedback drawn on top of the scene.
+struct Overlay
+{
+    std::optional<std::size_t> hovered_node;  ///< Node view under the pointer.
+    std::optional<std::size_t> hovered_link;  ///< Link under the pointer.
+    std::optional<model::PinRef> hovered_pin; ///< Pin under the pointer.
+    std::optional<ui::Rect> selection_box;    ///< Rubber band in canvas coordinates.
+};
+
+/// Zoom below which rows, pin labels and badges are not drawn (they would be unreadable).
+inline constexpr float DETAIL_ZOOM = 0.45F;
+
+/// @brief Picks the colour of a severity.
+/// @param[in] severity  the severity.
+/// @param[in] palette   the palette.
+/// @return the warning, error or muted text colour.
+[[nodiscard]] constexpr ui::Color severityColor(core::Severity severity, const ui::Palette & palette) noexcept
+{
+    switch (severity) // GCOVR_EXCL_BR_LINE: exhaustive switch over an enum class, out-of-range values cannot occur
+    {
+    case core::Severity::ERROR:
+        return palette.error;
+    case core::Severity::WARNING:
+        return palette.warning;
+    case core::Severity::INFO:
+        return palette.text_muted;
+    }
+    std::unreachable();
+}
+
+/// @brief Picks the colour of a node status.
+/// @param[in] status   the status.
+/// @param[in] palette  the palette.
+/// @return the success, warning, error or muted colour.
+[[nodiscard]] constexpr ui::Color statusColor(NodeStatus status, const ui::Palette & palette) noexcept
+{
+    switch (status) // GCOVR_EXCL_BR_LINE: exhaustive switch over an enum class, out-of-range values cannot occur
+    {
+    case NodeStatus::OK:
+        return palette.success;
+    case NodeStatus::WARNING:
+        return palette.warning;
+    case NodeStatus::ERROR:
+        return palette.error;
+    case NodeStatus::UNEVALUATED:
+        return palette.text_muted;
+    }
+    std::unreachable();
+}
+
+/// A node view placed in the editor view. Node views are laid out in unzoomed node-local units; this
+/// maps them to view coordinates, so painting code never repeats the zoom arithmetic.
+class PlacedNode
+{
+public:
+    /// @brief Places a node view.
+    /// @param[in] view    the node view; must outlive the placed node.
+    /// @param[in] origin  its top-left corner in view coordinates.
+    /// @param[in] zoom    the zoom factor.
+    /// @pre the zoom factor is positive.
+    PlacedNode(const NodeView & view, ui::Vec2 origin, float zoom) GFC_PRE(zoom > 0.0F) :
+        _view(view),
+        _origin(origin),
+        _zoom(zoom)
+    {}
+
+    /// @brief The node view.
+    /// @return the view given at construction.
+    [[nodiscard]] const NodeView & view() const noexcept
+    {
+        return _view.get();
+    }
+
+    /// @brief The zoom factor.
+    /// @return the factor from node-local units to view pixels.
+    [[nodiscard]] float zoom() const noexcept
+    {
+        return _zoom;
+    }
+
+    /// @brief The width of the node in node-local units.
+    /// @return the unzoomed width.
+    [[nodiscard]] float width() const noexcept
+    {
+        return view().size.x;
+    }
+
+    /// @brief Scales a node-local length to view pixels.
+    /// @param[in] length  the unzoomed length.
+    /// @return the length in view pixels.
+    [[nodiscard]] float scaled(float length) const noexcept
+    {
+        return length * _zoom;
+    }
+
+    /// @brief Maps a node-local point to view coordinates.
+    /// @param[in] local  the point relative to the node's top-left corner, unzoomed.
+    /// @return the point in view coordinates.
+    [[nodiscard]] ui::Vec2 at(ui::Vec2 local) const noexcept
+    {
+        return _origin + (local * _zoom);
+    }
+
+    /// @brief Maps a node-local rectangle to view coordinates.
+    /// @param[in] local  the rectangle relative to the node's top-left corner, unzoomed.
+    /// @return the rectangle in view coordinates.
+    [[nodiscard]] ui::Rect at(const ui::Rect & local) const noexcept
+    {
+        return { .min = at(local.min), .max = at(local.max) };
+    }
+
+    /// @brief The whole node in view coordinates.
+    /// @return the node rectangle.
+    [[nodiscard]] ui::Rect rect() const noexcept
+    {
+        return at(ui::Rect::fromSize({}, view().size));
+    }
+
+private:
+    std::reference_wrapper<const NodeView> _view; ///< The node view.
+    ui::Vec2 _origin;                             ///< Top-left corner in view coordinates.
+    float _zoom;                                  ///< Node-local units to view pixels.
+};
+
+/// Paints the editor view. The draw list, palette and sizes are given once; `paint` draws one frame in
+/// layers: background, grid, links, nodes, selection box.
+class Painter
+{
+public:
+    /// @brief Prepares painting.
+    /// @param[in,out] list     the draw list to paint into (view coordinates); must outlive the painter.
+    /// @param[in]     palette  the colours.
+    /// @param[in]     style    the node sizes.
+    Painter(ui::DrawList & list, const ui::Palette & palette, const NodeStyle & style) :
+        _list(list),
+        _palette(palette),
+        _style(style)
+    {}
+
+    /// @brief Paints the whole editor view.
+    /// @param[in] scene      the drawn flow.
+    /// @param[in] state      canvas and selection.
+    /// @param[in] overlay    pointer feedback.
+    /// @param[in] view_size  the size of the view.
+    void paint(const Scene & scene, const EditorState & state, const Overlay & overlay, ui::Vec2 view_size)
+    {
+        const ui::Rect view_rect = ui::Rect::fromSize({}, view_size);
+        list().pushClip(view_rect);
+        list().fillRect(view_rect, { .color = _palette.background });
+        paintGrid(state.canvas, view_size);
+        paintLinks(scene, state, overlay.hovered_link);
+        paintNodes(scene, state, overlay, state.canvas.visible(view_size));
+        if (overlay.selection_box.has_value())
+        {
+            paintSelectionBox(state.canvas.toView(*overlay.selection_box));
+        }
+        list().popClip();
+    }
+
+private:
+    static constexpr float MIN_GRID_SPACING = 12.0F; ///< Closest grid dots in view pixels.
+    static constexpr float SHADOW_OFFSET = 3.0F;     ///< Downward shift of the node shadow.
+    static constexpr float STATUS_RADIUS = 4.0F;     ///< Radius of the status dot.
+    static constexpr float BADGE_ROUNDING = 4.0F;    ///< Corner radius of a badge.
+    static constexpr float HOVER_GROWTH = 1.3F;      ///< Size factor of the hovered pin.
+    static constexpr float HIGHLIGHT_GROWTH = 1.4F;  ///< Width factor of highlighted links.
+
+    /// How a node is emphasised.
+    struct Emphasis
+    {
+        bool selected{}; ///< The node is selected.
+        bool hovered{};  ///< The pointer is over the node.
+    };
+
+    /// @brief The draw list.
+    /// @return the draw list given at construction.
+    [[nodiscard]] ui::DrawList & list() const noexcept
+    {
+        return _list.get();
+    }
+
+    /// @brief The distance between grid dots in view pixels; doubles when zoomed out so the dots never crowd.
+    /// @param[in] zoom  the zoom factor.
+    /// @return the grid spacing, at least MIN_GRID_SPACING.
+    [[nodiscard]] float gridSpacing(float zoom) const noexcept
+    {
+        float spacing = _style.grid_spacing * zoom;
+        while (spacing < MIN_GRID_SPACING)
+        {
+            spacing *= 2.0F;
+        }
+        return spacing;
+    }
+
+    /// @brief The first grid line at or before the view's edge.
+    /// @param[in] offset   the canvas offset along one axis.
+    /// @param[in] spacing  the grid spacing.
+    /// @return the view coordinate of the first grid line, one spacing outside the view.
+    [[nodiscard]] static float gridStart(float offset, float spacing) noexcept
+    {
+        return std::fmod(offset, spacing) - spacing;
+    }
+
+    /// @brief Paints the dot grid.
+    /// @param[in] canvas     the view transform.
+    /// @param[in] view_size  the size of the view.
+    void paintGrid(const Canvas & canvas, ui::Vec2 view_size) const
+    {
+        const float spacing = gridSpacing(canvas.zoom());
+        const float dot = std::clamp(2.4F * canvas.zoom(), 1.2F, 3.0F);
+        const ui::Vec2 dot_size{ .x = dot, .y = dot };
+        const ui::Fill fill{ .color = _palette.grid, .rounding = dot * 0.5F };
+        const ui::Vec2 first{ .x = gridStart(canvas.offset().x, spacing), .y = gridStart(canvas.offset().y, spacing) };
+        for (float y = first.y; y < view_size.y + spacing; y += spacing)
+        {
+            for (float x = first.x; x < view_size.x + spacing; x += spacing)
+            {
+                const ui::Vec2 position{ .x = x, .y = y };
+                list().fillRect(ui::Rect::fromSize(position, dot_size), fill);
+            }
+        }
+    }
+
+    /// @brief Paints the links; links of selected nodes and the hovered link are highlighted.
+    /// @param[in] scene    the drawn flow.
+    /// @param[in] state    canvas and selection.
+    /// @param[in] hovered  the link under the pointer.
+    void paintLinks(const Scene & scene, const EditorState & state, std::optional<std::size_t> hovered) const
+    {
+        for (const auto & [index, link] : std::views::enumerate(scene.links))
+        {
+            const auto curve = scene.curve(link);
+            if (!curve.has_value())
+            {
+                continue;
+            }
+            const bool highlighted = hovered == static_cast<std::size_t>(index) || state.selection.contains(link.from.node)
+                                     || state.selection.contains(link.to.node);
+            list().bezier(state.canvas.toView(*curve), linkStroke(highlighted, state.canvas.zoom()));
+        }
+    }
+
+    /// @brief The stroke of a link.
+    /// @param[in] highlighted  whether the link is highlighted.
+    /// @param[in] zoom         the zoom factor.
+    /// @return colour and width of the link.
+    [[nodiscard]] ui::Stroke linkStroke(bool highlighted, float zoom) const noexcept
+    {
+        const float thickness = _style.link_thickness * zoom;
+        if (highlighted)
+        {
+            return { .color = ui::mix(_palette.link, _palette.text, 0.35F), .thickness = thickness * HIGHLIGHT_GROWTH };
+        }
+        return { .color = _palette.link.withAlpha(0.9F), .thickness = thickness };
+    }
+
+    /// @brief Paints the visible nodes in drawing order (selected nodes on top).
+    /// @param[in] scene    the drawn flow.
+    /// @param[in] state    canvas and selection.
+    /// @param[in] overlay  pointer feedback.
+    /// @param[in] visible  the visible canvas area.
+    void paintNodes(const Scene & scene, const EditorState & state, const Overlay & overlay, const ui::Rect & visible) const
+    {
+        const ui::Rect area = visible.expanded(_style.pin_radius * 2.0F);
+        for (const std::size_t index : drawOrder(scene.views, state.selection))
+        {
+            const ui::Rect rect = scene.rect(index);
+            if (!rect.overlaps(area))
+            {
+                continue;
+            }
+            const NodeView & view = scene.views[index];
+            const PlacedNode node{ view, state.canvas.toView(rect.min), state.canvas.zoom() };
+            const Emphasis emphasis{ .selected = state.selection.contains(view.id), .hovered = overlay.hovered_node == index };
+            paintNode(node, emphasis);
+            paintPins(node, overlay.hovered_pin);
+        }
+    }
+
+    /// @brief Paints one node: frame and header, then its details where they are readable.
+    /// @param[in] node      the placed node.
+    /// @param[in] emphasis  selection and hover state.
+    void paintNode(const PlacedNode & node, Emphasis emphasis) const
+    {
+        paintFrame(node);
+        paintBorder(node, emphasis);
+        list().pushClip(node.rect());
+        paintHeader(node);
+        if (node.zoom() >= DETAIL_ZOOM)
+        {
+            paintPinLabels(node);
+            paintRows(node);
+            paintBadges(node);
+        }
+        list().popClip();
+    }
+
+    /// @brief Paints the shadow, the body and the coloured header band of a node.
+    /// @param[in] node  the placed node.
+    void paintFrame(const PlacedNode & node) const
+    {
+        const float rounding = node.scaled(_style.rounding);
+        const ui::Vec2 shadow_offset{ .x = 0.0F, .y = node.scaled(SHADOW_OFFSET) };
+        list().fillRect(node.rect().translated(shadow_offset).expanded(node.zoom()), { .color = _palette.shadow, .rounding = rounding });
+        list().fillRect(node.rect(), { .color = _palette.surface, .rounding = rounding });
+        const ui::Rect header = node.at(ui::Rect::fromSize({}, { .x = node.width(), .y = _style.header_height }));
+        const ui::Color category = _palette.categories.at(node.view().category);
+        list().fillRect(header, { .color = category, .rounding = rounding, .corners = ui::Corners::TOP });
+    }
+
+    /// @brief Paints the border of a node: an accent ring when selected, a lighter border when hovered.
+    /// @param[in] node      the placed node.
+    /// @param[in] emphasis  selection and hover state.
+    void paintBorder(const PlacedNode & node, Emphasis emphasis) const
+    {
+        const float rounding = node.scaled(_style.rounding);
+        if (emphasis.selected)
+        {
+            const float gap = node.scaled(1.5F);
+            list().strokeRect(node.rect().expanded(gap), { .color = _palette.accent, .thickness = node.scaled(2.0F) }, rounding + gap);
+            return;
+        }
+        const ui::Color color = emphasis.hovered ? _palette.text_muted : _palette.border;
+        list().strokeRect(node.rect(), { .color = color }, rounding);
+    }
+
+    /// @brief The node-local top of text that is centred vertically in a band.
+    /// @param[in] band_top     the top of the band, node-local.
+    /// @param[in] band_height  the height of the band, node-local.
+    /// @param[in] text_size    the font size, node-local.
+    /// @return the node-local top of the text.
+    [[nodiscard]] static constexpr float centeredText(float band_top, float band_height, float text_size) noexcept
+    {
+        return band_top + ((band_height - text_size) * 0.5F);
+    }
+
+    /// @brief The style of node text.
+    /// @param[in] node   the placed node; gives the zoom.
+    /// @param[in] font   the font.
+    /// @param[in] color  the colour.
+    /// @return the text style at the node's zoom, in the text size of rows, pins and badges.
+    [[nodiscard]] ui::TextStyle nodeText(const PlacedNode & node, ui::FontRole font, ui::Color color) const noexcept
+    {
+        return { .font = font, .size = node.scaled(_style.text_size), .color = color };
+    }
+
+    /// @brief Paints the title and the status dot of a node.
+    /// @param[in] node  the placed node.
+    void paintHeader(const PlacedNode & node) const
+    {
+        const ui::Vec2 title{ .x = _style.padding, .y = centeredText(0.0F, _style.header_height, _style.title_size) };
+        const ui::TextStyle title_style{
+            .font = ui::FontRole::SEMIBOLD,
+            .size = node.scaled(_style.title_size),
+            .color = _palette.text_on_accent,
+        };
+        list().text(node.at(title), title_style, node.view().title);
+        const ui::Vec2 dot{ .x = node.width() - _style.padding, .y = _style.header_height * 0.5F };
+        const ui::Circle status{ .center = node.at(dot), .radius = node.scaled(STATUS_RADIUS) };
+        list().fillCircle(status, statusColor(node.view().status, _palette));
+        list().strokeCircle(status, { .color = _palette.text_on_accent.withAlpha(0.8F) });
+    }
+
+    /// @brief Paints the pin labels: inputs at the left edge, outputs right-aligned at the right edge.
+    /// @param[in] node  the placed node.
+    void paintPinLabels(const PlacedNode & node) const
+    {
+        const ui::TextStyle style = nodeText(node, ui::FontRole::REGULAR, _palette.text_muted);
+        for (const PinView & pin : node.view().pins)
+        {
+            const bool input = pin.direction == model::Direction::INPUT;
+            const float x = input ? _style.padding : node.width() - _style.padding - pin.label_width;
+            const ui::Vec2 label{ .x = x, .y = pin.offset.y - (_style.text_size * 0.5F) };
+            list().text(node.at(label), style, pin.label);
+        }
+    }
+
+    /// @brief Paints the "label  sublabel  value" rows.
+    /// @param[in] node  the placed node.
+    void paintRows(const PlacedNode & node) const
+    {
+        for (const auto & [index, row] : std::views::enumerate(node.view().rows))
+        {
+            const float top = node.view().rows_top + (static_cast<float>(index) * _style.row_height);
+            paintRow(node, row, centeredText(top, _style.row_height, _style.text_size));
+        }
+    }
+
+    /// @brief Paints one row in three columns; default parameter values are muted.
+    /// @param[in] node    the placed node.
+    /// @param[in] row     the row.
+    /// @param[in] text_y  the node-local top of the row text.
+    void paintRow(const PlacedNode & node, const RowView & row, float text_y) const
+    {
+        const ui::TextStyle muted = nodeText(node, ui::FontRole::MONO, _palette.text_muted);
+        const ui::TextStyle value = nodeText(node, ui::FontRole::MONO, row.is_default ? _palette.text_muted : _palette.text);
+        const ui::Vec2 label_at{ .x = _style.padding, .y = text_y };
+        const ui::Vec2 sublabel_at{ .x = _style.padding + node.view().label_column + (_style.label_gap * 0.5F), .y = text_y };
+        const ui::Vec2 value_at{ .x = node.width() - _style.padding - row.value_width, .y = text_y };
+        list().text(node.at(label_at), muted, row.label);
+        list().text(node.at(sublabel_at), muted, row.sublabel);
+        list().text(node.at(value_at), value, row.value);
+    }
+
+    /// @brief Paints the failed-check badges.
+    /// @param[in] node  the placed node.
+    void paintBadges(const PlacedNode & node) const
+    {
+        for (const auto & [index, badge] : std::views::enumerate(node.view().badges))
+        {
+            const float top = node.view().badges_top + (static_cast<float>(index) * (_style.badge_height + _style.section_gap));
+            paintBadge(node, badge, top);
+        }
+    }
+
+    /// @brief Paints one badge, tinted with its severity colour.
+    /// @param[in] node   the placed node.
+    /// @param[in] badge  the badge.
+    /// @param[in] top    the node-local top of the badge.
+    void paintBadge(const PlacedNode & node, const BadgeView & badge, float top) const
+    {
+        const float inset = _style.padding * 0.5F;
+        const ui::Rect local{
+            .min = { .x = inset, .y = top },
+            .max = { .x = node.width() - inset, .y = top + _style.badge_height },
+        };
+        const ui::Rect box = node.at(local);
+        const ui::Color color = severityColor(badge.severity, _palette);
+        const float rounding = node.scaled(BADGE_ROUNDING);
+        list().fillRect(box, { .color = color.withAlpha(0.15F), .rounding = rounding });
+        list().strokeRect(box, { .color = color.withAlpha(0.6F) }, rounding);
+        const ui::Vec2 text{ .x = local.min.x + inset, .y = centeredText(top, _style.badge_height, _style.text_size) };
+        list().text(node.at(text), nodeText(node, ui::FontRole::SEMIBOLD, color), badge.message);
+    }
+
+    /// @brief Paints the pins of a node; they stick out of its edges, so they are outside its clip.
+    /// @param[in] node     the placed node.
+    /// @param[in] hovered  the pin under the pointer, if any.
+    void paintPins(const PlacedNode & node, const std::optional<model::PinRef> & hovered) const
+    {
+        for (const PinView & pin : node.view().pins)
+        {
+            const float growth = hovered == pin.ref ? HOVER_GROWTH : 1.0F;
+            const ui::Circle circle{ .center = node.at(pin.offset), .radius = node.scaled(_style.pin_radius * growth) };
+            paintPin(circle, pin.linked, node.zoom());
+        }
+    }
+
+    /// @brief Paints one pin: filled when linked, a ring when open.
+    /// @param[in] circle  the pin in view coordinates.
+    /// @param[in] linked  whether a link ends at the pin.
+    /// @param[in] zoom    the zoom factor.
+    void paintPin(const ui::Circle & circle, bool linked, float zoom) const
+    {
+        if (linked)
+        {
+            list().fillCircle(circle, _palette.link);
+            list().strokeCircle(circle, { .color = _palette.surface, .thickness = 2.0F * zoom });
+            return;
+        }
+        const ui::Circle ring{ .center = circle.center, .radius = circle.radius - (0.75F * zoom) };
+        list().fillCircle(circle, _palette.surface);
+        list().strokeCircle(ring, { .color = _palette.link, .thickness = 1.5F * zoom });
+    }
+
+    /// @brief Paints the rubber band of a box selection.
+    /// @param[in] box  the box in view coordinates.
+    void paintSelectionBox(const ui::Rect & box) const
+    {
+        list().fillRect(box, { .color = _palette.accent.withAlpha(0.12F), .rounding = 2.0F });
+        list().strokeRect(box, { .color = _palette.accent.withAlpha(0.8F) }, 2.0F);
+    }
+
+    std::reference_wrapper<ui::DrawList> _list; ///< The draw list.
+    ui::Palette _palette;                       ///< The colours.
+    NodeStyle _style;                           ///< The node sizes.
+};
+
+} // namespace gfc::editor

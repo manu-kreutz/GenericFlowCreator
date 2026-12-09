@@ -78,6 +78,19 @@ concept HasAlternative = requires(const Variant & variant) {
     { std::get<T>(variant) } -> std::same_as<const T &>;
 };
 
+/// Combines callables into one overloaded function object, e.g. one lambda per alternative for std::visit.
+/// @tparam Functions  the callables.
+template<typename... Functions>
+struct Overloaded : Functions...
+{
+    using Functions::operator()...;
+};
+
+/// @brief Deduces Overloaded from the callables, e.g. `Overloaded{ [](int) {}, [](double) {} }`.
+/// @tparam Functions  the callables.
+template<typename... Functions>
+Overloaded(Functions...) -> Overloaded<Functions...>;
+
 /// @brief Accesses an alternative of a variant without throwing and without pointers.
 /// @tparam T        the alternative to access.
 /// @tparam Variant  the variant type.
