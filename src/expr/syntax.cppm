@@ -214,19 +214,25 @@ inline constexpr unsigned char FIRST_NON_ASCII = 0x80U;
 /// @param[in] character  the character.
 /// @return true for '0' to '9'.
 [[nodiscard]] constexpr bool isDigit(char character) noexcept
-{ return character >= '0' && character <= '9'; }
+{
+    return character >= '0' && character <= '9';
+}
 
 /// @brief Tells whether a character may continue a name.
 /// @param[in] character  the character.
 /// @return true for name start characters except '%', and for digits.
 [[nodiscard]] constexpr bool isIdentifierPart(char character) noexcept
-{ return (isIdentifierStart(character) && character != '%') || isDigit(character); }
+{
+    return (isIdentifierStart(character) && character != '%') || isDigit(character);
+}
 
 /// @brief Tells whether a character separates tokens.
 /// @param[in] character  the character.
 /// @return true for space, tab, carriage return and line feed.
 [[nodiscard]] constexpr bool isWhitespace(char character) noexcept
-{ return character == ' ' || character == '\t' || character == '\n' || character == '\r'; }
+{
+    return character == ' ' || character == '\t' || character == '\n' || character == '\r';
+}
 
 /// @brief Measures the number at the start of a text: digits and dots, then an optional exponent.
 /// @param[in] rest  the remaining formula text, starting with a digit or a dot.
@@ -344,7 +350,9 @@ private:
     /// @brief Looks at the current token without consuming it.
     /// @return the current token.
     [[nodiscard]] const Token & peek() const
-    { return _tokens.at(_position); }
+    {
+        return _tokens.at(_position);
+    }
 
     /// @brief Consumes the current token; the END token is never consumed.
     /// @return the consumed token.
@@ -362,13 +370,17 @@ private:
     /// @param[in] symbol  the symbol, e.g. "(".
     /// @return true if the current token is @p symbol.
     [[nodiscard]] bool isSymbol(std::string_view symbol) const
-    { return peek().type == TokenType::SYMBOL && peek().text == symbol; }
+    {
+        return peek().type == TokenType::SYMBOL && peek().text == symbol;
+    }
 
     /// @brief Tells whether the current token is a given keyword.
     /// @param[in] keyword  the keyword, e.g. "not".
     /// @return true if the current token is @p keyword.
     [[nodiscard]] bool isKeyword(std::string_view keyword) const
-    { return peek().type == TokenType::IDENTIFIER && peek().text == keyword; }
+    {
+        return peek().type == TokenType::IDENTIFIER && peek().text == keyword;
+    }
 
     /// @brief Builds the error for a token that does not fit the grammar.
     /// @param[in] token  the token.

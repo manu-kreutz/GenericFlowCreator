@@ -48,7 +48,9 @@ struct PinRef
 /// @param[in] group  whether the pin belongs to a group (then the index is always written).
 /// @return the textual form of @p ref: "node.pin" for index 0 of a single pin, "node.pin[i]" otherwise.
 [[nodiscard]] std::string toString(const PinRef & ref, bool group)
-{ return group ? std::format("{}.{}[{}]", ref.node, ref.pin, ref.index) : std::format("{}.{}", ref.node, ref.pin); }
+{
+    return group ? std::format("{}.{}[{}]", ref.node, ref.pin, ref.index) : std::format("{}.{}", ref.node, ref.pin);
+}
 
 /// @brief Parses "node.pin" or "node.pin[index]".
 /// @param[in] text  the reference text.
@@ -109,7 +111,9 @@ struct Flow
     /// @param[in] id  the node id.
     /// @return the node with id @p id, or std::nullopt.
     [[nodiscard]] core::OptionalRef<Node> findNode(std::string_view id) const
-    { return core::findFirst(nodes, id, &Node::id); }
+    {
+        return core::findFirst(nodes, id, &Node::id);
+    }
 
     /// @brief Compares all members.
     /// @return true if both objects are equal member by member.

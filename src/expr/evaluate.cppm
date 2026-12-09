@@ -64,7 +64,9 @@ using ElementOperation = double (*)(double, double);
 /// @param[in] value  the boolean.
 /// @return 1.0 for true, 0.0 for false.
 [[nodiscard]] double truth(bool value) noexcept
-{ return value ? 1.0 : 0.0; }
+{
+    return value ? 1.0 : 0.0;
+}
 
 /// @brief What the evaluation of one node needs to know about it besides its content.
 struct NodeSite
@@ -119,7 +121,9 @@ private:
     /// @param[in] message  what is wrong.
     /// @return the error.
     [[nodiscard]] static std::unexpected<FormulaError> fail(std::size_t column, std::string message)
-    { return std::unexpected{ FormulaError{ .message = std::move(message), .column = column } }; }
+    {
+        return std::unexpected{ FormulaError{ .message = std::move(message), .column = column } };
+    }
 
     /// @brief Reads the result of an already evaluated node that is not a pin group.
     /// @param[in] index  the node.
@@ -139,7 +143,9 @@ private:
     /// @param[in] site     the node's position (unused).
     /// @return the literal's value in SI units.
     static NodeResult evaluate(const Literal & literal, [[maybe_unused]] const NodeSite & site)
-    { return Value{ { literal.value.value } }; }
+    {
+        return Value{ { literal.value.value } };
+    }
 
     /// @brief Looks up the value of a reference.
     /// @param[in] reference    the reference.
@@ -581,6 +587,8 @@ export namespace gfc::expr {
 /// @return the value (one element per index of the result type), or the first error that reached the
 ///         result: division by zero, overflow, unconnected pins, missing values.
 [[nodiscard]] std::expected<Value, FormulaError> evaluate(const CheckedExpression & expression, const Environment & environment)
-{ return detail::Evaluator{}.run(expression, environment); }
+{
+    return detail::Evaluator{}.run(expression, environment);
+}
 
 } // namespace gfc::expr

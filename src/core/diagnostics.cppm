@@ -66,13 +66,17 @@ struct Location
     /// @param[in] index  array index.
     /// @return this location extended by the array index @p index.
     [[nodiscard]] Location child(std::size_t index) const
-    { return child(std::to_string(index)); }
+    {
+        return child(std::to_string(index));
+    }
 
     /// @brief Points into the formula at this location.
     /// @param[in] formula_column  1-based column inside the formula at this location.
     /// @return this location with the column set.
     [[nodiscard]] Location at(std::size_t formula_column) const
-    { return { .source = source, .pointer = pointer, .column = formula_column }; }
+    {
+        return { .source = source, .pointer = pointer, .column = formula_column };
+    }
 
     /// @brief Compares all members.
     /// @return true if both objects are equal member by member.
@@ -99,7 +103,9 @@ using Diagnostics = std::vector<Diagnostic>;
 /// @param[in] message   the description.
 /// @return the diagnostic.
 [[nodiscard]] Diagnostic error(Location location, std::string message)
-{ return { .severity = Severity::ERROR, .message = std::move(message), .location = std::move(location) }; }
+{
+    return { .severity = Severity::ERROR, .message = std::move(message), .location = std::move(location) };
+}
 
 /// @brief Checks a list of diagnostics for errors.
 /// @param[in] diagnostics  the diagnostics to check.

@@ -50,19 +50,25 @@ public:
     /// @brief Checks whether input is left.
     /// @return true if all bytes are read.
     [[nodiscard]] bool done() const noexcept
-    { return _position >= _input.size(); }
+    {
+        return _position >= _input.size();
+    }
 
     /// @brief Reads one byte.
     /// @return the next byte, or 0 past the end.
     [[nodiscard]] std::uint8_t byte()
-    { return done() ? std::uint8_t{} : static_cast<std::uint8_t>(_input.at(_position++)); }
+    {
+        return done() ? std::uint8_t{} : static_cast<std::uint8_t>(_input.at(_position++));
+    }
 
     /// @brief Reads a choice between @p count alternatives.
     /// @param[in] count  the number of alternatives.
     /// @pre count > 0
     /// @return a number in [0, count).
     [[nodiscard]] std::size_t choice(std::size_t count)
-    { return byte() % count; }
+    {
+        return byte() % count;
+    }
 
     /// @brief Reads a free text: one length byte, then that many characters.
     /// @return the text, at most MAX_TEXT characters.
@@ -133,7 +139,9 @@ private:
 /// @param[in] flow  the flow.
 /// @return the node ids.
 [[nodiscard]] std::vector<std::string> nodeIds(const gfc::model::Flow & flow)
-{ return flow.nodes | std::views::transform(&gfc::model::Node::id) | std::ranges::to<std::vector>(); }
+{
+    return flow.nodes | std::views::transform(&gfc::model::Node::id) | std::ranges::to<std::vector>();
+}
 
 /// @brief Lists the parameter or pin names of a node's type.
 /// @param[in] catalog     the catalog.

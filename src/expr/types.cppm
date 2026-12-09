@@ -60,7 +60,9 @@ struct Type
 /// @brief Creates the type of a scalar boolean.
 /// @return the scalar boolean type.
 [[nodiscard]] Type booleanType()
-{ return { .category = Category::BOOLEAN, .dimension = {}, .kind = std::nullopt, .index_set = std::nullopt, .size = 1 }; }
+{
+    return { .category = Category::BOOLEAN, .dimension = {}, .kind = std::nullopt, .index_set = std::nullopt, .size = 1 };
+}
 
 /// A name a formula can refer to.
 struct Symbol

@@ -81,7 +81,9 @@ consteval Dimension checkedDimension()
 /// @return the value of one @p UNIT expressed in @p SI_UNIT, e.g. 1000 for kW.
 template<auto QS, auto UNIT, auto SI_UNIT>
 consteval double checkedFactor()
-{ return mp::delta<QS[UNIT]>(1.0).numerical_value_in(SI_UNIT); }
+{
+    return mp::delta<QS[UNIT]>(1.0).numerical_value_in(SI_UNIT);
+}
 
 } // namespace gfc::units::detail
 

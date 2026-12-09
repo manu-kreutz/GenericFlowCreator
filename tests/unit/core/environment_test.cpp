@@ -16,7 +16,9 @@ static_assert(!gfc::core::isValidEnvVarName("A=B"));
 static_assert(!gfc::core::isValidEnvVarName(std::string_view{ "A\0B", 3 }));
 
 TEST(Environment, ReturnsNulloptForUnsetVariable)
-{ EXPECT_FALSE(gfc::core::getEnvVariable(EnvVarName{ "GFC_TEST_SURELY_NOT_SET" }).has_value()); }
+{
+    EXPECT_FALSE(gfc::core::getEnvVariable(EnvVarName{ "GFC_TEST_SURELY_NOT_SET" }).has_value());
+}
 
 TEST(Environment, SetAndGetRoundTrip)
 {

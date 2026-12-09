@@ -12,7 +12,9 @@ namespace gfc::io::json::detail {
 
 /// @brief Thrown by the parser callback when the document nests too deeply; caught in `Json::parse`.
 struct TooDeep : std::runtime_error
-{ using std::runtime_error::runtime_error; };
+{
+    using std::runtime_error::runtime_error;
+};
 
 /// @brief Converts a parsed nlohmann document into a GFC document tree.
 /// @param[in] json  the parsed document, at most MAX_DEPTH levels deep.
@@ -125,12 +127,16 @@ public:
     /// @brief Names the format.
     /// @return "JSON".
     [[nodiscard]] static std::string_view name() noexcept
-    { return "JSON"; }
+    {
+        return "JSON";
+    }
 
     /// @brief Lists the file extensions of JSON files.
     /// @return {".json"}.
     [[nodiscard]] static std::vector<std::string> extensions()
-    { return { ".json" }; }
+    {
+        return { ".json" };
+    }
 
     /// @brief Parses JSON text (RFC 8259, no comments).
     /// @param[in] text    the document.
@@ -167,7 +173,9 @@ public:
     /// @param[in] value  the document tree.
     /// @return the JSON text, ending with a newline.
     [[nodiscard]] static std::string write(const data::Value & value)
-    { return detail::toJson(value).dump(2, ' ', false, nlohmann::ordered_json::error_handler_t::replace) + "\n"; }
+    {
+        return detail::toJson(value).dump(2, ' ', false, nlohmann::ordered_json::error_handler_t::replace) + "\n";
+    }
 };
 
 static_assert(data::FormatImplementation<Json>);
@@ -175,6 +183,8 @@ static_assert(data::FormatImplementation<Json>);
 /// @brief Creates the JSON format for a `data::FormatSet`.
 /// @return the JSON format as a `data::Format` value.
 [[nodiscard]] data::Format format()
-{ return data::Format{ Json{} }; }
+{
+    return data::Format{ Json{} };
+}
 
 } // namespace gfc::io::json

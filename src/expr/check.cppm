@@ -20,7 +20,9 @@ struct CheckedExpression
     /// @brief Gives the result type of the formula.
     /// @return the type of the whole formula.
     [[nodiscard]] const Type & type() const
-    { return types.at(syntax.root); }
+    {
+        return types.at(syntax.root);
+    }
 
     /// @brief Compares all members.
     /// @return true if both objects are equal member by member.
@@ -31,7 +33,9 @@ struct CheckedExpression
 /// @param[in] name  the function name.
 /// @return true if @p name is a reduction function (sum, min, max, avg), which may take a pin group.
 [[nodiscard]] constexpr bool isReduction(std::string_view name) noexcept
-{ return name == "sum" || name == "min" || name == "max" || name == "avg"; }
+{
+    return name == "sum" || name == "min" || name == "max" || name == "avg";
+}
 
 } // namespace gfc::expr
 
@@ -132,19 +136,25 @@ private:
     /// @param[in] message  what is wrong.
     /// @return the error.
     [[nodiscard]] static std::unexpected<FormulaError> fail(std::size_t column, std::string message)
-    { return std::unexpected{ FormulaError{ .message = std::move(message), .column = column } }; }
+    {
+        return std::unexpected{ FormulaError{ .message = std::move(message), .column = column } };
+    }
 
     /// @brief Describes a type for error messages.
     /// @param[in] type  the type.
     /// @return e.g. "power[phases]".
     [[nodiscard]] std::string describe(const Type & type) const
-    { return expr::describe(type, _registry); }
+    {
+        return expr::describe(type, _registry);
+    }
 
     /// @brief Gives the facts about an already checked node.
     /// @param[in] index  the node index; it is smaller than the index of the node being checked.
     /// @return the facts about the node.
     [[nodiscard]] const NodeInfo & info(NodeIndex index) const
-    { return _infos.at(index); }
+    {
+        return _infos.at(index);
+    }
 
     /// @brief Gives a result type the shape (index set and size) of its vector operand.
     /// @param[in] result  the result type without shape.
@@ -191,7 +201,9 @@ private:
     /// @param[in] type  the type.
     /// @return true for plain numbers such as `2` or `0.95`.
     [[nodiscard]] static bool isPlainNumber(const Type & type) noexcept
-    { return type.category == Category::QUANTITY && type.dimension.isDimensionless() && !type.kind.has_value(); }
+    {
+        return type.category == Category::QUANTITY && type.dimension.isDimensionless() && !type.kind.has_value();
+    }
 
     /// @brief Types a literal: its unit gives dimension and kind.
     /// @param[in] literal  the literal.
@@ -556,7 +568,9 @@ export namespace gfc::expr {
 /// @return the checked formula, or the first type error.
 [[nodiscard]] std::expected<CheckedExpression, FormulaError>
     check(std::string source, Syntax syntax, const Scope & scope, const units::Registry & registry)
-{ return detail::Checker{ std::move(syntax), scope, registry }.run(std::move(source)); }
+{
+    return detail::Checker{ std::move(syntax), scope, registry }.run(std::move(source));
+}
 
 /// @brief Parses and checks a formula.
 /// @param[in] text      the formula.

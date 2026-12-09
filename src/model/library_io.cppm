@@ -116,7 +116,9 @@ private:
     /// @param[in] location  where the error is.
     /// @param[in] message   what is wrong.
     void report(const core::Location & location, std::string message)
-    { _diagnostics->push_back(core::error(location, std::move(message))); }
+    {
+        _diagnostics->push_back(core::error(location, std::move(message)));
+    }
 
     /// @brief Decodes index sets such as "phases": ["L1", "L2", "L3"].
     /// @param[in] sets      the index sets by name.

@@ -122,7 +122,9 @@ public:
     /// @brief Tells where the log is written.
     /// @return the path of the file this logger writes to.
     [[nodiscard]] const std::filesystem::path & filePath() const noexcept
-    { return _file_path; }
+    {
+        return _file_path;
+    }
 
     /// @brief Writes a message.
     /// @param[in] level     severity of the message.
@@ -141,7 +143,9 @@ public:
 
     /// @brief Writes all buffered messages to the file.
     void flush()
-    { _logger->flush(); }
+    {
+        _logger->flush();
+    }
 
 private:
     Logger() :
@@ -173,7 +177,9 @@ private:
 /// @tparam Args  the types of @p args.
 template<typename... Args>
 void trace(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... args)
-{ Logger::instance().log(Level::TRACE, format.location, format.format, std::forward<Args>(args)...); }
+{
+    Logger::instance().log(Level::TRACE, format.location, format.format, std::forward<Args>(args)...);
+}
 
 /// @brief Logs a debug message; the call site is recorded automatically.
 /// @param[in] format  compile-time checked format string.
@@ -181,7 +187,9 @@ void trace(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... 
 /// @tparam Args  the types of @p args.
 template<typename... Args>
 void debug(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... args)
-{ Logger::instance().log(Level::DEBUG, format.location, format.format, std::forward<Args>(args)...); }
+{
+    Logger::instance().log(Level::DEBUG, format.location, format.format, std::forward<Args>(args)...);
+}
 
 /// @brief Logs an info message; the call site is recorded automatically.
 /// @param[in] format  compile-time checked format string.
@@ -189,7 +197,9 @@ void debug(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... 
 /// @tparam Args  the types of @p args.
 template<typename... Args>
 void info(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... args)
-{ Logger::instance().log(Level::INFO, format.location, format.format, std::forward<Args>(args)...); }
+{
+    Logger::instance().log(Level::INFO, format.location, format.format, std::forward<Args>(args)...);
+}
 
 /// @brief Logs a warning message; the call site is recorded automatically.
 /// @param[in] format  compile-time checked format string.
@@ -197,7 +207,9 @@ void info(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... a
 /// @tparam Args  the types of @p args.
 template<typename... Args>
 void warn(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... args)
-{ Logger::instance().log(Level::WARN, format.location, format.format, std::forward<Args>(args)...); }
+{
+    Logger::instance().log(Level::WARN, format.location, format.format, std::forward<Args>(args)...);
+}
 
 /// @brief Logs an error message; the call site is recorded automatically.
 /// @param[in] format  compile-time checked format string.
@@ -205,7 +217,9 @@ void warn(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... a
 /// @tparam Args  the types of @p args.
 template<typename... Args>
 void error(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... args)
-{ Logger::instance().log(Level::ERROR, format.location, format.format, std::forward<Args>(args)...); }
+{
+    Logger::instance().log(Level::ERROR, format.location, format.format, std::forward<Args>(args)...);
+}
 
 /// @brief Logs a critical message; the call site is recorded automatically.
 /// @param[in] format  compile-time checked format string.
@@ -213,6 +227,8 @@ void error(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... 
 /// @tparam Args  the types of @p args.
 template<typename... Args>
 void critical(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... args)
-{ Logger::instance().log(Level::CRITICAL, format.location, format.format, std::forward<Args>(args)...); }
+{
+    Logger::instance().log(Level::CRITICAL, format.location, format.format, std::forward<Args>(args)...);
+}
 
 } // namespace gfc::log

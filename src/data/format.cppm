@@ -47,25 +47,33 @@ public:
     /// @brief Names the format.
     /// @return the format name, e.g. "JSON".
     [[nodiscard]] const std::string & name() const noexcept
-    { return _name; }
+    {
+        return _name;
+    }
 
     /// @brief Lists the file extensions the format handles.
     /// @return the file extensions including the dot, e.g. {".json"}.
     [[nodiscard]] const std::vector<std::string> & extensions() const noexcept
-    { return _extensions; }
+    {
+        return _extensions;
+    }
 
     /// @brief Parses a document.
     /// @param[in] text    the document text.
     /// @param[in] source  file path or logical name used in diagnostics.
     /// @return the document tree or a located syntax error.
     [[nodiscard]] std::expected<Value, core::Diagnostic> parse(std::string_view text, std::string_view source) const
-    { return _parse(text, source); }
+    {
+        return _parse(text, source);
+    }
 
     /// @brief Writes a document.
     /// @param[in] value  the document tree.
     /// @return the document text.
     [[nodiscard]] std::string write(const Value & value) const
-    { return _write(value); }
+    {
+        return _write(value);
+    }
 
 private:
     std::string _name;                    ///< The format name, e.g. "JSON".
@@ -100,7 +108,9 @@ public:
     /// @brief Lists the supported formats.
     /// @return all formats.
     [[nodiscard]] std::span<const Format> formats() const noexcept
-    { return _formats; }
+    {
+        return _formats;
+    }
 
 private:
     std::vector<Format> _formats; ///< The supported formats; the first is the default for writing.

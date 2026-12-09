@@ -49,7 +49,9 @@ struct NodeResult
     /// @brief Checks whether the node was evaluated completely.
     /// @return true if all values and outputs could be computed.
     [[nodiscard]] bool complete() const noexcept
-    { return !core::hasErrors(diagnostics); }
+    {
+        return !core::hasErrors(diagnostics);
+    }
 
     /// @brief Compares all members.
     /// @return true if both objects are equal member by member.
@@ -65,7 +67,9 @@ struct Evaluation
     /// @param[in] id  the node id.
     /// @return the result of node @p id, or std::nullopt.
     [[nodiscard]] core::OptionalRef<NodeResult> find(std::string_view id) const
-    { return core::findFirst(nodes, id, &NodeResult::node); }
+    {
+        return core::findFirst(nodes, id, &NodeResult::node);
+    }
 
     /// @brief Compares all members.
     /// @return true if both objects are equal member by member.

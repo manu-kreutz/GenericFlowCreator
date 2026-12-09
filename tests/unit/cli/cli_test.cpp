@@ -44,7 +44,9 @@ struct RunResult
 /// @param[in] args  the arguments, without the program name.
 /// @return the command, or the usage error.
 [[nodiscard]] std::expected<gfc::cli::Command, gfc::cli::UsageError> parse(std::initializer_list<std::string_view> args)
-{ return gfc::cli::parseArguments(std::span{ args.begin(), args.size() }); }
+{
+    return gfc::cli::parseArguments(std::span{ args.begin(), args.size() });
+}
 
 TEST(CliParseArguments, RecognisesCommands)
 {
@@ -166,7 +168,9 @@ protected:
     /// @param[in] character  the character that does not fit into the buffer (ignored).
     /// @return end-of-file, which marks the stream as failed.
     int_type overflow([[maybe_unused]] int_type character) override
-    { return traits_type::eof(); }
+    {
+        return traits_type::eof();
+    }
 };
 
 TEST(CliRunMain, PassesArgumentsWithoutProgramName)

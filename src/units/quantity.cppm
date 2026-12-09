@@ -49,13 +49,17 @@ namespace detail {
 /// @param[in] character  the character.
 /// @return true for space and tab.
 [[nodiscard]] constexpr bool isSpace(char character) noexcept
-{ return character == ' ' || character == '\t'; }
+{
+    return character == ' ' || character == '\t';
+}
 
 /// @brief Tells whether a character joins unit symbols.
 /// @param[in] character  the character.
 /// @return true for '*', '/' and '^'.
 [[nodiscard]] constexpr bool isUnitOperator(char character) noexcept
-{ return character == '*' || character == '/' || character == '^'; }
+{
+    return character == '*' || character == '/' || character == '^';
+}
 
 } // namespace detail
 
@@ -255,6 +259,8 @@ namespace detail {
 /// @param[in] registry  the known units.
 /// @return the formatted quantity.
 [[nodiscard]] std::string formatQuantity(const Quantity & quantity, const Registry & registry)
-{ return formatValue(quantity.value, quantity.dimension, quantity.kind, registry); }
+{
+    return formatValue(quantity.value, quantity.dimension, quantity.kind, registry);
+}
 
 } // namespace gfc::units

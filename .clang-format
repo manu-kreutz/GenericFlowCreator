@@ -12,7 +12,7 @@ AlignOperands: true # horizontally align operands of binary and ternary expressi
 AlignTrailingComments: true # aligns trailing comments
 AllowAllArgumentsOnNextLine: false # to allow putting all arguments onto the next line
 AllowAllParametersOfDeclarationOnNextLine: false # allow putting all parameters of a function declaration onto the next line
-AllowShortBlocksOnASingleLine: Always # dependent on the value, while (true) { continue; } can be put on a single line
+AllowShortBlocksOnASingleLine: Never # never contract a block to one line: a body always spans { ... } over three lines or more
 AllowShortCaseLabelsOnASingleLine: false # short case labels will be contracted to a single line
 AllowShortEnumsOnASingleLine : false # allow short enums on a single line
 AllowShortFunctionsOnASingleLine: Empty # dependent on the value, int f() { return 0; } can be put on a single line

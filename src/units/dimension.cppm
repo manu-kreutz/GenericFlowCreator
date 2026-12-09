@@ -57,12 +57,16 @@ public:
     /// @param[in] base  the base dimension.
     /// @return the exponent of @p base.
     [[nodiscard]] constexpr int exponent(BaseDimension base) const noexcept
-    { return _exponents.at(std::to_underlying(base)); }
+    {
+        return _exponents.at(std::to_underlying(base));
+    }
 
     /// @brief Gives access to all exponents.
     /// @return all exponents.
     [[nodiscard]] constexpr const Exponents & exponents() const noexcept
-    { return _exponents; }
+    {
+        return _exponents;
+    }
 
     /// @brief Checks whether the dimension is dimensionless.
     /// @return true if all exponents are 0.

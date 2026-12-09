@@ -29,7 +29,9 @@ namespace {
 /// @pre The value exists.
 /// @return the value called @p name.
 [[nodiscard]] const gfc::engine::NamedValue & value(const gfc::engine::NodeResult & result, std::string_view name)
-{ return *std::ranges::find(result.values, name, &gfc::engine::NamedValue::name); }
+{
+    return *std::ranges::find(result.values, name, &gfc::engine::NamedValue::name);
+}
 
 TEST(Engine, EvaluatesTheFestival)
 {

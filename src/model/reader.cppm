@@ -40,30 +40,40 @@ public:
     /// @brief Tells whether the value is an object.
     /// @return true if the value is an object.
     [[nodiscard]] bool valid() const noexcept
-    { return _valid; }
+    {
+        return _valid;
+    }
 
     /// @brief Gives the location of the object.
     /// @return the location of the object.
     [[nodiscard]] const core::Location & location() const noexcept
-    { return _location; }
+    {
+        return _location;
+    }
 
     /// @brief Starts reading a nested object; errors go to the same diagnostics.
     /// @param[in] value     the nested value, e.g. an element of an array member.
     /// @param[in] location  where the nested value is.
     /// @return a reader for @p value.
     [[nodiscard]] ObjectReader child(const data::Value & value, core::Location location) const
-    { return ObjectReader{ value, std::move(location), _diagnostics }; }
+    {
+        return ObjectReader{ value, std::move(location), _diagnostics };
+    }
 
     /// @brief Gives access to the diagnostics of the decoding run.
     /// @return the diagnostics, for reading plain values with stringValue().
     [[nodiscard]] core::Diagnostics & diagnostics() const noexcept
-    { return *_diagnostics; }
+    {
+        return *_diagnostics;
+    }
 
     /// @brief Gives the location of a member.
     /// @param[in] key  the member name.
     /// @return the location of member @p key.
     [[nodiscard]] core::Location at(std::string_view key) const
-    { return _location.child(key); }
+    {
+        return _location.child(key);
+    }
 
     /// @brief Reads an optional member and marks it as known.
     /// @param[in] key  the member name.
@@ -111,14 +121,18 @@ public:
     /// @param[in] is_required  whether a missing member is an error.
     /// @return the elements, or std::nullopt if the member is absent or not an array.
     [[nodiscard]] core::OptionalRef<data::Array> array(std::string_view key, bool is_required)
-    { return typed<data::Array>(key, is_required, "an array"); }
+    {
+        return typed<data::Array>(key, is_required, "an array");
+    }
 
     /// @brief Reads an object member; reports an error if it has another type.
     /// @param[in] key          the member name.
     /// @param[in] is_required  whether a missing member is an error.
     /// @return the members, or std::nullopt if the member is absent or not an object.
     [[nodiscard]] core::OptionalRef<data::Object> object(std::string_view key, bool is_required)
-    { return typed<data::Object>(key, is_required, "an object"); }
+    {
+        return typed<data::Object>(key, is_required, "an object");
+    }
 
     /// @brief Reports every member that was never asked for.
     void finish()
@@ -138,7 +152,9 @@ public:
     /// @param[in] location  where the error is.
     /// @param[in] message   what is wrong.
     void report(core::Location location, std::string message)
-    { _diagnostics->push_back(core::error(std::move(location), std::move(message))); }
+    {
+        _diagnostics->push_back(core::error(std::move(location), std::move(message)));
+    }
 
 private:
     /// @brief Reads a member of a given type.

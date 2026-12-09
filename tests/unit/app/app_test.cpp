@@ -41,13 +41,17 @@ protected:
     /// @param[in] name     the file name, relative to the temporary directory.
     /// @param[in] content  the file content.
     void write(const fs::path & name, std::string_view content) const
-    { std::ofstream{ directory / name } << content; }
+    {
+        std::ofstream{ directory / name } << content;
+    }
 
     /// @brief Collects the diagnostic messages of a workspace.
     /// @param[in] workspace  the loaded workspace.
     /// @return the messages, in order.
     [[nodiscard]] static std::vector<std::string> messages(const gfc::app::Workspace & workspace)
-    { return workspace.diagnostics | std::views::transform(&gfc::core::Diagnostic::message) | std::ranges::to<std::vector<std::string>>(); }
+    {
+        return workspace.diagnostics | std::views::transform(&gfc::core::Diagnostic::message) | std::ranges::to<std::vector<std::string>>();
+    }
 
     /// The temporary directory, unique per test run.
     fs::path directory = fs::temp_directory_path() / std::format("gfc_app_test_{}", ::testing::UnitTest::GetInstance()->random_seed());

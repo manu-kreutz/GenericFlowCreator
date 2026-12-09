@@ -52,7 +52,9 @@ protected:
     /// @param[in] text  the formula.
     /// @return the checked expression, or the error.
     [[nodiscard]] std::expected<CheckedExpression, FormulaError> compileFormula(std::string_view text) const
-    { return compile(text, scope, registry); }
+    {
+        return compile(text, scope, registry);
+    }
 
     /// @brief Compiles a formula that is expected to be invalid.
     /// @param[in] text  the formula.

@@ -27,7 +27,9 @@ enum class Overwrite : std::uint8_t
 /// @param[in] name  the candidate name.
 /// @return true if @p name is non-empty and contains neither '=' nor NUL.
 [[nodiscard]] constexpr bool isValidEnvVarName(std::string_view name) noexcept
-{ return !name.empty() && !name.contains('=') && !name.contains('\0'); }
+{
+    return !name.empty() && !name.contains('=') && !name.contains('\0');
+}
 
 /// @brief Reads an environment variable.
 /// @param[in] name  name of the variable.

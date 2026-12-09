@@ -170,6 +170,7 @@ def analyse(text):
     return None
 
 
+CONTRACT = re.compile(r'GFC_(PRE|POST|ASSERT)\b')
 CONTROL = re.compile(r'(if|else|for|while|switch|catch|do|return|case|TEST|TEST_F|TEST_P|TYPED_TEST)\b|\[(?!\[)')
 
 
@@ -196,6 +197,19 @@ def continues_previous_line(lines, index):
         return True
     previous = lines[index - 1] if index > 0 else ''
     return previous.count('(') > previous.count(')')
+
+
+def signature_start(lines, index):
+    """Finds the signature line of a definition whose contracts clang-format wrapped onto own lines.
+
+    :param lines: the lines of the file.
+    :param index: the index of the line just before the body's opening brace.
+    :returns: the index of the first line above that is no `GFC_PRE`/`GFC_POST`/`GFC_ASSERT` line, or
+        @p index if the line is no contract line.
+    """
+    while index > 0 and CONTRACT.match(lines[index].strip()):
+        index -= 1
+    return index
 
 
 def is_documented(lines, index):
@@ -227,6 +241,9 @@ def undocumented_definitions(path, lines):
             stripped = one_line.group(1).strip()  # signature and body on one line
         elif lines[index + 1].strip() not in ('{', 'try'):
             continue
+        if not one_line and CONTRACT.match(stripped):
+            index = signature_start(lines, index)  # contracts wrapped below the signature
+            stripped = lines[index].strip()
         if not stripped or CONTROL.match(stripped) or continues_previous_line(lines, index):
             continue
         if index > 0 and re.search(r'[,:]\s*$', lines[index - 1]):
