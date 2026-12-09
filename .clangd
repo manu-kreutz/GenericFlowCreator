@@ -30,6 +30,9 @@ CompileFlags:
     - -Wvolatile
     - -Wdeprecated-copy-dtor
     - -Werror
+  # #embed is standard C++26 and GCC accepts it as such; clangd still reports it as a C23 extension.
+  Add:
+    - -Wno-c23-extensions
 Diagnostics:
   UnusedIncludes: Strict
   MissingIncludes: None
