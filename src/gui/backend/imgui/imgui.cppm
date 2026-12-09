@@ -56,11 +56,29 @@ export namespace gfc::ui::imgui {
 /// @brief Looks up the font of a role. The backend loads the fonts in the order of FontRole.
 /// @param[in] role  the font role.
 /// @return the font.
-[[nodiscard]] ImFont * font(FontRole role) noexcept
+[[nodiscard]] ImFont & font(FontRole role) noexcept
 {
-    const ImVector<ImFont *> & fonts = ImGui::GetIO().Fonts->Fonts;
-    const auto index = static_cast<int>(role);
-    return index < fonts.Size ? fonts[index] : ImGui::GetFont();
+    const ImVector<ImFont *> & loaded = ImGui::GetIO().Fonts->Fonts;
+    const std::span<ImFont * const> fonts{ loaded.Data, static_cast<std::size_t>(loaded.Size) };
+    const auto index = static_cast<std::size_t>(role);
+    return index < fonts.size() ? *fonts.at(index) : *ImGui::GetFont();
+}
+
+/// @brief The start of a text for ImGui's text functions, which take the text as a [begin, end) pointer pair
+/// instead of a null-terminated string; pass endOf(text) with it.
+/// @param[in] text  the text.
+/// @return the address of its first character.
+[[nodiscard]] const char * beginOf(std::string_view text) noexcept
+{
+    return std::to_address(text.begin());
+}
+
+/// @brief The end of a text for ImGui's text functions (see beginOf).
+/// @param[in] text  the text.
+/// @return the address one past its last character.
+[[nodiscard]] const char * endOf(std::string_view text) noexcept
+{
+    return std::to_address(text.end());
 }
 
 /// @brief Rounds a font size so that zooming does not rasterise a new glyph set for every fraction.
@@ -68,7 +86,8 @@ export namespace gfc::ui::imgui {
 /// @return the size rounded to whole pixels, at least 1.
 [[nodiscard]] float quantizedFontSize(float size) noexcept
 {
-    return std::max(1.0F, std::round(size));
+    constexpr float SMALLEST_SIZE = 1.0F; // a glyph needs at least one pixel
+    return std::max(SMALLEST_SIZE, std::round(size));
 }
 
 /// @brief Measures text (implements gfc::ui::TextMeasure).
@@ -78,8 +97,9 @@ export namespace gfc::ui::imgui {
 /// @return width and height of the text.
 [[nodiscard]] Vec2 measureText(FontRole role, float size, std::string_view text)
 {
-    const ImVec2 measured =
-        font(role)->CalcTextSizeA(size, std::numeric_limits<float>::max(), 0.0F, text.data(), text.data() + text.size());
+    constexpr float UNLIMITED_WIDTH = std::numeric_limits<float>::max();
+    constexpr float NO_WRAPPING = 0.0F;
+    const ImVec2 measured = font(role).CalcTextSizeA(size, UNLIMITED_WIDTH, NO_WRAPPING, beginOf(text), endOf(text));
     return fromImVec(measured);
 }
 
@@ -152,7 +172,7 @@ public:
         const std::string_view content = text.text;
         const float size = quantizedFontSize(text.style.size);
         const ImU32 color = toU32(text.style.color);
-        target().AddText(font(text.style.font), size, at(text.position), color, content.data(), content.data() + content.size());
+        target().AddText(&font(text.style.font), size, at(text.position), color, beginOf(content), endOf(content));
     }
 
     /// @brief Starts clipping.
@@ -232,27 +252,38 @@ namespace detail {
 /// @param[in]     scale  the display scale.
 void applyMetrics(ImGuiStyle & style, float scale)
 {
-    style.WindowPadding = { 10.0F, 10.0F };
-    style.FramePadding = { 8.0F, 5.0F };
-    style.ItemSpacing = { 8.0F, 6.0F };
-    style.ItemInnerSpacing = { 6.0F, 4.0F };
-    style.CellPadding = { 6.0F, 4.0F };
-    style.ScrollbarSize = 12.0F;
-    style.GrabMinSize = 10.0F;
-    style.WindowBorderSize = 1.0F;
-    style.ChildBorderSize = 1.0F;
-    style.PopupBorderSize = 1.0F;
-    style.FrameBorderSize = 0.0F;
-    style.TabBorderSize = 0.0F;
-    style.WindowRounding = 6.0F;
-    style.ChildRounding = 6.0F;
-    style.FrameRounding = 4.0F;
-    style.PopupRounding = 6.0F;
-    style.ScrollbarRounding = 6.0F;
-    style.GrabRounding = 4.0F;
-    style.TabRounding = 4.0F;
+    // Design values in unscaled pixels; ScaleAllSizes adapts them to the display.
+    constexpr ImVec2 WINDOW_PADDING{ 10.0F, 10.0F };
+    constexpr ImVec2 FRAME_PADDING{ 8.0F, 5.0F }; // inside buttons and input fields
+    constexpr ImVec2 ITEM_SPACING{ 8.0F, 6.0F };  // between widgets
+    constexpr ImVec2 INNER_SPACING{ 6.0F, 4.0F }; // within a widget and in table cells
+    constexpr float SCROLLBAR_WIDTH = 12.0F;
+    constexpr float GRAB_MIN_SIZE = 10.0F; // slider and scrollbar grabs
+    constexpr float HAIRLINE = 1.0F;       // the only border width: flat, thin borders
+    constexpr float NO_BORDER = 0.0F;
+    constexpr float PANEL_ROUNDING = 6.0F;   // windows, popups, scrollbars
+    constexpr float CONTROL_ROUNDING = 4.0F; // frames, grabs, tabs
+    style.WindowPadding = WINDOW_PADDING;
+    style.FramePadding = FRAME_PADDING;
+    style.ItemSpacing = ITEM_SPACING;
+    style.ItemInnerSpacing = INNER_SPACING;
+    style.CellPadding = INNER_SPACING;
+    style.ScrollbarSize = SCROLLBAR_WIDTH;
+    style.GrabMinSize = GRAB_MIN_SIZE;
+    style.WindowBorderSize = HAIRLINE;
+    style.ChildBorderSize = HAIRLINE;
+    style.PopupBorderSize = HAIRLINE;
+    style.FrameBorderSize = NO_BORDER;
+    style.TabBorderSize = NO_BORDER;
+    style.WindowRounding = PANEL_ROUNDING;
+    style.ChildRounding = PANEL_ROUNDING;
+    style.FrameRounding = CONTROL_ROUNDING;
+    style.PopupRounding = PANEL_ROUNDING;
+    style.ScrollbarRounding = PANEL_ROUNDING;
+    style.GrabRounding = CONTROL_ROUNDING;
+    style.TabRounding = CONTROL_ROUNDING;
     style.WindowMenuButtonPosition = ImGuiDir_None;
-    style.DockingSeparatorSize = 1.0F;
+    style.DockingSeparatorSize = HAIRLINE;
     style.ScaleAllSizes(scale);
     style.FontScaleDpi = scale;
 }
@@ -263,9 +294,11 @@ using ColorSlot = std::pair<ImGuiCol, Color>;
 /// @brief Colours of text, windows, frames and title bars.
 /// @param[in] palette  the palette.
 /// @return the colour slots.
-[[nodiscard]] constexpr auto surfaceColors(const Palette & palette) noexcept
+[[nodiscard]] constexpr auto surfaceColors(const Palette & palette)
 {
     constexpr Color TRANSPARENT{ .r = 0, .g = 0, .b = 0, .a = 0 };
+    constexpr Color BLACK{};           // opaque black, dims the window behind modal dialogs
+    constexpr float HOVER_TINT = 0.3F; // share of the muted text colour in a hovered scrollbar grab
     return std::to_array<ColorSlot>({
         { ImGuiCol_Text, palette.text },
         { ImGuiCol_TextDisabled, palette.text_muted },
@@ -283,37 +316,38 @@ using ColorSlot = std::pair<ImGuiCol, Color>;
         { ImGuiCol_MenuBarBg, palette.surface_sunken },
         { ImGuiCol_ScrollbarBg, TRANSPARENT },
         { ImGuiCol_ScrollbarGrab, palette.control_hover },
-        { ImGuiCol_ScrollbarGrabHovered, mix(palette.control_hover, palette.text_muted, 0.3F) },
+        { ImGuiCol_ScrollbarGrabHovered, mix(palette.control_hover, palette.text_muted, HOVER_TINT) },
         { ImGuiCol_ScrollbarGrabActive, palette.text_muted },
-        { ImGuiCol_ModalWindowDimBg, Color{ .r = 0, .g = 0, .b = 0, .a = 110 } },
+        { ImGuiCol_ModalWindowDimBg, BLACK.withAlpha(opacity::MEDIUM) },
     });
 }
 
 /// @brief Colours of buttons, headers, separators and other controls.
 /// @param[in] palette  the palette.
 /// @return the colour slots.
-[[nodiscard]] constexpr auto controlColors(const Palette & palette) noexcept
+[[nodiscard]] constexpr auto controlColors(const Palette & palette)
 {
+    constexpr float ACTIVE_TINT = 0.2F; // share of the text colour in a dragged slider grab
     constexpr Color TRANSPARENT{ .r = 0, .g = 0, .b = 0, .a = 0 };
     return std::to_array<ColorSlot>({
         { ImGuiCol_CheckMark, palette.accent },
         { ImGuiCol_SliderGrab, palette.accent },
-        { ImGuiCol_SliderGrabActive, mix(palette.accent, palette.text, 0.2F) },
+        { ImGuiCol_SliderGrabActive, mix(palette.accent, palette.text, ACTIVE_TINT) },
         { ImGuiCol_Button, palette.control },
         { ImGuiCol_ButtonHovered, palette.control_hover },
-        { ImGuiCol_ButtonActive, palette.accent.withAlpha(0.6F) },
-        { ImGuiCol_Header, palette.accent.withAlpha(0.22F) },
+        { ImGuiCol_ButtonActive, palette.accent.withAlpha(opacity::STRONG) },
+        { ImGuiCol_Header, palette.accent.withAlpha(opacity::SOFT) },
         { ImGuiCol_HeaderHovered, palette.control_hover },
-        { ImGuiCol_HeaderActive, palette.accent.withAlpha(0.4F) },
+        { ImGuiCol_HeaderActive, palette.accent.withAlpha(opacity::MEDIUM) },
         { ImGuiCol_Separator, palette.border },
-        { ImGuiCol_SeparatorHovered, palette.accent.withAlpha(0.7F) },
+        { ImGuiCol_SeparatorHovered, palette.accent.withAlpha(opacity::STRONG) },
         { ImGuiCol_SeparatorActive, palette.accent },
         { ImGuiCol_ResizeGrip, TRANSPARENT },
-        { ImGuiCol_ResizeGripHovered, palette.accent.withAlpha(0.5F) },
+        { ImGuiCol_ResizeGripHovered, palette.accent.withAlpha(opacity::MEDIUM) },
         { ImGuiCol_ResizeGripActive, palette.accent },
         { ImGuiCol_InputTextCursor, palette.text },
         { ImGuiCol_TextLink, palette.accent },
-        { ImGuiCol_TextSelectedBg, palette.accent.withAlpha(0.35F) },
+        { ImGuiCol_TextSelectedBg, palette.accent.withAlpha(opacity::MEDIUM) },
         { ImGuiCol_TreeLines, palette.border },
         { ImGuiCol_DragDropTarget, palette.accent },
         { ImGuiCol_NavCursor, palette.accent },
@@ -323,7 +357,7 @@ using ColorSlot = std::pair<ImGuiCol, Color>;
 /// @brief Colours of tabs, docking and tables.
 /// @param[in] palette  the palette.
 /// @return the colour slots.
-[[nodiscard]] constexpr auto layoutColors(const Palette & palette) noexcept
+[[nodiscard]] constexpr auto layoutColors(const Palette & palette)
 {
     constexpr Color TRANSPARENT{ .r = 0, .g = 0, .b = 0, .a = 0 };
     return std::to_array<ColorSlot>({
@@ -334,13 +368,13 @@ using ColorSlot = std::pair<ImGuiCol, Color>;
         { ImGuiCol_TabDimmed, palette.surface_sunken },
         { ImGuiCol_TabDimmedSelected, palette.surface },
         { ImGuiCol_TabDimmedSelectedOverline, palette.border },
-        { ImGuiCol_DockingPreview, palette.accent.withAlpha(0.5F) },
+        { ImGuiCol_DockingPreview, palette.accent.withAlpha(opacity::MEDIUM) },
         { ImGuiCol_DockingEmptyBg, palette.background },
         { ImGuiCol_TableHeaderBg, palette.control },
         { ImGuiCol_TableBorderStrong, palette.border },
-        { ImGuiCol_TableBorderLight, palette.border.withAlpha(0.6F) },
+        { ImGuiCol_TableBorderLight, palette.border.withAlpha(opacity::STRONG) },
         { ImGuiCol_TableRowBg, TRANSPARENT },
-        { ImGuiCol_TableRowBgAlt, palette.text.withAlpha(0.03F) },
+        { ImGuiCol_TableRowBgAlt, palette.text.withAlpha(opacity::FAINT) },
     });
 }
 
@@ -358,7 +392,7 @@ void applyStyle(const Palette & palette, float scale)
     {
         for (const auto & [slot, color] : slots)
         {
-            colors[static_cast<std::size_t>(slot)] = toVec4(color);
+            colors.at(static_cast<std::size_t>(slot)) = toVec4(color);
         }
     };
     apply(detail::surfaceColors(palette));
@@ -367,11 +401,14 @@ void applyStyle(const Palette & palette, float scale)
     ImGui::GetStyle() = style;
 }
 
+/// Interface font size in pixels at 100 % display scale: the size the theme's spacing is designed for.
+inline constexpr float DEFAULT_FONT_SIZE = 15.0F;
+
 /// Options of the ImGui backend.
 struct BackendSpec
 {
-    std::filesystem::path settings_file; ///< Where ImGui stores the panel layout; empty: not stored.
-    float font_size{ 15.0F };            ///< Interface font size at 100 % display scale.
+    std::filesystem::path settings_file;  ///< Where ImGui stores the panel layout; empty: not stored.
+    float font_size{ DEFAULT_FONT_SIZE }; ///< Interface font size at 100 % display scale.
 };
 
 /// Dear ImGui on GLFW and Vulkan: one complete backend for gfc::ui::Application.
@@ -412,7 +449,7 @@ public:
         std::vector<Event> events = _platform.pollEvents();
         for (const Event & event : events)
         {
-            if (const auto * scale = std::get_if<ContentScaleChanged>(&event))
+            if (const auto scale = core::alternative<ContentScaleChanged>(event))
             {
                 applyStyle(palette(_theme), scale->scale);
             }
@@ -426,7 +463,7 @@ public:
     {
         if (_platform.framebufferSize().empty())
         {
-            _platform.waitEvents();
+            glfw::Platform::waitEvents();
             return false;
         }
         ImGuiIO & io = ImGui::GetIO();
@@ -478,7 +515,7 @@ public:
 
     /// @brief The frame clock.
     /// @return the current time.
-    [[nodiscard]] std::chrono::steady_clock::time_point clock() const noexcept
+    [[nodiscard]] static std::chrono::steady_clock::time_point clock() noexcept
     {
         return std::chrono::steady_clock::now();
     }
@@ -525,7 +562,7 @@ private:
         /// @param[in] spec       options.
         /// @param[in] font_data  the font files, in FontRole order; must outlive the context.
         /// @param[in] scale      the display scale.
-        Context(const BackendSpec & spec, std::array<std::vector<std::byte>, 3> & font_data, float scale) :
+        Context(const BackendSpec & spec, std::array<std::vector<std::byte>, FONT_ROLE_COUNT> & font_data, float scale) :
             settings_file(spec.settings_file.string())
         {
             IMGUI_CHECKVERSION();
@@ -565,9 +602,10 @@ private:
     {
         /// @brief Installs ImGui's GLFW callbacks (chained to the platform's).
         /// @param[in] window  the window.
-        explicit GlfwBinding(GLFWwindow * window)
+        explicit GlfwBinding(GLFWwindow & window)
         {
-            if (!ImGui_ImplGlfw_InitForVulkan(window, true))
+            constexpr bool CHAIN_CALLBACKS = true; // keep the platform's callbacks and call them after ImGui's
+            if (!ImGui_ImplGlfw_InitForVulkan(&window, CHAIN_CALLBACKS))
             {
                 throw std::runtime_error{ "cannot connect Dear ImGui to GLFW" };
             }
@@ -641,14 +679,14 @@ private:
         VkFormat color_format;                                    ///< Swapchain format; ImGui keeps a pointer to it.
     };
 
-    glfw::Platform & _platform;                       ///< The window (not owned).
-    vulkan::Renderer & _renderer;                     ///< The renderer (not owned).
-    BackendSpec _spec;                                ///< Options.
-    std::array<std::vector<std::byte>, 3> _font_data; ///< Font files; must outlive the ImGui context.
-    Context _context;                                 ///< The ImGui context.
-    GlfwBinding _glfw;                                ///< ImGui ↔ GLFW.
-    VulkanBinding _vulkan;                            ///< ImGui ↔ Vulkan.
-    ThemeKind _theme{ ThemeKind::DARK };              ///< The active theme.
+    glfw::Platform & _platform;                                     ///< The window (not owned).
+    vulkan::Renderer & _renderer;                                   ///< The renderer (not owned).
+    BackendSpec _spec;                                              ///< Options.
+    std::array<std::vector<std::byte>, FONT_ROLE_COUNT> _font_data; ///< Font files; must outlive the ImGui context.
+    Context _context;                                               ///< The ImGui context.
+    GlfwBinding _glfw;                                              ///< ImGui ↔ GLFW.
+    VulkanBinding _vulkan;                                          ///< ImGui ↔ Vulkan.
+    ThemeKind _theme{ ThemeKind::DARK };                            ///< The active theme.
 };
 
 static_assert(Backend<GlfwVulkanBackend>);

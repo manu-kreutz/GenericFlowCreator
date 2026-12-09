@@ -241,10 +241,12 @@ public:
         {
             _document.commitPositions();
         }
-        _overlay = { .hovered_node = result.hovered_node,
-                     .hovered_link = result.hovered_link,
-                     .hovered_pin = result.hovered_pin,
-                     .selection_box = _interaction.selectionBox() };
+        _overlay = {
+            .hovered_node = result.hovered_node,
+            .hovered_link = result.hovered_link,
+            .hovered_pin = result.hovered_pin,
+            .selection_box = _interaction.selectionBox(),
+        };
         return result;
     }
 
@@ -288,6 +290,7 @@ private:
     void resetZoom()
     {
         Canvas & canvas = _document.state().canvas;
+        // Zooming by the factor 1 / zoom ends at exactly zoom = 1.
         canvas.zoomAt(_view_size * 0.5F, 1.0F / canvas.zoom());
     }
 
@@ -323,8 +326,10 @@ private:
         {
             return { .severity = core::Severity::ERROR, .text = std::format("{} error(s) while loading, see Problems", errors) };
         }
-        return { .severity = core::Severity::INFO,
-                 .text = std::format("Loaded {} library file(s) and {} flow file(s)", workspace.library_count, workspace.flow_count) };
+        return {
+            .severity = core::Severity::INFO,
+            .text = std::format("Loaded {} library file(s) and {} flow file(s)", workspace.library_count, workspace.flow_count),
+        };
     }
 
     data::FormatSet _formats;      ///< Supported file formats.

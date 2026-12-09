@@ -11,6 +11,7 @@ import gfc.ui;
 
 export namespace gfc::editor {
 
+// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers): each default is named by its field
 /// Sizes of the node drawing in canvas units (at 100 % zoom).
 struct NodeStyle
 {
@@ -30,6 +31,7 @@ struct NodeStyle
     float link_thickness{ 2.5F };  ///< Width of links.
     float grid_spacing{ 24.0F };   ///< Distance between grid dots.
 };
+// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
 
 /// The overall state of a node after evaluation.
 enum class NodeStatus : std::uint8_t
@@ -177,6 +179,9 @@ struct NodeView
 class NodeViewBuilder
 {
 public:
+    /// Pin sides: inputs (left edge) and outputs (right edge), indexed by model::Direction.
+    static constexpr std::size_t SIDES = static_cast<std::size_t>(model::Direction::OUTPUT) + 1;
+
     /// @brief Prepares building the views of a flow.
     /// @param[in] catalog  the loaded libraries; must outlive the builder.
     /// @param[in] flow     the flow; must outlive the builder.
@@ -196,19 +201,21 @@ public:
     /// @return the node view with its size and pin positions.
     [[nodiscard]] NodeView build(const model::Node & node, core::OptionalRef<engine::NodeResult> result) const
     {
-        NodeView view{ .id = node.id,
-                       .title = node.label.empty() ? node.id : node.label,
-                       .type_title = node.type,
-                       .category = categoryIndex(_categories, node.type),
-                       .status = nodeStatus(result),
-                       .pins = {},
-                       .rows = {},
-                       .badges = {},
-                       .size = {},
-                       .rows_top = {},
-                       .badges_top = {},
-                       .label_column = {},
-                       .sublabel_column = {} };
+        NodeView view{
+            .id = node.id,
+            .title = node.label.empty() ? node.id : node.label,
+            .type_title = node.type,
+            .category = categoryIndex(_categories, node.type),
+            .status = nodeStatus(result),
+            .pins = {},
+            .rows = {},
+            .badges = {},
+            .size = {},
+            .rows_top = {},
+            .badges_top = {},
+            .label_column = {},
+            .sublabel_column = {},
+        };
         addTypeContent(node, view);
         if (result.has_value())
         {
@@ -258,12 +265,14 @@ private:
         {
             const auto override_value = node.parameters.find(parameter.name);
             const bool is_default = override_value == node.parameters.end();
-            view.rows.push_back({ .kind = RowKind::PARAMETER,
-                                  .label = parameter.name,
-                                  .sublabel = {},
-                                  .value = is_default ? parameter.default_text : override_value->second.text,
-                                  .is_default = is_default,
-                                  .value_width = {} });
+            view.rows.push_back({
+                .kind = RowKind::PARAMETER,
+                .label = parameter.name,
+                .sublabel = {},
+                .value = is_default ? parameter.default_text : override_value->second.text,
+                .is_default = is_default,
+                .value_width = {},
+            });
         }
     }
 
@@ -286,13 +295,15 @@ private:
                 {
                     model::PinRef ref{ .node = node.id, .pin = pin.name, .index = index };
                     const bool linked = isLinked(ref);
-                    view.pins.push_back({ .ref = std::move(ref),
-                                          .direction = direction,
-                                          .label = pin.count > 1 ? std::format("{} {}", pin.name, index + 1) : pin.name,
-                                          .type = pin.type,
-                                          .offset = {},
-                                          .linked = linked,
-                                          .label_width = {} });
+                    view.pins.push_back({
+                        .ref = std::move(ref),
+                        .direction = direction,
+                        .label = pin.count > 1 ? std::format("{} {}", pin.name, index + 1) : pin.name,
+                        .type = pin.type,
+                        .offset = {},
+                        .linked = linked,
+                        .label_width = {},
+                    });
                 }
             }
         }
@@ -355,7 +366,7 @@ private:
         {
             const auto position = static_cast<std::size_t>(index);
             rows.push_back(valueRow(position == 0 ? value.name : std::string{},
-                                    position < labels->size() ? (*labels)[position] : std::to_string(position + 1),
+                                    position < labels->size() ? labels->at(position) : std::to_string(position + 1),
                                     engine::formatValue(value.type, expr::Value{ { element } }, catalog)));
         }
     }
@@ -367,12 +378,14 @@ private:
     /// @return the row.
     [[nodiscard]] static RowView valueRow(std::string label, std::string sublabel, std::string value)
     {
-        return { .kind = RowKind::VALUE,
-                 .label = std::move(label),
-                 .sublabel = std::move(sublabel),
-                 .value = std::move(value),
-                 .is_default = false,
-                 .value_width = {} };
+        return {
+            .kind = RowKind::VALUE,
+            .label = std::move(label),
+            .sublabel = std::move(sublabel),
+            .value = std::move(value),
+            .is_default = false,
+            .value_width = {},
+        };
     }
 
     // --- Measuring ----------------------------------------------------------------------------
@@ -392,10 +405,13 @@ private:
     /// @return the node width: the widest content plus padding, clamped to the style's limits.
     [[nodiscard]] float measure(NodeView & view) const
     {
-        const float content = std::max({ textWidth(ui::FontRole::SEMIBOLD, _style.title_size, view.title),
-                                         measureRows(view),
-                                         measurePins(view),
-                                         measureBadges(view) });
+        const float content = std::max({
+            textWidth(ui::FontRole::SEMIBOLD, _style.title_size, view.title),
+            measureRows(view),
+            measurePins(view),
+            measureBadges(view),
+        });
+        // width = clamp(widest content + padding on both sides, min_width, max_width)
         return std::clamp(content + (2.0F * _style.padding), _style.min_width, _style.max_width);
     }
 
@@ -409,7 +425,11 @@ private:
             view.label_column = std::max(view.label_column, textWidth(ui::FontRole::MONO, _style.text_size, row.label));
             view.sublabel_column = std::max(view.sublabel_column, textWidth(ui::FontRole::MONO, _style.text_size, row.sublabel));
         }
-        const float labels = view.label_column + (view.sublabel_column > 0.0F ? view.sublabel_column + (_style.label_gap * 0.5F) : 0.0F);
+        // Row layout: label column | half a gap | sublabel column (if any row has one) | gap | value.
+        //   labels = label_column + (sublabel_column + label_gap / 2, if any sublabel)
+        //   row width = labels + label_gap + value width
+        const float sublabels = view.sublabel_column > 0.0F ? view.sublabel_column + (_style.label_gap * 0.5F) : 0.0F;
+        const float labels = view.label_column + sublabels;
         float widest = 0.0F;
         for (RowView & row : view.rows)
         {
@@ -424,14 +444,16 @@ private:
     /// @return the widest input label plus the widest output label plus a gap.
     [[nodiscard]] float measurePins(NodeView & view) const
     {
-        std::array<float, 2> widest{};
+        // Inputs are labelled at the left edge and outputs at the right edge of the same rows, so the
+        // width is: widest input label + label_gap + widest output label.
+        std::array<float, SIDES> widest{};
         for (PinView & pin : view.pins)
         {
             pin.label_width = textWidth(ui::FontRole::REGULAR, _style.text_size, pin.label);
             float & side = widest.at(static_cast<std::size_t>(pin.direction));
             side = std::max(side, pin.label_width);
         }
-        return widest[0] + widest[1] + _style.label_gap;
+        return std::ranges::fold_left(widest, _style.label_gap, std::plus{});
     }
 
     /// @brief Measures the badges.
@@ -442,6 +464,7 @@ private:
         float widest = 0.0F;
         for (const BadgeView & badge : view.badges)
         {
+            // A badge is inset by half the padding on both sides, so its text needs one padding more.
             widest = std::max(widest, textWidth(ui::FontRole::SEMIBOLD, _style.text_size, badge.message) + _style.padding);
         }
         return widest;
@@ -454,22 +477,50 @@ private:
     /// @param[in]     width  the node width.
     void place(NodeView & view, float width) const
     {
+        view.size.x = width;
         const float pins_top = _style.header_height + _style.section_gap;
-        std::array<std::size_t, 2> pin_rows{};
+        const std::size_t pin_rows = placePins(view, pins_top);
+        const float pins_bottom = pins_top + (static_cast<float>(pin_rows) * _style.pin_row_height);
+        // The rows follow the pins after a gap; the gap is dropped when either section is empty.
+        const bool gap_after_pins = pin_rows > 0 && !view.rows.empty();
+        placeSections(view, pins_bottom + (gap_after_pins ? _style.section_gap : 0.0F));
+    }
+
+    /// @brief Places the pins on the node edges: inputs on the left, outputs on the right, one row each,
+    /// both sides starting at the top of the pin section.
+    /// @param[in,out] view      the node view; its size.x is the node width; receives the pin offsets.
+    /// @param[in]     pins_top  the top of the pin section.
+    /// @return the number of pin rows (the larger of the input and the output count).
+    std::size_t placePins(NodeView & view, float pins_top) const
+    {
+        const float width = view.size.x;
+        std::array<std::size_t, SIDES> rows{};
         for (PinView & pin : view.pins)
         {
-            std::size_t & row = pin_rows.at(static_cast<std::size_t>(pin.direction));
-            pin.offset = { .x = pin.direction == model::Direction::INPUT ? 0.0F : width,
-                           .y = pins_top + ((static_cast<float>(row) + 0.5F) * _style.pin_row_height) };
+            std::size_t & row = rows.at(static_cast<std::size_t>(pin.direction));
+            // A pin sits on its edge, vertically centred in its row: y = pins_top + (row + ½) · pin_row_height.
+            const float x = pin.direction == model::Direction::INPUT ? 0.0F : width;
+            const float y = pins_top + ((static_cast<float>(row) + 0.5F) * _style.pin_row_height);
+            pin.offset = { .x = x, .y = y };
             ++row;
         }
-        const std::size_t pin_row_count = std::ranges::max(pin_rows);
-        const float gap_after_pins = pin_row_count > 0 && !view.rows.empty() ? _style.section_gap : 0.0F;
-        view.rows_top = pins_top + (static_cast<float>(pin_row_count) * _style.pin_row_height) + gap_after_pins;
+        return std::ranges::max(rows);
+    }
+
+    /// @brief Places the rows and the badges and computes the node size. Sections are separated by
+    /// section_gap; an empty section takes no space.
+    /// @param[in,out] view      the node view; its size.x is the node width; receives rows_top, badges_top and
+    ///                          the height.
+    /// @param[in]     rows_top  the top of the row section.
+    void placeSections(NodeView & view, float rows_top) const
+    {
+        view.rows_top = rows_top;
         const float rows_bottom = view.rows_top + (static_cast<float>(view.rows.size()) * _style.row_height);
         view.badges_top = rows_bottom + (view.badges.empty() ? 0.0F : _style.section_gap);
-        const float badges_bottom = view.badges_top + (static_cast<float>(view.badges.size()) * (_style.badge_height + _style.section_gap));
-        view.size = { .x = width, .y = badges_bottom + _style.section_gap };
+        // Every badge takes its height plus a gap below it: badges_bottom = badges_top + n · (badge_height + gap).
+        const float badge_step = _style.badge_height + _style.section_gap;
+        const float badges_bottom = view.badges_top + (static_cast<float>(view.badges.size()) * badge_step);
+        view.size.y = badges_bottom + _style.section_gap;
     }
 
     std::reference_wrapper<const model::Catalog> _catalog; ///< The loaded libraries.

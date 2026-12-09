@@ -2,7 +2,7 @@
 
 #include <GLFW/glfw3.h>
 
-#if defined(GFC_HAVE_X11)
+#ifdef GFC_HAVE_X11
 #    define GLFW_EXPOSE_NATIVE_X11
 #    include <GLFW/glfw3native.h>
 #    include <X11/Xlib.h>
@@ -10,32 +10,34 @@
 
 namespace gfc::ui::glfw::native {
 
-/// @brief Tells whether the window system of @p window supports beginWindowDrag.
-/// @param[in] window  the window.
+/// @brief Tells whether the window system supports beginWindowDrag.
 /// @return true on X11 with GFC_HAVE_X11.
-bool supportsWindowDrag(GLFWwindow * window) noexcept
+bool supportsWindowDrag() noexcept
 {
-#if defined(GFC_HAVE_X11)
-    return window != nullptr && glfwGetPlatform() == GLFW_PLATFORM_X11;
+#ifdef GFC_HAVE_X11
+    return glfwGetPlatform() == GLFW_PLATFORM_X11;
 #else
-    static_cast<void>(window);
     return false;
 #endif
 }
 
 /// @brief Sends _NET_WM_MOVERESIZE, so the window manager moves or resizes the window.
 /// @param[in] window     the window.
-/// @param[in] direction  the _NET_WM_MOVERESIZE direction (0..8).
+/// @param[in] direction  the border or corner to resize from, or MOVE.
 /// @return true if the request was sent.
-bool beginWindowDrag(GLFWwindow * window, int direction) noexcept
+bool beginWindowDrag(GLFWwindow & window, MoveResize direction) noexcept
 {
-#if defined(GFC_HAVE_X11)
-    if (!supportsWindowDrag(window) || direction < 0 || direction > 8)
+#ifdef GFC_HAVE_X11
+    // Layout of a _NET_WM_MOVERESIZE client message (EWMH): data.l = { x_root, y_root, direction, button,
+    // source indication }; the data is sent as 32-bit items.
+    constexpr int ITEM_BITS = 32;
+    constexpr long NORMAL_APPLICATION = 1; // source indication: a normal application, not a pager
+    if (!supportsWindowDrag())
     {
         return false;
     }
     Display * const display = glfwGetX11Display();
-    const ::Window handle = glfwGetX11Window(window);
+    const ::Window handle = glfwGetX11Window(&window);
     if (display == nullptr || handle == 0)
     {
         return false;
@@ -55,12 +57,12 @@ bool beginWindowDrag(GLFWwindow * window, int direction) noexcept
     event.xclient.type = ClientMessage;
     event.xclient.window = handle;
     event.xclient.message_type = XInternAtom(display, "_NET_WM_MOVERESIZE", False);
-    event.xclient.format = 32;
-    event.xclient.data.l[0] = root_x;    // NOLINT(cppcoreguidelines-pro-type-union-access): Xlib event layout
-    event.xclient.data.l[1] = root_y;    // NOLINT(cppcoreguidelines-pro-type-union-access)
-    event.xclient.data.l[2] = direction; // NOLINT(cppcoreguidelines-pro-type-union-access)
-    event.xclient.data.l[3] = Button1;   // NOLINT(cppcoreguidelines-pro-type-union-access)
-    event.xclient.data.l[4] = 1;         // NOLINT(cppcoreguidelines-pro-type-union-access): source: a normal application
+    event.xclient.format = ITEM_BITS;
+    event.xclient.data.l[0] = root_x;                       // NOLINT(cppcoreguidelines-pro-type-union-access): Xlib event layout
+    event.xclient.data.l[1] = root_y;                       // NOLINT(cppcoreguidelines-pro-type-union-access)
+    event.xclient.data.l[2] = static_cast<long>(direction); // NOLINT(cppcoreguidelines-pro-type-union-access)
+    event.xclient.data.l[3] = Button1;                      // NOLINT(cppcoreguidelines-pro-type-union-access)
+    event.xclient.data.l[4] = NORMAL_APPLICATION;           // NOLINT(cppcoreguidelines-pro-type-union-access)
     const long mask_bits = SubstructureRedirectMask | SubstructureNotifyMask;
     const Status sent = XSendEvent(display, DefaultRootWindow(display), False, mask_bits, &event);
     XFlush(display);

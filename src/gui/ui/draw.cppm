@@ -21,6 +21,9 @@ enum class FontRole : std::uint8_t
     MONO,     ///< Values and numbers.
 };
 
+/// Number of FontRole values; a backend loads one font per role.
+inline constexpr std::size_t FONT_ROLE_COUNT = static_cast<std::size_t>(FontRole::MONO) + 1;
+
 /// Which corners of a rectangle are rounded.
 enum class Corners : std::uint8_t
 {
@@ -80,8 +83,8 @@ struct LineCommand
 /// A cubic Bézier curve.
 struct BezierCommand
 {
-    std::array<Vec2, 4> points; ///< Start, two control points, end.
-    Stroke stroke;              ///< Colour and width.
+    Bezier points; ///< Start, two control points, end.
+    Stroke stroke; ///< Colour and width.
 
     /// @brief Compares all members.
     /// @return true if both commands are equal.
@@ -196,7 +199,7 @@ public:
     /// @param[in] points  start, first control point, second control point, end.
     /// @param[in] stroke  colour and width.
     /// @pre the width is positive.
-    void bezier(const std::array<Vec2, 4> & points, Stroke stroke) GFC_PRE(stroke.thickness > 0.0F)
+    void bezier(const Bezier & points, Stroke stroke) GFC_PRE(stroke.thickness > 0.0F)
     {
         _commands.emplace_back(BezierCommand{ .points = points, .stroke = stroke });
     }

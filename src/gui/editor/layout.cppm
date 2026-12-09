@@ -1,8 +1,13 @@
+module;
+
+#include "gfc/contracts.hpp"
+
 /// Node positions: an automatic layered layout, and reading/writing positions in the flow's `layout`
 /// member. The layout member comes from user files, so reading it accepts anything (GUI-006).
 export module gfc.editor:layout;
 
 import std;
+import gfc.core;
 import gfc.data;
 import gfc.model;
 import gfc.ui;
@@ -16,214 +21,354 @@ using Positions = std::map<std::string, ui::Vec2, std::less<>>;
 /// Largest coordinate accepted from a file; keeps the canvas maths finite.
 inline constexpr float MAX_COORDINATE = 1.0e6F;
 
+// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers): each default is named by its field
 /// Distances of the automatic layout.
 struct LayoutStyle
 {
     float column_gap{ 90.0F }; ///< Horizontal space between columns.
     float row_gap{ 16.0F };    ///< Vertical space between nodes of a column.
 };
+// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
 
 namespace detail {
 
-/// @brief Finds the index of a node.
-/// @param[in] flow  the flow.
-/// @param[in] id    the node id.
-/// @return the index into `flow.nodes`, or std::nullopt.
-[[nodiscard]] std::optional<std::size_t> nodeIndex(const model::Flow & flow, std::string_view id)
+/// @brief Tells whether all positions are finite.
+/// @param[in] positions  the positions.
+/// @return true if no coordinate is infinite or NaN.
+[[nodiscard]] bool allFinite(const Positions & positions) noexcept
 {
-    const auto found = std::ranges::find(flow.nodes, id, &model::Node::id);
-    return found == flow.nodes.end() ? std::nullopt : std::optional{ static_cast<std::size_t>(found - flow.nodes.begin()) };
-}
-
-/// @brief Lists, for every node, the distinct other nodes linked into its inputs.
-/// @param[in] flow  the flow.
-/// @return per node (in the order of `flow.nodes`) the indices of the nodes that feed it.
-[[nodiscard]] std::vector<std::vector<std::size_t>> feeders(const model::Flow & flow)
-{
-    std::vector<std::vector<std::size_t>> result(flow.nodes.size());
-    for (const model::Link & link : flow.links)
-    {
-        const auto from = nodeIndex(flow, link.from.node);
-        const auto to = nodeIndex(flow, link.to.node);
-        if (from.has_value() && to.has_value() && *from != *to && !std::ranges::contains(result.at(*to), *from))
-        {
-            result.at(*to).push_back(*from);
-        }
-    }
-    return result;
-}
-
-/// @brief Moves every node right of its feeders, once.
-/// @param[in]     feeding  per node the indices of its feeders.
-/// @param[in,out] columns  the column per node.
-/// @return true if a column changed.
-bool relaxColumns(const std::vector<std::vector<std::size_t>> & feeding, std::vector<std::size_t> & columns)
-{
-    bool changed = false;
-    const std::size_t limit = columns.size(); // no path is longer than the node count, even with cycles
-    for (const auto & [node, sources] : std::views::enumerate(feeding))
-    {
-        std::size_t & column = columns.at(static_cast<std::size_t>(node));
-        for (const std::size_t source : sources)
-        {
-            if (columns.at(source) + 1 > column && columns.at(source) + 1 < limit)
-            {
-                column = columns.at(source) + 1;
-                changed = true;
-            }
-        }
-    }
-    return changed;
+    return std::ranges::all_of(positions | std::views::values,
+                               [](ui::Vec2 position)
+                               {
+                                   return ui::isFinite(position);
+                               });
 }
 
 } // namespace detail
 
-/// @brief Computes the column of every node: sources (nodes whose inputs are not linked) in column 0,
-/// every other node one column right of the rightmost node that feeds it. Columns stay below the node
-/// count, so cycles cannot make this loop forever.
+/// The automatic layout: a simplified layered (Sugiyama-style) layout in three phases.
+///  1. Columns: every node is one column right of the rightmost node that feeds it (longest path).
+///  2. Order: the nodes of each column are sorted so that links cross as little as possible.
+///  3. Placement: columns go left to right; a node is centred on the nodes that feed it.
+class LayeredLayout
+{
+public:
+    /// The node sizes used where no node view is given.
+    static constexpr ui::Vec2 FALLBACK_SIZE{ .x = 200.0F, .y = 80.0F };
+
+    /// @brief Prepares the layout of a flow.
+    /// @param[in] flow   the flow; must outlive the layout.
+    /// @param[in] views  the node views (for the sizes), in the order of `flow.nodes`; missing views get
+    ///                   FALLBACK_SIZE.
+    /// @param[in] style  the distances.
+    LayeredLayout(const model::Flow & flow, std::span<const NodeView> views, const LayoutStyle & style) :
+        _flow(flow),
+        _style(style),
+        _sizes(sizesOf(flow, views)),
+        _index(indexOf(flow)),
+        _feeders(feedersOf(flow, _index))
+    {}
+
+    /// @brief Phase 1: the column of every node. Sources (no linked inputs) are in column 0.
+    /// @return the column per node, in the order of `flow.nodes`; every column is below the node count.
+    [[nodiscard]] std::vector<std::size_t> columns() const
+    {
+        std::vector<std::size_t> columns(nodeCount(), 0);
+        // Each round can only push columns right, and no column exceeds the node count, so at most
+        // nodeCount() rounds are needed, also for cycles.
+        for (std::size_t round = 0; round < nodeCount() && relaxColumns(columns); ++round)
+        {
+        }
+        return columns;
+    }
+
+    /// @brief Runs all three phases.
+    /// @return the position (top-left corner) of every node.
+    [[nodiscard]] Positions positions() const GFC_POST(result : detail::allFinite(result))
+    {
+        return place(order(columns()));
+    }
+
+private:
+    /// Per column the node indices, top first.
+    using Columns = std::vector<std::vector<std::size_t>>;
+
+    /// @brief The sizes of the nodes.
+    /// @param[in] flow   the flow.
+    /// @param[in] views  the node views, in the order of `flow.nodes`.
+    /// @return the size per node; FALLBACK_SIZE where no view exists.
+    [[nodiscard]] static std::vector<ui::Vec2> sizesOf(const model::Flow & flow, std::span<const NodeView> views)
+    {
+        std::vector<ui::Vec2> sizes(flow.nodes.size(), FALLBACK_SIZE);
+        for (std::size_t node = 0; node < std::min(sizes.size(), views.size()); ++node)
+        {
+            sizes.at(node) = views.at(node).size;
+        }
+        return sizes;
+    }
+
+    /// @brief Indexes the nodes by id.
+    /// @param[in] flow  the flow.
+    /// @return the index into `flow.nodes` per node id (the first node of a duplicated id wins).
+    [[nodiscard]] static std::map<std::string, std::size_t, std::less<>> indexOf(const model::Flow & flow)
+    {
+        std::map<std::string, std::size_t, std::less<>> index;
+        for (const auto & [position, node] : std::views::enumerate(flow.nodes))
+        {
+            index.try_emplace(node.id, static_cast<std::size_t>(position));
+        }
+        return index;
+    }
+
+    /// @brief Lists, for every node, the distinct other nodes linked into its inputs.
+    /// @param[in] flow   the flow.
+    /// @param[in] index  the node index (indexOf).
+    /// @return per node the indices of the nodes that feed it; links to unknown nodes and self-links are skipped.
+    [[nodiscard]] static Columns feedersOf(const model::Flow & flow, const std::map<std::string, std::size_t, std::less<>> & index)
+    {
+        Columns feeders(flow.nodes.size());
+        for (const model::Link & link : flow.links)
+        {
+            const auto from = index.find(link.from.node);
+            const auto to = index.find(link.to.node);
+            if (from == index.end() || to == index.end() || from->second == to->second)
+            {
+                continue;
+            }
+            std::vector<std::size_t> & sources = feeders.at(to->second);
+            if (!std::ranges::contains(sources, from->second))
+            {
+                sources.push_back(from->second);
+            }
+        }
+        return feeders;
+    }
+
+    /// @brief The number of nodes.
+    /// @return the node count of the flow.
+    [[nodiscard]] std::size_t nodeCount() const noexcept
+    {
+        return _sizes.size();
+    }
+
+    /// @brief One relaxation round of phase 1: column(v) = max(column(v), column(u) + 1) for every feeder u
+    /// of v, but never at or beyond the node count (a longest path has fewer edges than nodes; only a
+    /// cycle would push further).
+    /// @param[in,out] columns  the column per node.
+    /// @return true if a column changed.
+    bool relaxColumns(std::vector<std::size_t> & columns) const
+    {
+        bool changed = false;
+        for (std::size_t node = 0; node < nodeCount(); ++node)
+        {
+            for (const std::size_t source : _feeders.at(node))
+            {
+                const std::size_t right_of_source = columns.at(source) + 1;
+                if (right_of_source > columns.at(node) && right_of_source < nodeCount())
+                {
+                    columns.at(node) = right_of_source;
+                    changed = true;
+                }
+            }
+        }
+        return changed;
+    }
+
+    /// @brief Phase 2: sorts the nodes of every column, from the rightmost column to the left, so that a
+    /// node sits at the height of the node it feeds.
+    /// @param[in] columns  the column per node (phase 1).
+    /// @return per column the node indices, top first.
+    [[nodiscard]] Columns order(const std::vector<std::size_t> & columns) const
+    {
+        const std::size_t column_count = columns.empty() ? 0 : std::ranges::max(columns) + 1;
+        Columns order(column_count);
+        std::vector<double> rank(nodeCount(), 0.0); // position of a node within its sorted column
+        for (std::size_t column = column_count; column-- > 0;)
+        {
+            order.at(column) = sortedColumn(columns, column, rank);
+            for (const auto & [position, node] : std::views::enumerate(order.at(column)))
+            {
+                rank.at(node) = static_cast<double>(position);
+            }
+        }
+        return order;
+    }
+
+    /// @brief Sorts the nodes of one column by their sort keys.
+    /// @param[in] columns  the column per node.
+    /// @param[in] column   the column to sort.
+    /// @param[in] rank     the ranks of the nodes in the columns to the right (already sorted).
+    /// @return the node indices of the column, top first; equal keys keep the order of `flow.nodes`.
+    [[nodiscard]] std::vector<std::size_t>
+        sortedColumn(const std::vector<std::size_t> & columns, std::size_t column, std::span<const double> rank) const
+    {
+        std::vector<std::pair<double, std::size_t>> keyed; // (sort key, node)
+        for (std::size_t node = 0; node < nodeCount(); ++node)
+        {
+            if (columns.at(node) == column)
+            {
+                keyed.emplace_back(sortKey(node, rank), node);
+            }
+        }
+        std::ranges::stable_sort(keyed, {}, &std::pair<double, std::size_t>::first);
+        return keyed | std::views::values | std::ranges::to<std::vector>();
+    }
+
+    /// @brief The node a link starts at.
+    /// @param[in] link  the link.
+    /// @return the id of the link's output node.
+    [[nodiscard]] static const std::string & sourceNode(const model::Link & link) noexcept
+    {
+        return link.from.node;
+    }
+
+    /// @brief The sort key of a node in phase 2.
+    /// @param[in] node  the node index.
+    /// @param[in] rank  the ranks of the nodes in the columns to the right.
+    /// @return the key; smaller keys go higher up.
+    [[nodiscard]] double sortKey(std::size_t node, std::span<const double> rank) const
+    {
+        constexpr double PIN_SLOTS = 1000.0; // more input pins than this per node do not occur
+        constexpr double UNLINKED = 1.0e9;   // beyond every key of a linked node
+        // A node follows the first node it feeds: key = rank(target) · PIN_SLOTS + target pin index, so
+        // nodes feeding the same target are ordered like the target's input pins. Nodes that feed nothing
+        // go last, in the order of `flow.nodes`: key = UNLINKED + node index.
+        const core::OptionalRef<model::Link> link = core::findFirst(_flow.get().links, _flow.get().nodes.at(node).id, &sourceNode);
+        const auto target = link.has_value() ? _index.find(link->to.node) : _index.end();
+        if (target == _index.end())
+        {
+            return UNLINKED + static_cast<double>(node);
+        }
+        return (rank.at(target->second) * PIN_SLOTS) + static_cast<double>(link->to.index);
+    }
+
+    /// @brief Phase 3: places the sorted columns from left to right.
+    /// @param[in] order  per column the node indices, top first (phase 2).
+    /// @return the position of every node.
+    [[nodiscard]] Positions place(const Columns & order) const
+    {
+        Positions positions;
+        float x = 0.0F;
+        for (const std::vector<std::size_t> & column : order)
+        {
+            // The next column starts right of the widest node of this one: x' = x + widest + column_gap.
+            const float widest = placeColumn(column, x, positions);
+            x += widest + _style.column_gap;
+        }
+        return positions;
+    }
+
+    /// @brief Places the nodes of one column, top to bottom: each node wants to be centred on its feeders
+    /// and moves down as far as needed to stay below the node above it.
+    /// @param[in]     column     the node indices, top first.
+    /// @param[in]     x          the left edge of the column.
+    /// @param[in,out] positions  the positions so far; the column's nodes are added.
+    /// @return the width of the widest node of the column.
+    float placeColumn(std::span<const std::size_t> column, float x, Positions & positions) const
+    {
+        float next_free = 0.0F; // top of the free space below the last placed node
+        float widest = 0.0F;
+        for (const std::size_t node : column)
+        {
+            const ui::Vec2 size = _sizes.at(node);
+            // Centring on the feeders: top = centre − height / 2.
+            const float wanted = feederCentre(node, positions)
+                                     .transform(
+                                         [size](float centre)
+                                         {
+                                             return centre - (size.y * 0.5F);
+                                         })
+                                     .value_or(next_free);
+            const float y = std::max(wanted, next_free);
+            positions.insert_or_assign(_flow.get().nodes.at(node).id, ui::Vec2{ .x = x, .y = y });
+            next_free = y + size.y + _style.row_gap;
+            widest = std::max(widest, size.x);
+        }
+        return widest;
+    }
+
+    /// @brief The mean vertical centre of the already placed nodes that feed a node.
+    /// @param[in] node       the node index.
+    /// @param[in] positions  the positions so far.
+    /// @return (Σ (top_u + height_u / 2)) / k over the k placed feeders u, or nothing if none is placed.
+    [[nodiscard]] std::optional<float> feederCentre(std::size_t node, const Positions & positions) const
+    {
+        float sum = 0.0F;
+        std::size_t count = 0;
+        for (const std::size_t feeder : _feeders.at(node))
+        {
+            const auto placed = positions.find(_flow.get().nodes.at(feeder).id);
+            if (placed != positions.end())
+            {
+                sum += placed->second.y + (_sizes.at(feeder).y * 0.5F);
+                ++count;
+            }
+        }
+        if (count == 0)
+        {
+            return std::nullopt;
+        }
+        return sum / static_cast<float>(count);
+    }
+
+    std::reference_wrapper<const model::Flow> _flow;        ///< The flow.
+    LayoutStyle _style;                                     ///< The distances.
+    std::vector<ui::Vec2> _sizes;                           ///< Size per node.
+    std::map<std::string, std::size_t, std::less<>> _index; ///< Node index per id.
+    Columns _feeders;                                       ///< Feeding nodes per node.
+};
+
+/// @brief Computes the column of every node (phase 1 of LayeredLayout).
 /// @param[in] flow  the flow.
 /// @return the column per node, in the order of `flow.nodes`.
 [[nodiscard]] std::vector<std::size_t> layoutColumns(const model::Flow & flow)
 {
-    const auto feeding = detail::feeders(flow);
-    std::vector<std::size_t> columns(flow.nodes.size(), 0);
-    for (std::size_t round = 0; round < columns.size() && detail::relaxColumns(feeding, columns); ++round)
-    {
-    }
-    return columns;
+    return LayeredLayout{ flow, {}, {} }.columns();
 }
 
-namespace detail {
-
-/// @brief Sorts the nodes of every column, right to left: a node follows the rank of the node it feeds,
-/// then the index of the pin it feeds, so links do not cross where avoidable. Unlinked nodes go last.
-/// @param[in] flow     the flow.
-/// @param[in] columns  the column per node (layoutColumns).
-/// @return per column the node indices, top first.
-[[nodiscard]] std::vector<std::vector<std::size_t>> columnOrder(const model::Flow & flow, std::span<const std::size_t> columns)
-{
-    const std::size_t column_count = columns.empty() ? 0 : std::ranges::max(columns) + 1;
-    std::vector<std::vector<std::size_t>> order(column_count);
-    std::vector<double> rank(flow.nodes.size(), 0.0);
-    const auto sort_key = [&](std::size_t node)
-    {
-        const auto link = std::ranges::find(flow.links,
-                                            flow.nodes.at(node).id,
-                                            [](const model::Link & candidate)
-                                            {
-                                                return candidate.from.node;
-                                            });
-        const auto target = link == flow.links.end() ? std::nullopt : nodeIndex(flow, link->to.node);
-        return target.has_value() ? (rank.at(*target) * 1000.0) + static_cast<double>(link->to.index) : 1.0e9 + static_cast<double>(node);
-    };
-    for (std::size_t column = column_count; column-- > 0;)
-    {
-        for (std::size_t node = 0; node < flow.nodes.size(); ++node)
-        {
-            if (columns[node] == column)
-            {
-                rank.at(node) = sort_key(node);
-                order.at(column).push_back(node);
-            }
-        }
-        std::ranges::stable_sort(order.at(column),
-                                 {},
-                                 [&](std::size_t node)
-                                 {
-                                     return rank.at(node);
-                                 });
-        for (const auto & [position, node] : std::views::enumerate(order.at(column)))
-        {
-            rank.at(node) = static_cast<double>(position);
-        }
-    }
-    return order;
-}
-
-/// @brief Places the sorted columns from left to right. A node is centred on the nodes that feed it, unless
-/// that would overlap the node above it.
-/// @param[in] flow   the flow.
-/// @param[in] sizes  the size of every node, in the order of `flow.nodes`.
-/// @param[in] order  per column the node indices, top first.
-/// @param[in] style  the distances.
-/// @return the position of every node.
-[[nodiscard]] Positions placeColumns(const model::Flow & flow,
-                                     std::span<const ui::Vec2> sizes,
-                                     const std::vector<std::vector<std::size_t>> & order,
-                                     const LayoutStyle & style)
-{
-    Positions positions;
-    const auto feeder_centre = [&](std::size_t node) -> std::optional<float>
-    {
-        float sum = 0.0F;
-        std::size_t count = 0;
-        for (const model::Link & link : flow.links
-                                            | std::views::filter(
-                                                [&](const model::Link & candidate)
-                                                {
-                                                    return candidate.to.node == flow.nodes.at(node).id;
-                                                }))
-        {
-            const auto feeder = nodeIndex(flow, link.from.node);
-            if (const auto placed = positions.find(link.from.node); feeder.has_value() && placed != positions.end())
-            {
-                sum += placed->second.y + (sizes[*feeder].y * 0.5F);
-                ++count;
-            }
-        }
-        return count == 0 ? std::nullopt : std::optional{ sum / static_cast<float>(count) };
-    };
-    float x = 0.0F;
-    for (const std::vector<std::size_t> & column : order)
-    {
-        float next_free = 0.0F;
-        float widest = 0.0F;
-        for (const std::size_t node : column)
-        {
-            const float wanted = feeder_centre(node)
-                                     .transform(
-                                         [&](float centre)
-                                         {
-                                             return centre - (sizes[node].y * 0.5F);
-                                         })
-                                     .value_or(next_free);
-            const float y = std::max(wanted, next_free);
-            positions.insert_or_assign(flow.nodes.at(node).id, ui::Vec2{ .x = x, .y = y });
-            next_free = y + sizes[node].y + style.row_gap;
-            widest = std::max(widest, sizes[node].x);
-        }
-        x += widest + style.column_gap;
-    }
-    return positions;
-}
-
-} // namespace detail
-
-/// @brief Arranges all nodes in columns from the sources on the left to the sinks on the right
-/// (layoutColumns, then detail::columnOrder, then detail::placeColumns).
+/// @brief Arranges all nodes in columns from the sources on the left to the sinks on the right.
 /// @param[in] flow   the flow.
 /// @param[in] views  the node views (for the sizes), in the order of `flow.nodes`.
 /// @param[in] style  the distances.
 /// @return the position of every node.
 [[nodiscard]] Positions autoLayout(const model::Flow & flow, std::span<const NodeView> views, const LayoutStyle & style = {})
 {
-    constexpr ui::Vec2 FALLBACK_SIZE{ .x = 200.0F, .y = 80.0F };
-    const std::vector<ui::Vec2> sizes = std::views::iota(std::size_t{ 0 }, flow.nodes.size())
-                                        | std::views::transform(
-                                            [&](std::size_t node)
-                                            {
-                                                return node < views.size() ? views[node].size : FALLBACK_SIZE;
-                                            })
-                                        | std::ranges::to<std::vector>();
-    const std::vector<std::size_t> columns = layoutColumns(flow);
-    return detail::placeColumns(flow, sizes, detail::columnOrder(flow, columns), style);
+    return LayeredLayout{ flow, views, style }.positions();
 }
+
+namespace detail {
+
+/// @brief Reads one coordinate of a stored position.
+/// @param[in] entry  the stored position, e.g. `{"x": 1, "y": 2}`.
+/// @param[in] key    "x" or "y".
+/// @return the coordinate, or nothing if it is missing, not a number, not finite or beyond MAX_COORDINATE.
+[[nodiscard]] std::optional<float> readCoordinate(const data::Value & entry, std::string_view key)
+{
+    const auto number = entry.find(key).and_then(&data::Value::asNumber);
+    if (!number.has_value() || !std::isfinite(*number) || std::abs(*number) > static_cast<double>(MAX_COORDINATE))
+    {
+        return std::nullopt;
+    }
+    return static_cast<float>(*number);
+}
+
+/// @brief Writes one position, rounded to whole canvas units so that saved files stay readable and stable.
+/// @param[in] position  the position.
+/// @return `{"x": round(x), "y": round(y)}`.
+[[nodiscard]] data::Value positionValue(ui::Vec2 position)
+{
+    const data::Value x{ static_cast<double>(std::round(position.x)) };
+    const data::Value y{ static_cast<double>(std::round(position.y)) };
+    return data::object({ { .key = "x", .value = x }, { .key = "y", .value = y } });
+}
+
+} // namespace detail
 
 /// @brief Reads node positions from a flow's layout member: `{"nodes": {"<id>": {"x": 1, "y": 2}}}`.
 /// Malformed entries, non-finite numbers and coordinates beyond MAX_COORDINATE are skipped.
 /// @param[in] layout  the layout member.
 /// @return the valid positions found.
-[[nodiscard]] Positions readPositions(const data::Value & layout)
+[[nodiscard]] Positions readPositions(const data::Value & layout) GFC_POST(result : detail::allFinite(result))
 {
     Positions positions;
     const auto nodes = layout.find("nodes").and_then(&data::Value::asObject);
@@ -231,19 +376,10 @@ namespace detail {
     {
         return positions;
     }
-    const auto coordinate = [](const data::Value & entry, std::string_view key) -> std::optional<float>
-    {
-        const auto number = entry.find(key).and_then(&data::Value::asNumber);
-        if (!number.has_value() || !std::isfinite(*number) || std::abs(*number) > static_cast<double>(MAX_COORDINATE))
-        {
-            return std::nullopt;
-        }
-        return static_cast<float>(*number);
-    };
     for (const data::Member & member : *nodes)
     {
-        const auto x = coordinate(member.value, "x");
-        const auto y = coordinate(member.value, "y");
+        const auto x = detail::readCoordinate(member.value, "x");
+        const auto y = detail::readCoordinate(member.value, "y");
         if (x.has_value() && y.has_value())
         {
             positions.insert_or_assign(member.key, ui::Vec2{ .x = *x, .y = *y });
@@ -262,9 +398,7 @@ namespace detail {
     nodes.reserve(positions.size());
     for (const auto & [id, position] : positions)
     {
-        nodes.push_back({ .key = id,
-                          .value = data::object({ { .key = "x", .value = { static_cast<double>(std::round(position.x)) } },
-                                                  { .key = "y", .value = { static_cast<double>(std::round(position.y)) } } }) });
+        nodes.push_back({ .key = id, .value = detail::positionValue(position) });
     }
     data::Object members = layout.asObject().value_or(data::Object{});
     std::erase_if(members,
@@ -298,7 +432,7 @@ namespace detail {
     return positions;
 }
 
-/// @brief Computes the canvas area covered by all nodes.
+/// @brief Computes the canvas area covered by all nodes: the union of their rectangles.
 /// @param[in] views      the node views.
 /// @param[in] positions  their positions.
 /// @return the bounding rectangle, or std::nullopt if there are no nodes.

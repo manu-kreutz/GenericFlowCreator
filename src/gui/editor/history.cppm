@@ -15,11 +15,13 @@ template<std::regular T>
 class History
 {
 public:
+    static constexpr std::size_t DEFAULT_LIMIT = 200; ///< Undo steps kept unless the owner says otherwise.
+
     /// @brief Starts a history.
     /// @param[in] initial  the current value.
     /// @param[in] limit    the largest number of undo steps kept; older ones are dropped.
     /// @pre @p limit is positive.
-    explicit History(T initial, std::size_t limit = 200) :
+    explicit History(T initial, std::size_t limit = DEFAULT_LIMIT) :
         _limit(limit)
     {
         GFC_ASSERT(limit > 0); // precondition; GFC_PRE is not checked in templates (gfc/contracts.hpp)

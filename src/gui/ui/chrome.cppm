@@ -26,12 +26,14 @@ enum class ChromeRegion : std::uint8_t
     BOTTOM_RIGHT, ///< Bottom-right corner.
 };
 
+// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers): each default is named by its field
 /// Sizes of the window chrome in window coordinates.
 struct ChromeMetrics
 {
     float border{ 6.0F };          ///< Width of the invisible resize border.
     float caption_height{ 40.0F }; ///< Height of the title bar.
 };
+// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
 
 /// The window edges a region moves when dragged.
 struct Edges
@@ -71,41 +73,68 @@ struct Edges
 /// @param[in] cursor       the cursor position relative to the window.
 /// @param[in] border       the width of the resize border.
 /// @return a border or corner region, or CLIENT inside the border.
-[[nodiscard]] constexpr ChromeRegion borderRegion(Vec2 window_size, Vec2 cursor, float border) noexcept
+/// @pre @p border is not negative.
+[[nodiscard]] constexpr ChromeRegion borderRegion(Vec2 window_size, Vec2 cursor, float border) GFC_PRE(border >= 0.0F)
 {
     using enum ChromeRegion;
-    constexpr std::array<std::array<ChromeRegion, 3>, 3> GRID{ {
-        { TOP_LEFT, TOP, TOP_RIGHT },
-        { LEFT, CLIENT, RIGHT },
-        { BOTTOM_LEFT, BOTTOM, BOTTOM_RIGHT },
-    } };
+    // Bands along one axis, used as indices into GRID.
+    constexpr std::size_t NEAR_EDGE = 0;
+    constexpr std::size_t INSIDE = 1;
+    constexpr std::size_t FAR_EDGE = 2;
+    constexpr std::size_t BANDS = 3;
+    constexpr std::array<std::array<ChromeRegion, BANDS>, BANDS> GRID{
+        {
+            { TOP_LEFT, TOP, TOP_RIGHT },
+            { LEFT, CLIENT, RIGHT },
+            { BOTTOM_LEFT, BOTTOM, BOTTOM_RIGHT },
+        },
+    };
+    // Along one axis of length `size`, a position falls into the near edge band in [0, border), the far edge
+    // band in [size − border, size] and the inside band in between; the row (y band) and column (x band) pick
+    // the region.
     const auto band = [border](float position, float size) -> std::size_t
     {
-        return position < border ? 0 : (position >= size - border ? 2 : 1);
+        if (position < border)
+        {
+            return NEAR_EDGE;
+        }
+        if (position >= size - border)
+        {
+            return FAR_EDGE;
+        }
+        return INSIDE;
     };
     return GRID.at(band(cursor.y, window_size.y)).at(band(cursor.x, window_size.x));
 }
 
-/// @brief Finds the region under the cursor.
-/// @param[in] window_size       the size of the window.
-/// @param[in] cursor            the cursor position relative to the window's top-left corner.
-/// @param[in] metrics           the chrome sizes.
-/// @param[in] over_interactive  whether the cursor is over a title bar control (menu, button), which then
-///                              belongs to the client; also used by platforms that only look for borders.
-/// @param[in] maximized         whether the window is maximised; maximised windows have no resize border.
-/// @return the region under @p cursor.
-[[nodiscard]] constexpr ChromeRegion
-    hitTest(Vec2 window_size, Vec2 cursor, const ChromeMetrics & metrics, bool over_interactive, bool maximized) noexcept
+/// Where the cursor is, for finding the chrome region under it.
+struct ChromeQuery
 {
-    if (!Rect::fromSize({}, window_size).contains(cursor))
+    Vec2 window_size;        ///< The size of the window.
+    Vec2 cursor;             ///< The cursor position relative to the window's top-left corner.
+    bool over_interactive{}; ///< The cursor is over a title bar control (menu, button), which belongs to the client.
+    bool maximized{};        ///< The window is maximised; maximised windows have no resize border.
+};
+
+/// @brief Finds the region under the cursor.
+/// @param[in] query    window size, cursor and window state.
+/// @param[in] metrics  the chrome sizes.
+/// @return the region under the cursor; CLIENT outside the window.
+/// @pre the window size is not negative.
+[[nodiscard]] constexpr ChromeRegion hitTest(const ChromeQuery & query, const ChromeMetrics & metrics)
+    GFC_PRE(query.window_size.x >= 0.0F && query.window_size.y >= 0.0F)
+{
+    if (!Rect::fromSize({}, query.window_size).contains(query.cursor))
     {
         return ChromeRegion::CLIENT;
     }
-    if (const ChromeRegion border = borderRegion(window_size, cursor, metrics.border); !maximized && border != ChromeRegion::CLIENT)
+    const ChromeRegion border = borderRegion(query.window_size, query.cursor, metrics.border);
+    if (!query.maximized && border != ChromeRegion::CLIENT)
     {
         return border;
     }
-    return cursor.y < metrics.caption_height && !over_interactive ? ChromeRegion::CAPTION : ChromeRegion::CLIENT;
+    const bool in_caption = query.cursor.y < metrics.caption_height && !query.over_interactive;
+    return in_caption ? ChromeRegion::CAPTION : ChromeRegion::CLIENT;
 }
 
 /// @brief Computes the window rectangle after dragging a region (for platforms where GFC moves and resizes
@@ -124,6 +153,9 @@ struct Edges
     {
         return start.translated(delta);
     }
+    // Each dragged edge follows the cursor, but stops where the window would get smaller than min_size:
+    //   left   = min(start.left + Δx,  start.right − min_width)    right  = max(start.right + Δx,  start.left + min_width)
+    //   top    = min(start.top + Δy,   start.bottom − min_height)  bottom = max(start.bottom + Δy, start.top + min_height)
     const Edges edges = edgesOf(region);
     Rect result = start;
     if (edges.left)
