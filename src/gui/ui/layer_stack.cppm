@@ -6,10 +6,15 @@ module;
 export module gfc.ui:layer_stack;
 
 import std;
+import gfc.core;
+import :context;
 import :event;
 import :layer;
 
 export namespace gfc::ui {
+
+/// Identifies a layer in a LayerStack; ids are never reused within one stack.
+using LayerId = core::StrongType<std::uint32_t, struct LayerIdTag>;
 
 /// Owns the layers in drawing order. Layers draw from the bottom up and receive events from the top
 /// down; overlays always stay above normal layers.
@@ -18,45 +23,76 @@ class LayerStack
 public:
     /// @brief Adds a layer below all overlays.
     /// @param[in] layer  the layer.
-    /// @return the added layer.
-    Layer & pushLayer(std::unique_ptr<Layer> layer) GFC_PRE(layer != nullptr)
+    /// @return the id of the added layer.
+    /// @pre @p layer owns a layer.
+    LayerId pushLayer(AnyLayer layer) GFC_PRE(layer.hasValue()) GFC_POST(id : contains(id))
     {
-        const auto position = _layers.begin() + static_cast<std::ptrdiff_t>(_overlay_start);
-        Layer & added = **_layers.insert(position, std::move(layer));
+        const LayerId id = nextId();
+        const auto position = _entries.begin() + static_cast<std::ptrdiff_t>(_overlay_start);
+        _entries.insert(position, Entry{ .id = id, .layer = std::move(layer) });
         ++_overlay_start;
-        return added;
+        return id;
     }
 
     /// @brief Adds an overlay on top of all layers.
     /// @param[in] layer  the overlay.
-    /// @return the added overlay.
-    Layer & pushOverlay(std::unique_ptr<Layer> layer) GFC_PRE(layer != nullptr)
+    /// @return the id of the added overlay.
+    /// @pre @p layer owns a layer.
+    LayerId pushOverlay(AnyLayer layer) GFC_PRE(layer.hasValue()) GFC_POST(id : contains(id))
     {
-        return *_layers.emplace_back(std::move(layer));
+        const LayerId id = nextId();
+        _entries.push_back(Entry{ .id = id, .layer = std::move(layer) });
+        return id;
+    }
+
+    /// @brief Tells whether a layer is in the stack.
+    /// @param[in] id  the layer's id.
+    /// @return true if the layer was added and not removed.
+    [[nodiscard]] bool contains(LayerId id) const noexcept
+    {
+        return find(id) != _entries.end();
+    }
+
+    /// @brief Accesses a layer.
+    /// @param[in] id  the layer's id.
+    /// @return the layer.
+    /// @pre the layer is in the stack.
+    [[nodiscard]] AnyLayer & at(LayerId id) GFC_PRE(contains(id))
+    {
+        return std::ranges::find(_entries, id, &Entry::id)->layer;
     }
 
     /// @brief Removes a layer or an overlay.
-    /// @param[in] layer  the layer to remove.
-    /// @return the removed layer, or nullptr if it is not in the stack.
-    [[nodiscard]] std::unique_ptr<Layer> remove(const Layer & layer)
+    /// @param[in] id  the layer's id.
+    /// @return the removed layer, or nothing if it is not in the stack.
+    [[nodiscard]] std::optional<AnyLayer> remove(const LayerId id) GFC_POST(!contains(id))
     {
-        const auto found = std::ranges::find(_layers,
-                                             &layer,
-                                             [](const std::unique_ptr<Layer> & owned)
-                                             {
-                                                 return owned.get();
-                                             });
-        if (found == _layers.end())
+        const auto found = std::ranges::find(_entries, id, &Entry::id);
+        if (found == _entries.end())
         {
-            return nullptr;
+            return std::nullopt;
         }
-        if (static_cast<std::size_t>(found - _layers.begin()) < _overlay_start)
+        if (std::cmp_less(std::distance(_entries.begin(), found), _overlay_start))
         {
             --_overlay_start;
         }
-        std::unique_ptr<Layer> removed = std::move(*found);
-        _layers.erase(found);
+        AnyLayer removed = std::move(found->layer);
+        _entries.erase(found);
         return removed;
+    }
+
+    /// @brief Removes the top layer (the topmost overlay, or the topmost layer if there are no overlays).
+    /// @return the removed layer, or nothing if the stack is empty.
+    [[nodiscard]] std::optional<AnyLayer> popTop()
+    {
+        if (_entries.empty())
+        {
+            return std::nullopt;
+        }
+        AnyLayer top = std::move(_entries.back().layer);
+        _entries.pop_back();
+        _overlay_start = std::min(_overlay_start, _entries.size());
+        return top;
     }
 
     /// @brief Passes an event from the top layer down until a layer handles it.
@@ -65,30 +101,25 @@ public:
     /// @return true if a layer handled the event.
     [[nodiscard]] bool dispatch(const Event & event, AppContext & context)
     {
-        return std::ranges::any_of(_layers | std::views::reverse,
-                                   [&](const std::unique_ptr<Layer> & layer)
-                                   {
-                                       return layer->onEvent(event, context);
-                                   });
+        const auto handles = [&](Entry & entry)
+        {
+            return entry.layer.handle(event, context);
+        };
+        return std::ranges::any_of(_entries | std::views::reverse, handles);
     }
 
     /// @brief The layers from the bottom up.
     /// @return a view of the layers in drawing order.
-    [[nodiscard]] auto bottomUp() const noexcept
+    [[nodiscard]] auto bottomUp() noexcept
     {
-        return _layers
-               | std::views::transform(
-                   [](const std::unique_ptr<Layer> & layer) -> Layer &
-                   {
-                       return *layer;
-                   });
+        return _entries | std::views::transform(&Entry::layer);
     }
 
     /// @brief Number of layers and overlays.
     /// @return the size of the stack.
     [[nodiscard]] std::size_t size() const noexcept
     {
-        return _layers.size();
+        return _entries.size();
     }
 
     /// @brief Number of normal layers (below the overlays).
@@ -98,23 +129,32 @@ public:
         return _overlay_start;
     }
 
-    /// @brief Removes the top layer (the topmost overlay, or the topmost layer if there are no overlays).
-    /// @return the removed layer, or nullptr if the stack is empty.
-    [[nodiscard]] std::unique_ptr<Layer> popTop()
+private:
+    /// A layer with its id.
+    struct Entry
     {
-        if (_layers.empty())
-        {
-            return nullptr;
-        }
-        std::unique_ptr<Layer> top = std::move(_layers.back());
-        _layers.pop_back();
-        _overlay_start = std::min(_overlay_start, _layers.size());
-        return top;
+        LayerId id;     ///< The id.
+        AnyLayer layer; ///< The layer.
+    };
+
+    /// @brief Finds a layer.
+    /// @param[in] id  the layer's id.
+    /// @return the entry, or end if the layer is not in the stack.
+    [[nodiscard]] std::vector<Entry>::const_iterator find(LayerId id) const noexcept
+    {
+        return std::ranges::find(_entries, id, &Entry::id);
     }
 
-private:
-    std::vector<std::unique_ptr<Layer>> _layers; ///< Layers, then overlays, bottom first.
-    std::size_t _overlay_start{};                ///< Index of the first overlay.
+    /// @brief Hands out the next unused id.
+    /// @return a new id.
+    LayerId nextId() noexcept
+    {
+        return LayerId{ _next_id++ };
+    }
+
+    std::vector<Entry> _entries;  ///< Layers, then overlays, bottom first.
+    std::size_t _overlay_start{}; ///< Index of the first overlay.
+    std::uint32_t _next_id{};     ///< Id of the next added layer.
 };
 
 } // namespace gfc::ui

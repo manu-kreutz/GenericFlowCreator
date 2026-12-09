@@ -69,7 +69,7 @@ public:
 };
 
 /// The application window on GLFW, with its own title bar and resize border where possible.
-class Platform final : public WindowControls
+class Platform final
 {
 public:
     /// @brief Creates the window.
@@ -99,7 +99,7 @@ public:
     Platform & operator=(const Platform &) = delete ("the platform owns the window");
     Platform & operator=(Platform &&) = delete ("callbacks refer to the platform, so it never moves");
     /// @brief Destroys the window.
-    ~Platform() override = default;
+    ~Platform() = default;
 
     // --- PlatformBackend ----------------------------------------------------------------------
 
@@ -139,7 +139,7 @@ public:
 
     /// @brief The window controls for layers.
     /// @return this platform.
-    [[nodiscard]] WindowControls & controls() noexcept
+    [[nodiscard]] Platform & controls() noexcept
     {
         return *this;
     }
@@ -148,26 +148,26 @@ public:
 
     /// @brief Tells whether the UI draws the title bar.
     /// @return true if the window has no system decoration.
-    [[nodiscard]] bool customTitleBar() const noexcept override
+    [[nodiscard]] bool customTitleBar() const noexcept
     {
         return _custom_title_bar;
     }
 
     /// @brief Tells whether the window is maximised.
     /// @return true if maximised.
-    [[nodiscard]] bool maximized() const noexcept override
+    [[nodiscard]] bool maximized() const noexcept
     {
         return glfwGetWindowAttrib(_window.get(), GLFW_MAXIMIZED) == GLFW_TRUE;
     }
 
     /// @brief Minimises the window.
-    void minimize() override
+    void minimize()
     {
         glfwIconifyWindow(_window.get());
     }
 
     /// @brief Maximises or restores the window.
-    void toggleMaximize() override
+    void toggleMaximize()
     {
         if (maximized())
         {
@@ -181,7 +181,7 @@ public:
 
     /// @brief Starts moving or resizing the window with the pressed mouse button.
     /// @param[in] region  the dragged region.
-    void beginDrag(ChromeRegion region) override
+    void beginDrag(ChromeRegion region)
     {
         if (region == ChromeRegion::CLIENT || !_custom_title_bar)
         {
@@ -206,7 +206,7 @@ public:
 
     /// @brief Sets the system window title.
     /// @param[in] title  the UTF-8 title.
-    void setTitle(std::string_view title) override
+    void setTitle(std::string_view title)
     {
         glfwSetWindowTitle(_window.get(), std::string{ title }.c_str());
     }
@@ -543,6 +543,7 @@ private:
     bool _released_by_drag{};                             ///< The window manager took the mouse.
 };
 
+static_assert(WindowControls<Platform>, "layers control the window through the platform");
 static_assert(PlatformBackend<Platform>);
 
 } // namespace gfc::ui::glfw

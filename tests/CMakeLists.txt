@@ -102,6 +102,13 @@ target_compile_definitions(
     gfc_engine_unit_tests PRIVATE GFC_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples"
 )
 
+# The GUI framework has no third-party dependency, so it is tested in every configuration (TST-002).
+gfc_add_test(
+    gfc_ui_unit_tests
+    SOURCES unit/ui/layer_test.cpp
+    LIBRARIES gfc::ui
+)
+
 # --- CLI unit and system tests --------------------------------------------------------------------
 if (GFC_BUILD_CLI)
     gfc_add_test(

@@ -8,45 +8,19 @@ export module gfc.ui:application;
 import std;
 import gfc.core;
 import :backend;
+import :context;
 import :event;
 import :layer;
 import :layer_stack;
 import :theme;
+import :window;
 
 export namespace gfc::ui {
-
-/// Measures the frame rate as an exponential moving average.
-class FrameTimer
-{
-public:
-    /// @brief Records a frame.
-    /// @param[in] step  the duration of the frame.
-    void tick(Timestep step) noexcept
-    {
-        if (step.count() <= 0.0F)
-        {
-            return;
-        }
-        const float fps = 1.0F / step.count();
-        _fps = _fps <= 0.0F ? fps : (_fps * (1.0F - SMOOTHING)) + (fps * SMOOTHING);
-    }
-
-    /// @brief The smoothed frame rate.
-    /// @return frames per second; 0 before the first frame.
-    [[nodiscard]] float framesPerSecond() const noexcept
-    {
-        return _fps;
-    }
-
-private:
-    static constexpr float SMOOTHING = 0.05F; ///< Weight of the newest frame.
-    float _fps{};                             ///< Smoothed frames per second.
-};
 
 /// The application on backend @p B: layers plus the main loop.
 /// @tparam B  the backend; must outlive the application.
 template<Backend B>
-class Application final : public AppContext
+class Application final
 {
 public:
     /// @brief Creates the application on a backend.
@@ -54,102 +28,84 @@ public:
     /// @param[in]     theme    the initial theme.
     explicit Application(B & backend, ThemeKind theme = ThemeKind::DARK) :
         _backend(backend),
-        _theme(theme)
+        _context(WindowRef{ backend.controls() }, theme)
     {
-        _backend.applyTheme(_theme);
+        backend.applyTheme(theme);
     }
 
     Application(const Application &) = delete ("the application owns its layers");
-    Application(Application &&) = delete ("layers refer to the application, so it never moves");
+    Application(Application &&) = delete ("the application refers to its backend and is never moved");
     Application & operator=(const Application &) = delete ("the application owns its layers");
-    Application & operator=(Application &&) = delete ("layers refer to the application, so it never moves");
+    Application & operator=(Application &&) = delete ("the application refers to its backend and is never moved");
 
     /// @brief Detaches and destroys all layers, the top one first.
-    ~Application() override
+    ~Application()
     {
-        while (const std::unique_ptr<Layer> layer = _layers.popTop())
+        while (std::optional<AnyLayer> layer = _layers.popTop())
         {
-            layer->onDetach(); // the layer is destroyed here, before the one below it is detached
+            layer->detach(); // the layer is destroyed here, before the one below it is detached
         }
     }
 
     /// @brief Adds a layer below the overlays and attaches it.
     /// @param[in] layer  the layer.
-    /// @return the added layer.
-    Layer & pushLayer(std::unique_ptr<Layer> layer) GFC_PRE(layer != nullptr)
+    /// @return the id of the added layer.
+    /// @pre @p layer owns a layer.
+    LayerId pushLayer(AnyLayer layer)
     {
-        Layer & added = _layers.pushLayer(std::move(layer));
-        added.onAttach(*this);
-        return added;
+        GFC_ASSERT(layer.hasValue()); // precondition; GFC_PRE is not checked in templates (gfc/contracts.hpp)
+        const LayerId id = _layers.pushLayer(std::move(layer));
+        _layers.at(id).attach(_context);
+        return id;
     }
 
     /// @brief Adds an overlay on top and attaches it.
     /// @param[in] layer  the overlay.
-    /// @return the added overlay.
-    Layer & pushOverlay(std::unique_ptr<Layer> layer) GFC_PRE(layer != nullptr)
+    /// @return the id of the added overlay.
+    /// @pre @p layer owns a layer.
+    LayerId pushOverlay(AnyLayer layer)
     {
-        Layer & added = _layers.pushOverlay(std::move(layer));
-        added.onAttach(*this);
-        return added;
+        GFC_ASSERT(layer.hasValue()); // precondition; GFC_PRE is not checked in templates (gfc/contracts.hpp)
+        const LayerId id = _layers.pushOverlay(std::move(layer));
+        _layers.at(id).attach(_context);
+        return id;
     }
 
     /// @brief Creates a layer in place below the overlays and attaches it.
-    /// @tparam T     the layer type.
+    /// @tparam L     the layer type.
     /// @tparam Args  the constructor argument types.
     /// @param[in] args  the constructor arguments.
-    /// @return the added layer, with its own type.
-    template<std::derived_from<Layer> T, typename... Args>
-        requires std::constructible_from<T, Args...>
-    T & emplaceLayer(Args &&... args)
+    /// @return the added layer, with its own type; valid while it is in the stack.
+    template<Layer L, typename... Args>
+        requires std::constructible_from<L, Args...>
+    L & emplaceLayer(Args &&... args)
     {
-        return static_cast<T &>(pushLayer(std::make_unique<T>(std::forward<Args>(args)...)));
+        const LayerId id = pushLayer(AnyLayer{ std::in_place_type<L>, std::forward<Args>(args)... });
+        return _layers.at(id).template get<L>();
     }
 
     /// @brief Creates an overlay in place on top and attaches it.
-    /// @tparam T     the overlay type.
+    /// @tparam L     the overlay type.
     /// @tparam Args  the constructor argument types.
     /// @param[in] args  the constructor arguments.
-    /// @return the added overlay, with its own type.
-    template<std::derived_from<Layer> T, typename... Args>
-        requires std::constructible_from<T, Args...>
-    T & emplaceOverlay(Args &&... args)
+    /// @return the added overlay, with its own type; valid while it is in the stack.
+    template<Layer L, typename... Args>
+        requires std::constructible_from<L, Args...>
+    L & emplaceOverlay(Args &&... args)
     {
-        return static_cast<T &>(pushOverlay(std::make_unique<T>(std::forward<Args>(args)...)));
+        const LayerId id = pushOverlay(AnyLayer{ std::in_place_type<L>, std::forward<Args>(args)... });
+        return _layers.at(id).template get<L>();
     }
 
-    /// @brief Runs one frame: events, update, user interface, render.
+    /// @brief Runs one frame: events, update, user interface, render, then a pending theme switch.
     /// @return false once the application should end.
     bool frame()
     {
-        for (const Event & event : _backend.pollEvents())
-        {
-            if (!_layers.dispatch(event, *this) && std::holds_alternative<WindowCloseRequested>(event))
-            {
-                requestClose();
-            }
-        }
-        const auto now = _backend.clock();
-        const Timestep step = _last_frame.has_value() ? std::chrono::duration_cast<Timestep>(now - *_last_frame) : Timestep{};
-        _last_frame = now;
-        _timer.tick(step);
-        for (Layer & layer : _layers.bottomUp())
-        {
-            layer.onUpdate(step);
-        }
-        if (_backend.beginFrame())
-        {
-            for (Layer & layer : _layers.bottomUp())
-            {
-                layer.onUi(*this);
-            }
-            _backend.endFrame(palette(_theme).background);
-        }
-        if (_pending_theme.has_value())
-        {
-            _theme = *std::exchange(_pending_theme, std::nullopt);
-            _backend.applyTheme(_theme);
-        }
-        return _running;
+        dispatchEvents();
+        updateLayers(advanceClock());
+        drawFrame();
+        applyThemeChange();
+        return !_context.closeRequested();
     }
 
     /// @brief Runs frames until a layer or the window requests to close.
@@ -169,50 +125,93 @@ public:
         return _layers;
     }
 
-    // --- AppContext ---------------------------------------------------------------------------
-
-    /// @brief Ends the main loop after the current frame.
-    void requestClose() override
+    /// @brief The application services, as the layers see them.
+    /// @return the context.
+    [[nodiscard]] AppContext & context() noexcept
     {
-        _running = false;
-    }
-
-    /// @brief Accesses the application window.
-    /// @return the backend's window controls.
-    [[nodiscard]] WindowControls & window() override
-    {
-        return _backend.controls();
-    }
-
-    /// @brief The active theme.
-    /// @return the theme.
-    [[nodiscard]] ThemeKind theme() const noexcept override
-    {
-        return _pending_theme.value_or(_theme);
-    }
-
-    /// @brief Switches the theme after the current frame (a style must not change while a frame is drawn).
-    /// @param[in] kind  the new theme.
-    void setTheme(ThemeKind kind) override
-    {
-        _pending_theme = kind;
-    }
-
-    /// @brief The measured frame rate.
-    /// @return frames per second.
-    [[nodiscard]] float framesPerSecond() const noexcept override
-    {
-        return _timer.framesPerSecond();
+        return _context;
     }
 
 private:
-    B & _backend;                                                     ///< The backend (not owned).
+    /// @brief The backend.
+    /// @return the backend given at construction.
+    [[nodiscard]] B & backend() const noexcept
+    {
+        return _backend.get();
+    }
+
+    /// @brief Passes the backend's events to the layers; an unhandled close request ends the application.
+    void dispatchEvents()
+    {
+        for (const Event & event : backend().pollEvents())
+        {
+            const bool handled = _layers.dispatch(event, _context);
+            if (!handled && std::holds_alternative<WindowCloseRequested>(event))
+            {
+                _context.requestClose();
+            }
+        }
+    }
+
+    /// @brief Measures the time since the previous frame and records it for the frame rate.
+    /// @return the time since the previous frame; zero for the first frame.
+    Timestep advanceClock()
+    {
+        const auto now = backend().clock();
+        const Timestep step = _last_frame.has_value() ? std::chrono::duration_cast<Timestep>(now - *_last_frame) : Timestep{};
+        _last_frame = now;
+        _context.tick(step);
+        return step;
+    }
+
+    /// @brief Advances all layers, from the bottom up.
+    /// @param[in] step  the time since the previous frame.
+    void updateLayers(Timestep step)
+    {
+        for (AnyLayer & layer : _layers.bottomUp())
+        {
+            layer.update(step);
+        }
+    }
+
+    /// @brief Lets all layers draw their user interface from the bottom up, and renders the frame. Nothing
+    /// is drawn while the window cannot be drawn into (e.g. minimised).
+    void drawFrame()
+    {
+        if (!backend().beginFrame())
+        {
+            return;
+        }
+        for (AnyLayer & layer : _layers.bottomUp())
+        {
+            layer.drawUi(_context);
+        }
+        backend().endFrame(palette(_context.theme()).background);
+    }
+
+    /// @brief Applies a theme switch that a layer requested during the frame.
+    void applyThemeChange()
+    {
+        if (const std::optional<ThemeKind> theme = _context.takeThemeChange())
+        {
+            backend().applyTheme(*theme);
+        }
+    }
+
+    std::reference_wrapper<B> _backend;                               ///< The backend (not owned).
+    AppContext _context;                                              ///< The services offered to layers.
     LayerStack _layers;                                               ///< The layers.
-    ThemeKind _theme;                                                 ///< The active theme.
-    std::optional<ThemeKind> _pending_theme;                          ///< Theme to apply after the frame.
     std::optional<std::chrono::steady_clock::time_point> _last_frame; ///< Start of the previous frame.
-    FrameTimer _timer;                                                ///< Frame rate measurement.
-    bool _running{ true };                                            ///< False once closing was requested.
 };
+
+/// @brief Deduces the backend type from the backend argument: `Application application{ backend };`.
+/// @tparam B  the backend type.
+template<Backend B>
+Application(B &) -> Application<B>;
+
+/// @brief Deduces the backend type from the backend argument: `Application application{ backend, theme };`.
+/// @tparam B  the backend type.
+template<Backend B>
+Application(B &, ThemeKind) -> Application<B>;
 
 } // namespace gfc::ui
