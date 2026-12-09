@@ -15,15 +15,16 @@ if (NOT GFC_CONTRACT_SEMANTIC IN_LIST _gfc_contract_semantics)
 endif ()
 
 # --- Compile options ------------------------------------------------------------------------------
+# Only for C++: C sources of dependencies (GLFW) do not know these flags.
 add_compile_options(
     # Enables C++26 contracts (P2900) in GCC 16; without it `pre`/`post` do not compile.
-    -fcontracts
+    $<$<COMPILE_LANGUAGE:CXX>:-fcontracts>
     # What a violated contract does:
     #   ignore        - the check is not evaluated
     #   observe       - the violation handler runs, then the program continues
     #   enforce       - the violation handler runs, then the program terminates (default)
     #   quick_enforce - terminates immediately, without calling the handler
-    -fcontract-evaluation-semantic=${GFC_CONTRACT_SEMANTIC}
+    $<$<COMPILE_LANGUAGE:CXX>:-fcontract-evaluation-semantic=${GFC_CONTRACT_SEMANTIC}>
 )
 
 # --- Link libraries -------------------------------------------------------------------------------

@@ -5,8 +5,10 @@
 #            exactly the same code. All packages are added as SYSTEM: their headers do not trigger
 #            GFC's strict warnings (LNG-010).
 # Inputs   : GFC_BUILD_TESTS  option; GoogleTest is only fetched when tests are built
+#            GFC_BUILD_GUI    option; GLFW, Vulkan, Dear ImGui and the fonts only for the GUI
 #            CPM_SOURCE_CACHE environment variable; download cache shared by all build folders
-# Provides : spdlog::spdlog, nlohmann_json::nlohmann_json, mp-units::mp-units, GTest::gtest(_main)
+# Provides : spdlog::spdlog, nlohmann_json::nlohmann_json, mp-units::mp-units, GTest::gtest(_main);
+#            with the GUI: glfw, Vulkan::Vulkan, imgui::imgui and the variables GFC_FONT_DIRS
 # Usage    : include(CPM) and include(Dependencies) in the top-level CMakeLists.txt
 # ==================================================================================================
 
@@ -66,5 +68,69 @@ if (GFC_BUILD_TESTS)
         SYSTEM YES
         # gtest_force_shared_crt: use the shared C run-time (only relevant for MSVC-style toolchains).
         OPTIONS "INSTALL_GTEST OFF" "BUILD_GMOCK ON" "gtest_force_shared_crt ON"
+    )
+endif ()
+
+# --- GUI: GLFW, Vulkan, Dear ImGui and fonts (GUI-001, GUI-007, DEP-004, DEP-011, DEP-012) ---------
+if (GFC_BUILD_GUI)
+    # Vulkan comes from the system (loader and headers, MoltenVK on macOS), not from CPM (DEP-012).
+    find_package(Vulkan 1.3 REQUIRED)
+
+    # GLFW builds both Linux window systems, so one binary runs on X11 and on Wayland.
+    CPMAddPackage(
+        NAME glfw
+        GITHUB_REPOSITORY glfw/glfw
+        GIT_TAG 3.5.1
+        SYSTEM YES
+        OPTIONS "GLFW_BUILD_EXAMPLES OFF" "GLFW_BUILD_TESTS OFF" "GLFW_BUILD_DOCS OFF"
+                "GLFW_INSTALL OFF" "GLFW_BUILD_X11 ON" "GLFW_BUILD_WAYLAND ON"
+    )
+
+    # GLFW_INCLUDE_NONE: glfw3.h must not include OpenGL headers; GFC renders with Vulkan.
+    target_compile_definitions(glfw INTERFACE GLFW_INCLUDE_NONE)
+
+    # Dear ImGui has no CMake build: download it and build the core and the two backends GFC uses.
+    CPMAddPackage(
+        NAME imgui
+        GITHUB_REPOSITORY ocornut/imgui
+        GIT_TAG v1.93.1-docking
+        DOWNLOAD_ONLY YES
+    )
+    add_library(
+        imgui STATIC
+        "${imgui_SOURCE_DIR}/imgui.cpp"
+        "${imgui_SOURCE_DIR}/imgui_draw.cpp"
+        "${imgui_SOURCE_DIR}/imgui_tables.cpp"
+        "${imgui_SOURCE_DIR}/imgui_widgets.cpp"
+        "${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp"
+        "${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp"
+    )
+    add_library(imgui::imgui ALIAS imgui)
+    # SYSTEM: ImGui's headers do not trigger GFC's strict warnings (LNG-010).
+    target_include_directories(
+        imgui SYSTEM PUBLIC "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends"
+    )
+    # IMGUI_DISABLE_OBSOLETE_FUNCTIONS: only the current API, so upgrades fail loudly, not silently.
+    target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+    target_link_libraries(imgui PUBLIC glfw Vulkan::Vulkan)
+    # Plain C++ without modules: skip the module dependency scan, which only costs build time.
+    set_target_properties(imgui PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+
+    # Fonts of the editor (SIL Open Font License), compiled into the GUI with #embed: Inter for the
+    # interface, JetBrains Mono for values. Downloaded at a fixed version and checked by hash.
+    CPMAddPackage(
+        NAME inter_font
+        URL https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
+        URL_HASH SHA256=9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e
+        DOWNLOAD_ONLY YES
+    )
+    CPMAddPackage(
+        NAME jetbrains_mono_font
+        URL https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip
+        URL_HASH SHA256=6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf
+        DOWNLOAD_ONLY YES
+    )
+    set(GFC_FONT_DIRS "${inter_font_SOURCE_DIR}/extras/ttf"
+                      "${jetbrains_mono_font_SOURCE_DIR}/fonts/ttf"
     )
 endif ()
