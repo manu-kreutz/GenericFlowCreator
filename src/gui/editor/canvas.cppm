@@ -55,12 +55,11 @@ public:
     [[nodiscard]] constexpr ui::Bezier toView(const ui::Bezier & curve) const noexcept
     {
         ui::Bezier view{};
-        std::ranges::transform(curve,
-                               view.begin(),
-                               [this](ui::Vec2 point)
-                               {
-                                   return toView(point);
-                               });
+        const auto to_view = [this](ui::Vec2 point)
+        {
+            return toView(point);
+        };
+        std::ranges::transform(curve, view.begin(), to_view);
         return view;
     }
 

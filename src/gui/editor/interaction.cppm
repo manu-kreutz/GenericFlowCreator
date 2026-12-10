@@ -84,15 +84,15 @@ public:
     /// @return what changed.
     InteractionResult update(const PointerInput & input, const Scene & scene, EditorState & state)
     {
-        Step step{ input, scene, state };
-        const auto advance = [&step](auto & gesture) -> Gesture
+        Step step{ input, scene };
+        const auto advance = [&step, &state](auto & gesture) -> Gesture
         {
-            return step.advance(std::move(gesture));
+            return step.advance(std::move(gesture), state);
         };
         _state = std::visit(advance, _state);
         if (!active() && input.hovered)
         {
-            step.hover();
+            step.hover(state);
         }
         return std::move(step).result();
     }
@@ -163,25 +163,26 @@ private:
         ADD,     ///< The node joins the selection (Shift or Ctrl click).
     };
 
-    /// One frame of interaction: the frame's input, scene and editor state, and what the frame changed.
-    /// `advance` has one overload per gesture and returns the gesture of the next frame.
+    /// One frame of interaction: the frame's input and scene, and what the frame changed. The editor state
+    /// is passed to every call that reads or changes it, so the step holds only values and a view of the
+    /// document (LNG-011, D-18). `advance` has one overload per gesture and returns the gesture of the next
+    /// frame.
     class Step
     {
     public:
         /// @brief Prepares a frame.
-        /// @param[in]     input  the pointer state; must outlive the step.
-        /// @param[in]     scene  the drawn flow; must outlive the step.
-        /// @param[in,out] state  the editor state; must outlive the step.
-        Step(const PointerInput & input, const Scene & scene, EditorState & state) :
+        /// @param[in] input  the pointer state.
+        /// @param[in] scene  the drawn flow; a view of the document, which outlives the step.
+        Step(const PointerInput & input, const Scene & scene) :
             _input(input),
-            _scene(scene),
-            _state(state)
+            _scene(scene)
         {}
 
         /// @brief Starts a gesture on a button press.
         /// @param[in] idle  no gesture (no data).
+        /// @param[in,out] state  the editor state.
         /// @return the started gesture, or Idle.
-        Gesture advance([[maybe_unused]] Idle idle)
+        Gesture advance([[maybe_unused]] Idle idle, EditorState & state)
         {
             if (!input().hovered)
             {
@@ -189,30 +190,31 @@ private:
             }
             if (input().wasPressed(Button::MIDDLE) || input().wasPressed(Button::RIGHT))
             {
-                return startPanning();
+                return startPanning(state);
             }
             if (!input().wasPressed(Button::LEFT))
             {
                 return Idle{};
             }
-            const std::optional<std::string> node = nodeUnderPointer();
+            const std::optional<std::string> node = nodeUnderPointer(state);
             if (!node.has_value())
             {
-                return pressBackground();
+                return pressBackground(state);
             }
             _result.activated_node = input().double_clicked ? node : std::nullopt;
-            return pressNode(*node);
+            return pressNode(*node, state);
         }
 
         /// @brief Continues panning; a right click without movement opens a context menu.
         /// @param[in] panning  the gesture.
+        /// @param[in,out] state  the editor state.
         /// @return the continued gesture, or Idle on release.
-        Gesture advance(Panning panning)
+        Gesture advance(Panning panning, EditorState & state)
         {
             panning.moved = panning.moved || beyondThreshold(panning.start);
             if (panning.moved)
             {
-                state().canvas.pan(input().position - panning.last); // the canvas follows the pointer 1:1
+                state.canvas.pan(input().position - panning.last); // the canvas follows the pointer 1:1
             }
             panning.last = input().position;
             if (input().isDown(panning.button))
@@ -229,13 +231,14 @@ private:
 
         /// @brief Continues dragging nodes; commits the move on release.
         /// @param[in] dragging  the gesture.
+        /// @param[in,out] state  the editor state.
         /// @return the continued gesture, or Idle on release.
-        Gesture advance(DraggingNodes dragging)
+        Gesture advance(DraggingNodes dragging, EditorState & state)
         {
             dragging.moved = dragging.moved || beyondThreshold(dragging.start);
             if (dragging.moved)
             {
-                moveNodes(dragging);
+                moveNodes(dragging, state);
             }
             if (input().isDown(Button::LEFT))
             {
@@ -247,15 +250,16 @@ private:
 
         /// @brief Continues a box selection; the selection follows the box live.
         /// @param[in] box  the gesture.
+        /// @param[in,out] state  the editor state.
         /// @return the continued gesture, or Idle on release.
-        Gesture advance(BoxSelecting box)
+        Gesture advance(BoxSelecting box, EditorState & state)
         {
-            box.current = state().canvas.toCanvas(input().position);
+            box.current = state.canvas.toCanvas(input().position);
             Selection next = box.base;
             std::ranges::move(nodesIn(scene(), ui::Rect::fromCorners(box.start, box.current)), std::inserter(next, next.end()));
-            if (next != state().selection)
+            if (next != state.selection)
             {
-                state().selection = std::move(next);
+                state.selection = std::move(next);
                 _result.selection_changed = true;
             }
             if (input().isDown(Button::LEFT))
@@ -266,21 +270,22 @@ private:
         }
 
         /// @brief Zooms with the wheel and finds what is under the pointer (only while no gesture runs).
-        void hover()
+        /// @param[in,out] state  the editor state.
+        void hover(EditorState & state)
         {
             if (std::abs(input().wheel) > 0.0F)
             {
                 // Every wheel notch multiplies the zoom by ZOOM_STEP: factor = ZOOM_STEP^wheel. Fractional
                 // touchpad scrolling gives fractional steps, and scrolling back returns to the same zoom.
-                state().canvas.zoomAt(input().position, std::pow(ZOOM_STEP, input().wheel));
+                state.canvas.zoomAt(input().position, std::pow(ZOOM_STEP, input().wheel));
             }
-            const ui::Vec2 point = state().canvas.toCanvas(input().position);
-            _result.hovered_node = nodeAt(scene(), drawOrder(scene().views, state().selection), point);
+            const ui::Vec2 point = state.canvas.toCanvas(input().position);
+            _result.hovered_node = nodeAt(scene(), drawOrder(scene().views, state.selection), point);
             _result.hovered_pin = pinAt(scene(), point, PIN_HIT_RADIUS);
             if (!_result.hovered_node.has_value())
             {
                 // The tolerance is constant on screen: view pixels / zoom = canvas units.
-                _result.hovered_link = linkAt(scene(), point, LINK_HIT_TOLERANCE / state().canvas.zoom());
+                _result.hovered_link = linkAt(scene(), point, LINK_HIT_TOLERANCE / state.canvas.zoom());
             }
         }
 
@@ -296,21 +301,14 @@ private:
         /// @return the input given at construction.
         [[nodiscard]] const PointerInput & input() const noexcept
         {
-            return _input.get();
+            return _input;
         }
 
         /// @brief The drawn flow.
         /// @return the scene given at construction.
         [[nodiscard]] const Scene & scene() const noexcept
         {
-            return _scene.get();
-        }
-
-        /// @brief The editor state.
-        /// @return the state given at construction.
-        [[nodiscard]] EditorState & state() const noexcept
-        {
-            return _state.get();
+            return _scene;
         }
 
         /// @brief Tells whether the pointer moved far enough from a press to count as a drag.
@@ -322,11 +320,12 @@ private:
         }
 
         /// @brief The topmost node under the pointer.
+        /// @param[in] state  the editor state.
         /// @return its id, or nothing over the background.
-        [[nodiscard]] std::optional<std::string> nodeUnderPointer() const
+        [[nodiscard]] std::optional<std::string> nodeUnderPointer(const EditorState & state) const
         {
-            const ui::Vec2 point = state().canvas.toCanvas(input().position);
-            const std::optional<std::size_t> index = nodeAt(scene(), drawOrder(scene().views, state().selection), point);
+            const ui::Vec2 point = state.canvas.toCanvas(input().position);
+            const std::optional<std::size_t> index = nodeAt(scene(), drawOrder(scene().views, state.selection), point);
             if (!index.has_value())
             {
                 return std::nullopt;
@@ -335,8 +334,9 @@ private:
         }
 
         /// @brief Starts panning with the pressed middle or right button.
+        /// @param[in] state  the editor state.
         /// @return the panning gesture; a right press remembers the node under it for a context menu.
-        [[nodiscard]] Gesture startPanning() const
+        [[nodiscard]] Gesture startPanning(const EditorState & state) const
         {
             const Button button = input().wasPressed(Button::MIDDLE) ? Button::MIDDLE : Button::RIGHT;
             return Panning{
@@ -344,51 +344,54 @@ private:
                 .start = input().position,
                 .last = input().position,
                 .moved = false,
-                .node = button == Button::RIGHT ? nodeUnderPointer() : std::nullopt,
+                .node = button == Button::RIGHT ? nodeUnderPointer(state) : std::nullopt,
             };
         }
 
         /// @brief Handles a left press on a node: selects it and starts dragging the selection. With Shift or
         /// Ctrl, a selected node is removed from the selection instead.
         /// @param[in] id  the pressed node.
+        /// @param[in,out] state  the editor state.
         /// @return the drag gesture, or Idle if the node was removed from the selection.
-        Gesture pressNode(const std::string & id)
+        Gesture pressNode(const std::string & id, EditorState & state)
         {
             const SelectMode mode = input().shift || input().ctrl ? SelectMode::ADD : SelectMode::REPLACE;
-            if (mode == SelectMode::ADD && state().selection.contains(id))
+            if (mode == SelectMode::ADD && state.selection.contains(id))
             {
-                state().selection.erase(id);
+                state.selection.erase(id);
                 _result.selection_changed = true;
                 return Idle{};
             }
-            if (!state().selection.contains(id))
+            if (!state.selection.contains(id))
             {
-                select(id, mode);
+                select(id, mode, state);
             }
-            return DraggingNodes{ .start = input().position, .original = selectedPositions(), .moved = false };
+            return DraggingNodes{ .start = input().position, .original = selectedPositions(state), .moved = false };
         }
 
         /// @brief Selects a node.
         /// @param[in] id    the node.
         /// @param[in] mode  whether the node replaces the selection or is added to it.
-        void select(const std::string & id, SelectMode mode)
+        /// @param[in,out] state  the editor state.
+        void select(const std::string & id, SelectMode mode, EditorState & state)
         {
             if (mode == SelectMode::REPLACE)
             {
-                state().selection.clear();
+                state.selection.clear();
             }
-            state().selection.insert(id);
+            state.selection.insert(id);
             _result.selection_changed = true;
         }
 
         /// @brief The positions of the selected nodes, where the drag starts from.
+        /// @param[in] state  the editor state.
         /// @return the position of every selected node that has one.
-        [[nodiscard]] Positions selectedPositions() const
+        [[nodiscard]] static Positions selectedPositions(const EditorState & state)
         {
             Positions original;
-            for (const std::string & selected : state().selection)
+            for (const std::string & selected : state.selection)
             {
-                if (const auto found = state().positions.find(selected); found != state().positions.end())
+                if (const auto found = state.positions.find(selected); found != state.positions.end())
                 {
                     original.insert(*found);
                 }
@@ -398,35 +401,36 @@ private:
 
         /// @brief Handles a left press on the background: clears the selection (unless Shift/Ctrl) and starts
         /// a box selection.
+        /// @param[in,out] state  the editor state.
         /// @return the box selection gesture.
-        Gesture pressBackground()
+        Gesture pressBackground(EditorState & state)
         {
-            if (!(input().shift || input().ctrl) && !state().selection.empty())
+            if (!(input().shift || input().ctrl) && !state.selection.empty())
             {
-                state().selection.clear();
+                state.selection.clear();
                 _result.selection_changed = true;
             }
-            const ui::Vec2 point = state().canvas.toCanvas(input().position);
-            return BoxSelecting{ .start = point, .current = point, .base = state().selection };
+            const ui::Vec2 point = state.canvas.toCanvas(input().position);
+            return BoxSelecting{ .start = point, .current = point, .base = state.selection };
         }
 
         /// @brief Moves the dragged nodes along with the pointer.
         /// @param[in] dragging  the gesture with the positions at the press.
-        void moveNodes(const DraggingNodes & dragging)
+        /// @param[in,out] state  the editor state.
+        void moveNodes(const DraggingNodes & dragging, EditorState & state)
         {
             // The pointer moved in view pixels; nodes move in canvas units: Δcanvas = Δview / zoom.
-            const ui::Vec2 delta = (input().position - dragging.start) / state().canvas.zoom();
+            const ui::Vec2 delta = (input().position - dragging.start) / state.canvas.zoom();
             for (const auto & [id, original] : dragging.original)
             {
-                state().positions.insert_or_assign(id, original + delta);
+                state.positions.insert_or_assign(id, original + delta);
             }
             _result.positions_changed = true;
         }
 
-        std::reference_wrapper<const PointerInput> _input; ///< The pointer state.
-        std::reference_wrapper<const Scene> _scene;        ///< The drawn flow.
-        std::reference_wrapper<EditorState> _state;        ///< The editor state.
-        InteractionResult _result;                         ///< What the frame changed.
+        PointerInput _input;       ///< The pointer state.
+        Scene _scene;              ///< The drawn flow.
+        InteractionResult _result; ///< What the frame changed.
     };
 
     Gesture _state{ Idle{} }; ///< The gesture in progress.

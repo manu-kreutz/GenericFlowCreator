@@ -88,12 +88,13 @@ export namespace gfc::editor {
     return best;
 }
 
-/// The drawn flow, as needed for hit testing and painting.
+/// The drawn flow, as needed for hit testing and painting. A view of the document (D-18): it is built
+/// per frame and never outlives the document it views.
 struct Scene
 {
-    std::span<const NodeView> views;                   ///< Node views, in the order of `flow.nodes`.
-    std::reference_wrapper<const Positions> positions; ///< Position of every node.
-    std::span<const model::Link> links;                ///< The links of the flow.
+    std::span<const NodeView> views;                  ///< Node views, in the order of `flow.nodes`.
+    std::ranges::ref_view<const Positions> positions; ///< Position of every node.
+    std::span<const model::Link> links;               ///< The links of the flow.
 
     /// @brief Finds the view of a node.
     /// @param[in] id  the node id.
@@ -111,8 +112,10 @@ struct Scene
     [[nodiscard]] ui::Rect rect(std::size_t index) const GFC_PRE(index < views.size())
     {
         const NodeView & view = views.at(index);
-        const auto position = positions.get().find(view.id);
-        return ui::Rect::fromSize(position == positions.get().end() ? ui::Vec2{} : position->second, view.size);
+        const Positions & placed = positions.base();
+        const auto position = placed.find(view.id);
+        const ui::Vec2 corner = position == placed.end() ? ui::Vec2{} : position->second;
+        return ui::Rect::fromSize(corner, view.size);
     }
 
     /// @brief The canvas position of a pin centre.
@@ -126,11 +129,11 @@ struct Scene
             return std::nullopt;
         }
         const NodeView & view = views.at(*index);
-        return findPin(view, ref).transform(
-            [&](const PinView & pin)
-            {
-                return rect(*index).min + pin.offset; // pin offsets are relative to the node's corner
-            });
+        const auto centre_of = [&](const PinView & pin)
+        {
+            return rect(*index).min + pin.offset; // pin offsets are relative to the node's corner
+        };
+        return findPin(view, ref).transform(centre_of);
     }
 
     /// @brief The curve of a link.
@@ -156,11 +159,11 @@ struct Scene
 {
     std::vector<std::size_t> order(views.size());
     std::ranges::iota(order, std::size_t{ 0 });
-    std::ranges::stable_partition(order,
-                                  [&](std::size_t index)
-                                  {
-                                      return !selection.contains(views.at(index).id);
-                                  });
+    const auto unselected = [&](std::size_t index)
+    {
+        return !selection.contains(views.at(index).id);
+    };
+    std::ranges::stable_partition(order, unselected);
     return order;
 }
 

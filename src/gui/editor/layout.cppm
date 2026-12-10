@@ -37,11 +37,11 @@ namespace detail {
 /// @return true if no coordinate is infinite or NaN.
 [[nodiscard]] bool allFinite(const Positions & positions) noexcept
 {
-    return std::ranges::all_of(positions | std::views::values,
-                               [](ui::Vec2 position)
-                               {
-                                   return ui::isFinite(position);
-                               });
+    const auto finite = [](ui::Vec2 position)
+    {
+        return ui::isFinite(position);
+    };
+    return std::ranges::all_of(positions | std::views::values, finite);
 }
 
 } // namespace detail
@@ -56,17 +56,18 @@ public:
     /// The node sizes used where no node view is given.
     static constexpr ui::Vec2 FALLBACK_SIZE{ .x = 200.0F, .y = 80.0F };
 
-    /// @brief Prepares the layout of a flow.
-    /// @param[in] flow   the flow; must outlive the layout.
+    /// @brief Prepares the layout of a flow; everything the phases need is copied out of it (LNG-011).
+    /// @param[in] flow   the flow.
     /// @param[in] views  the node views (for the sizes), in the order of `flow.nodes`; missing views get
     ///                   FALLBACK_SIZE.
     /// @param[in] style  the distances.
     LayeredLayout(const model::Flow & flow, std::span<const NodeView> views, const LayoutStyle & style) :
-        _flow(flow),
         _style(style),
         _sizes(sizesOf(flow, views)),
         _index(indexOf(flow)),
-        _feeders(feedersOf(flow, _index))
+        _ids(idsOf(flow)),
+        _feeders(feedersOf(flow, _index)),
+        _targets(firstTargetsOf(flow, _index))
     {}
 
     /// @brief Phase 1: the column of every node. Sources (no linked inputs) are in column 0.
@@ -93,6 +94,44 @@ private:
     /// Per column the node indices, top first.
     using Columns = std::vector<std::vector<std::size_t>>;
 
+    /// The node index per node id.
+    using NodeIndex = std::map<std::string, std::size_t, std::less<>>;
+
+    /// Where the first link that leaves a node ends.
+    struct LinkTarget
+    {
+        std::size_t node{};      ///< Index of the fed node.
+        std::size_t pin_index{}; ///< Index of the fed pin within its group.
+    };
+
+    /// @brief The ids of the nodes.
+    /// @param[in] flow  the flow.
+    /// @return the id per node, in the order of `flow.nodes`.
+    [[nodiscard]] static std::vector<std::string> idsOf(const model::Flow & flow)
+    {
+        return flow.nodes | std::views::transform(&model::Node::id) | std::ranges::to<std::vector>();
+    }
+
+    /// @brief Finds, for every node, where the first link that leaves it ends.
+    /// @param[in] flow   the flow.
+    /// @param[in] index  the node index (indexOf).
+    /// @return per node the target of its first outgoing link, or std::nullopt if it has none or the
+    ///         link ends at an unknown node.
+    [[nodiscard]] static std::vector<std::optional<LinkTarget>> firstTargetsOf(const model::Flow & flow, const NodeIndex & index)
+    {
+        const auto first_target = [&](const model::Node & node) -> std::optional<LinkTarget>
+        {
+            const core::OptionalRef<model::Link> link = core::findFirst(flow.links, node.id, &sourceNode);
+            const auto target = link.has_value() ? index.find(link->to.node) : index.end();
+            if (target == index.end())
+            {
+                return std::nullopt;
+            }
+            return LinkTarget{ .node = target->second, .pin_index = link->to.index };
+        };
+        return flow.nodes | std::views::transform(first_target) | std::ranges::to<std::vector>();
+    }
+
     /// @brief The sizes of the nodes.
     /// @param[in] flow   the flow.
     /// @param[in] views  the node views, in the order of `flow.nodes`.
@@ -110,9 +149,9 @@ private:
     /// @brief Indexes the nodes by id.
     /// @param[in] flow  the flow.
     /// @return the index into `flow.nodes` per node id (the first node of a duplicated id wins).
-    [[nodiscard]] static std::map<std::string, std::size_t, std::less<>> indexOf(const model::Flow & flow)
+    [[nodiscard]] static NodeIndex indexOf(const model::Flow & flow)
     {
-        std::map<std::string, std::size_t, std::less<>> index;
+        NodeIndex index;
         for (const auto & [position, node] : std::views::enumerate(flow.nodes))
         {
             index.try_emplace(node.id, static_cast<std::size_t>(position));
@@ -124,7 +163,7 @@ private:
     /// @param[in] flow   the flow.
     /// @param[in] index  the node index (indexOf).
     /// @return per node the indices of the nodes that feed it; links to unknown nodes and self-links are skipped.
-    [[nodiscard]] static Columns feedersOf(const model::Flow & flow, const std::map<std::string, std::size_t, std::less<>> & index)
+    [[nodiscard]] static Columns feedersOf(const model::Flow & flow, const NodeIndex & index)
     {
         Columns feeders(flow.nodes.size());
         for (const model::Link & link : flow.links)
@@ -233,13 +272,12 @@ private:
         // A node follows the first node it feeds: key = rank(target) · PIN_SLOTS + target pin index, so
         // nodes feeding the same target are ordered like the target's input pins. Nodes that feed nothing
         // go last, in the order of `flow.nodes`: key = UNLINKED + node index.
-        const core::OptionalRef<model::Link> link = core::findFirst(_flow.get().links, _flow.get().nodes.at(node).id, &sourceNode);
-        const auto target = link.has_value() ? _index.find(link->to.node) : _index.end();
-        if (target == _index.end())
+        const std::optional<LinkTarget> & target = _targets.at(node);
+        if (!target.has_value())
         {
             return UNLINKED + static_cast<double>(node);
         }
-        return (rank.at(target->second) * PIN_SLOTS) + static_cast<double>(link->to.index);
+        return (rank.at(target->node) * PIN_SLOTS) + static_cast<double>(target->pin_index);
     }
 
     /// @brief Phase 3: places the sorted columns from left to right.
@@ -272,15 +310,13 @@ private:
         {
             const ui::Vec2 size = _sizes.at(node);
             // Centring on the feeders: top = centre − height / 2.
-            const float wanted = feederCentre(node, positions)
-                                     .transform(
-                                         [size](float centre)
-                                         {
-                                             return centre - (size.y * 0.5F);
-                                         })
-                                     .value_or(next_free);
+            const auto top_of_centred = [size](float centre)
+            {
+                return centre - (size.y * 0.5F);
+            };
+            const float wanted = feederCentre(node, positions).transform(top_of_centred).value_or(next_free);
             const float y = std::max(wanted, next_free);
-            positions.insert_or_assign(_flow.get().nodes.at(node).id, ui::Vec2{ .x = x, .y = y });
+            positions.insert_or_assign(_ids.at(node), ui::Vec2{ .x = x, .y = y });
             next_free = y + size.y + _style.row_gap;
             widest = std::max(widest, size.x);
         }
@@ -297,7 +333,7 @@ private:
         std::size_t count = 0;
         for (const std::size_t feeder : _feeders.at(node))
         {
-            const auto placed = positions.find(_flow.get().nodes.at(feeder).id);
+            const auto placed = positions.find(_ids.at(feeder));
             if (placed != positions.end())
             {
                 sum += placed->second.y + (_sizes.at(feeder).y * 0.5F);
@@ -311,11 +347,12 @@ private:
         return sum / static_cast<float>(count);
     }
 
-    std::reference_wrapper<const model::Flow> _flow;        ///< The flow.
-    LayoutStyle _style;                                     ///< The distances.
-    std::vector<ui::Vec2> _sizes;                           ///< Size per node.
-    std::map<std::string, std::size_t, std::less<>> _index; ///< Node index per id.
-    Columns _feeders;                                       ///< Feeding nodes per node.
+    LayoutStyle _style;                              ///< The distances.
+    std::vector<ui::Vec2> _sizes;                    ///< Size per node.
+    NodeIndex _index;                                ///< Node index per id.
+    std::vector<std::string> _ids;                   ///< Id per node.
+    Columns _feeders;                                ///< Feeding nodes per node.
+    std::vector<std::optional<LinkTarget>> _targets; ///< Target of the first outgoing link per node.
 };
 
 /// @brief Computes the column of every node (phase 1 of LayeredLayout).
@@ -401,11 +438,11 @@ namespace detail {
         nodes.push_back({ .key = id, .value = detail::positionValue(position) });
     }
     data::Object members = layout.asObject().value_or(data::Object{});
-    std::erase_if(members,
-                  [](const data::Member & member)
-                  {
-                      return member.key == "nodes";
-                  });
+    const auto is_nodes = [](const data::Member & member)
+    {
+        return member.key == "nodes";
+    };
+    std::erase_if(members, is_nodes);
     members.push_back({ .key = "nodes", .value = { std::move(nodes) } });
     return data::Value{ std::move(members) };
 }
@@ -417,11 +454,11 @@ namespace detail {
 /// @return a position for every node and none for nodes that do not exist.
 [[nodiscard]] Positions completePositions(const model::Flow & flow, std::span<const NodeView> views, const Positions & stored)
 {
-    const bool all_stored = std::ranges::all_of(flow.nodes,
-                                                [&](const model::Node & node)
-                                                {
-                                                    return stored.contains(node.id);
-                                                });
+    const auto is_stored = [&stored](const model::Node & node)
+    {
+        return stored.contains(node.id);
+    };
+    const bool all_stored = std::ranges::all_of(flow.nodes, is_stored);
     Positions automatic = all_stored ? Positions{} : autoLayout(flow, views);
     Positions positions;
     for (const model::Node & node : flow.nodes)

@@ -151,7 +151,8 @@ public:
     {
         const core::OptionalRef<engine::Evaluation> evaluation =
             _evaluation.has_value() ? core::OptionalRef<engine::Evaluation>{ *_evaluation } : std::nullopt;
-        _views = NodeViewBuilder{ _workspace.catalog, flow(), measure, style }.buildAll(evaluation);
+        const NodeViewBuilder builder{ _workspace.catalog, measure, style };
+        _views = builder.buildAll(_workspace.catalog, flow(), evaluation);
         _state.positions = completePositions(flow(), _views, _state.positions);
         _views_stale = false;
     }
@@ -187,7 +188,8 @@ public:
     /// @return the scene; valid until the document changes.
     [[nodiscard]] Scene scene() const GFC_PRE(hasFlow())
     {
-        return { .views = _views, .positions = std::cref(_state.positions), .links = flow().links };
+        const std::ranges::ref_view<const Positions> positions{ _state.positions };
+        return { .views = _views, .positions = positions, .links = flow().links };
     }
 
     /// @brief Stores the current positions in the flow's layout as one undo step.
@@ -270,18 +272,16 @@ private:
     /// @return one problem per load diagnostic.
     [[nodiscard]] std::vector<Problem> loadProblems() const
     {
-        return _workspace.diagnostics
-               | std::views::transform(
-                   [](const core::Diagnostic & diagnostic)
-                   {
-                       return Problem{
-                           .severity = diagnostic.severity,
-                           .source = diagnostic.location.source,
-                           .message = diagnostic.message,
-                           .node = std::nullopt,
-                       };
-                   })
-               | std::ranges::to<std::vector>();
+        const auto to_problem = [](const core::Diagnostic & diagnostic)
+        {
+            return Problem{
+                .severity = diagnostic.severity,
+                .source = diagnostic.location.source,
+                .message = diagnostic.message,
+                .node = std::nullopt,
+            };
+        };
+        return _workspace.diagnostics | std::views::transform(to_problem) | std::ranges::to<std::vector>();
     }
 
     /// @brief The problems of the active flow's evaluation: why it failed, or its failed checks and errors.
@@ -305,12 +305,11 @@ private:
             {
                 problems.push_back({ .severity = severity, .source = result.node, .message = message, .node = result.node });
             };
-            for (const engine::CheckOutcome & check : result.checks
-                                                          | std::views::filter(
-                                                              [](const engine::CheckOutcome & outcome)
-                                                              {
-                                                                  return !outcome.passed;
-                                                              }))
+            const auto failed = [](const engine::CheckOutcome & outcome)
+            {
+                return !outcome.passed;
+            };
+            for (const engine::CheckOutcome & check : result.checks | std::views::filter(failed))
             {
                 add(check.severity, check.message);
             }
