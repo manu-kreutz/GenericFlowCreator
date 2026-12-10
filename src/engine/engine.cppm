@@ -83,6 +83,7 @@ struct Evaluation
 /// @return the formatted value.
 [[nodiscard]] std::string formatValue(const expr::Type & type, const expr::Value & value, const model::Catalog & catalog)
 {
+    constexpr std::string_view NO_VALUE = "?";
     const auto element = [&](double number)
     {
         if (type.category == expr::Category::BOOLEAN)
@@ -93,7 +94,7 @@ struct Evaluation
     };
     if (!type.index_set.has_value() || value.elements.size() == 1)
     {
-        return value.elements.empty() ? std::string{ "?" } : element(value.elements.front());
+        return value.elements.empty() ? std::string{ NO_VALUE } : element(value.elements.front());
     }
     const auto set = catalog.index_sets.find(*type.index_set);
     std::string text = "[";
@@ -127,77 +128,129 @@ struct PinKey
     [[nodiscard]] auto operator<=>(const PinKey &) const = default;
 };
 
-/// @brief Output field values per output pin, filled while nodes are evaluated.
-using OutputStore = std::map<PinKey, std::map<std::string, expr::Value, std::less<>>>;
+/// @brief The values of the fields of one pin, by field name.
+using FieldValues = std::map<std::string, expr::Value, std::less<>>;
 
-/// What arrives at an input pin.
+/// @brief Output field values per output pin, filled while nodes are evaluated.
+using OutputStore = std::map<PinKey, FieldValues>;
+
+/// @brief Identifies one input pin of a node: a pin name and the index within its group.
+struct InputKey
+{
+    std::string pin;     ///< Pin name.
+    std::size_t index{}; ///< Index within the pin group (0 for single pins).
+
+    /// @brief Orders keys by pin, then index.
+    /// @return the ordering of both keys.
+    [[nodiscard]] auto operator<=>(const InputKey &) const = default;
+};
+
+/// What arrives at a linked input pin.
 struct Arrival
 {
-    std::optional<expr::Value> value;        ///< The value of the linked output field, if there is one.
+    std::optional<FieldValues> fields;       ///< The fields of the linked output pin, if they were computed.
     std::optional<std::string> missing_from; ///< Id of the linked node whose outputs were not computed.
 };
 
-/// @brief Finds the value that arrives at an input pin.
-/// @param[in] flow     the flow.
-/// @param[in] outputs  the outputs of all nodes evaluated so far.
-/// @param[in] input    the input pin.
-/// @param[in] field    the field of the pin type.
-/// @return the value of the linked output field; no value if the pin is not linked; `missing_from` if the
-///         pin is linked but the linked node could not be evaluated.
-[[nodiscard]] Arrival
-    linkedValue(const model::Flow & flow, const OutputStore & outputs, const model::PinRef & input, std::string_view field)
+/// @brief What arrives at the linked input pins of one node; unlinked pins are not in the map.
+using InputArrivals = std::map<InputKey, Arrival>;
+
+/// The sections of a node type whose formulas define named results; used in error locations (LNG-016).
+enum class Section : std::uint8_t
 {
-    const auto link = std::ranges::find(flow.links, input, &model::Link::to);
-    if (link == flow.links.end())
+    VALUES,  ///< The named values.
+    OUTPUTS, ///< The output fields.
+};
+
+/// @brief Names a section as it is written in library files.
+/// @param[in] section  the section.
+/// @return "values" or "outputs".
+[[nodiscard]] constexpr std::string_view toString(Section section) noexcept
+{
+    if (section == Section::VALUES)
     {
-        return { .value = std::nullopt, .missing_from = std::nullopt };
+        return "values";
     }
-    const auto pin = outputs.find(PinKey{ .node = link->from.node, .pin = link->from.pin });
-    if (pin == outputs.end())
-    {
-        return { .value = std::nullopt, .missing_from = link->from.node };
-    }
-    const auto value = pin->second.find(field);
-    GFC_ASSERT(value != pin->second.end()); // linked pins have equal pin types and outputs are published all or nothing
-    return { .value = value->second, .missing_from = std::nullopt };
+    return "outputs";
 }
 
-/// @brief Reports a linked input whose source could not be evaluated, once per pin.
-/// @param[in]     node         the node with the input.
-/// @param[in]     input        the input pin.
-/// @param[in]     source       the id of the linked node that could not be evaluated.
-/// @param[in,out] diagnostics  the node's diagnostics; the error is added unless the pin is already reported.
-void reportMissingInput(const model::Node & node, const model::PinRef & input, std::string_view source, core::Diagnostics & diagnostics)
+/// @brief Builds an error of a node.
+/// @param[in] node     the node id.
+/// @param[in] pointer  where in the node the error is; empty for the whole node.
+/// @param[in] column   the column in a formula, if the error refers to one.
+/// @param[in] message  what is wrong.
+/// @return the diagnostic.
+[[nodiscard]] core::Diagnostic nodeError(std::string_view node, std::string pointer, std::optional<std::size_t> column, std::string message)
+{
+    const core::Location location{ .source = std::string{ node }, .pointer = std::move(pointer), .column = column };
+    return core::error(location, std::move(message));
+}
+
+/// @brief Collects what arrives at the input pins of a node over its links.
+/// @param[in] flow     the flow.
+/// @param[in] outputs  the outputs of all nodes evaluated so far.
+/// @param[in] node     the node id.
+/// @return one arrival per linked input pin of @p node.
+[[nodiscard]] InputArrivals arrivalsAt(const model::Flow & flow, const OutputStore & outputs, std::string_view node)
+{
+    const auto into_node = [node](const model::Link & link)
+    {
+        return link.to.node == node;
+    };
+    InputArrivals arrivals;
+    for (const model::Link & link : flow.links | std::views::filter(into_node))
+    {
+        const PinKey source{ .node = link.from.node, .pin = link.from.pin };
+        const auto pin = outputs.find(source);
+        Arrival arrival = pin == outputs.end() ? Arrival{ .fields = std::nullopt, .missing_from = link.from.node }
+                                               : Arrival{ .fields = pin->second, .missing_from = std::nullopt };
+        InputKey input{ .pin = link.to.pin, .index = link.to.index };
+        arrivals.insert_or_assign(std::move(input), std::move(arrival));
+    }
+    return arrivals;
+}
+
+/// @brief Builds the error of a linked input whose source could not be evaluated.
+/// @param[in] node    the node id.
+/// @param[in] input   the input pin.
+/// @param[in] source  the id of the linked node that could not be evaluated.
+/// @return the diagnostic.
+[[nodiscard]] core::Diagnostic missingInput(std::string_view node, const InputKey & input, std::string_view source)
 {
     const std::string pin = std::format("{}[{}]", input.pin, input.index);
-    const std::string pointer = std::format("/inputs/{}", pin);
-    if (std::ranges::contains(diagnostics,
-                              pointer,
-                              [](const core::Diagnostic & diagnostic)
-                              {
-                                  return diagnostic.location.pointer;
-                              }))
-    {
-        return;
-    }
-    diagnostics.push_back(core::error({ .source = node.id, .pointer = pointer, .column = std::nullopt },
-                                      std::format("input '{}' is not available: node '{}' could not be evaluated", pin, source)));
+    std::string pointer = std::format("/inputs/{}", pin);
+    std::string message = std::format("input '{}' is not available: node '{}' could not be evaluated", pin, source);
+    return nodeError(node, std::move(pointer), std::nullopt, std::move(message));
 }
 
-/// @brief Builds the environment of a node: parameters and the values arriving at its input pins.
-/// @param[in] catalog  the loaded libraries.
-/// @param[in] flow     the flow.
-/// @param[in] node     the node.
-/// @param[in] type     the node's type.
-/// @param[in] outputs  the outputs of all nodes evaluated so far.
-/// @param[out] missing  receives an error for every linked input whose source could not be evaluated.
-/// @return the names and values visible to the node's formulas.
-[[nodiscard]] expr::Environment inputEnvironment(const model::Catalog & catalog,
-                                                 const model::Flow & flow,
-                                                 const model::Node & node,
-                                                 const model::NodeType & type,
-                                                 const OutputStore & outputs,
-                                                 core::Diagnostics & missing)
+/// @brief Reports every linked input of a node whose source could not be evaluated.
+/// @param[in] node      the node.
+/// @param[in] type      the node's type.
+/// @param[in] arrivals  what arrives at the node's inputs.
+/// @return one error per such input pin, in declaration order.
+[[nodiscard]] core::Diagnostics missingInputs(const model::Node & node, const model::NodeType & type, const InputArrivals & arrivals)
+{
+    core::Diagnostics missing;
+    for (const model::PinDeclaration & pin : type.pins)
+    {
+        for (const std::size_t index : std::views::iota(std::size_t{ 0 }, pin.count))
+        {
+            const InputKey input{ .pin = pin.name, .index = index };
+            const auto arrival = arrivals.find(input);
+            if (arrival != arrivals.end() && arrival->second.missing_from.has_value())
+            {
+                missing.push_back(missingInput(node.id, input, *arrival->second.missing_from));
+            }
+        }
+    }
+    return missing;
+}
+
+/// @brief Builds the values of a node's parameters: the node's own value, else the default.
+/// @param[in] node  the node.
+/// @param[in] type  the node's type.
+/// @return an environment with one scalar per parameter.
+[[nodiscard]] expr::Environment parameterEnvironment(const model::Node & node, const model::NodeType & type)
 {
     expr::Environment environment;
     for (const model::Parameter & parameter : type.parameters)
@@ -206,37 +259,85 @@ void reportMissingInput(const model::Node & node, const model::PinRef & input, s
         const double value = override_value == node.parameters.end() ? parameter.default_value.value : override_value->second.value.value;
         environment.values.insert_or_assign(parameter.name, expr::Value{ { value } });
     }
-    for (const model::PinDeclaration & pin : type.pins)
+    return environment;
+}
+
+/// @brief Finds the value of a field that arrives at an input pin.
+/// @param[in] arrivals  what arrives at the node's inputs.
+/// @param[in] input     the input pin.
+/// @param[in] field     the field name.
+/// @return the value, or std::nullopt if the pin is not linked or its source was not computed.
+[[nodiscard]] std::optional<expr::Value> arrivedValue(const InputArrivals & arrivals, const InputKey & input, std::string_view field)
+{
+    const auto arrival = arrivals.find(input);
+    if (arrival == arrivals.end() || !arrival->second.fields.has_value())
     {
-        if (pin.direction != model::Direction::INPUT)
+        return std::nullopt;
+    }
+    const FieldValues & fields = *arrival->second.fields;
+    const auto value = fields.find(field);
+    GFC_ASSERT(value != fields.end()); // linked pins have equal pin types and outputs are published all or nothing
+    return value->second;
+}
+
+/// @brief Makes the fields arriving at an input pin visible to formulas: as "pin.field" for a single pin
+/// (only if linked), as the group "pin[*].field" for a pin group.
+/// @param[in] catalog          the loaded libraries.
+/// @param[in] pin              the input pin.
+/// @param[in] arrivals         what arrives at the node's inputs.
+/// @param[in,out] environment  receives the fields.
+void addInputFields(const model::Catalog & catalog,
+                    const model::PinDeclaration & pin,
+                    const InputArrivals & arrivals,
+                    expr::Environment & environment)
+{
+    const auto pin_type = catalog.findPinType(pin.type);
+    GFC_ASSERT(pin_type.has_value()); // node types only contain pins of known types
+    GFC_ASSERT(pin.count >= 1);       // the library decoder rejects empty pin groups
+    for (const model::Field & field : pin_type->fields)
+    {
+        const auto value_at = [&](std::size_t index)
         {
-            continue;
-        }
-        const auto pin_type = catalog.findPinType(pin.type);
-        GFC_ASSERT(pin_type.has_value()); // node types only contain pins of known types
-        GFC_ASSERT(pin.count >= 1);       // the library decoder rejects empty pin groups
-        for (const model::Field & field : pin_type->fields)
+            const InputKey input{ .pin = pin.name, .index = index };
+            return arrivedValue(arrivals, input, field.name);
+        };
+        auto group = std::views::iota(std::size_t{ 0 }, pin.count) | std::views::transform(value_at) | std::ranges::to<expr::GroupValue>();
+        if (model::pinKind(pin.count) == model::PinKind::GROUP)
         {
-            expr::GroupValue group;
-            for (std::size_t index = 0; index < pin.count; ++index)
-            {
-                const model::PinRef input{ .node = node.id, .pin = pin.name, .index = index };
-                Arrival arrival = linkedValue(flow, outputs, input, field.name);
-                if (arrival.missing_from.has_value())
-                {
-                    reportMissingInput(node, input, *arrival.missing_from, missing);
-                }
-                group.push_back(std::move(arrival.value));
-            }
-            if (pin.count > 1)
-            {
-                environment.groups.insert_or_assign(std::format("{}[*].{}", pin.name, field.name), std::move(group));
-            }
-            else if (group.front().has_value())
-            {
-                environment.values.insert_or_assign(std::format("{}.{}", pin.name, field.name), std::move(*group.front()));
-            }
+            environment.groups.insert_or_assign(std::format("{}[*].{}", pin.name, field.name), std::move(group));
         }
+        else if (group.front().has_value())
+        {
+            environment.values.insert_or_assign(std::format("{}.{}", pin.name, field.name), std::move(*group.front()));
+        }
+    }
+}
+
+/// @brief Builds the environment of a node: parameters and the values arriving at its input pins.
+/// @param[in] catalog   the loaded libraries.
+/// @param[in] node      the node.
+/// @param[in] type      the node's type.
+/// @param[in] arrivals  what arrives at the node's inputs.
+/// @return the names and values visible to the node's formulas, or an error for every linked input whose
+///         source could not be evaluated.
+[[nodiscard]] std::expected<expr::Environment, core::Diagnostics>
+    nodeEnvironment(const model::Catalog & catalog, const model::Node & node, const model::NodeType & type, const InputArrivals & arrivals)
+{
+    // A linked input whose source could not be evaluated makes every total of this node wrong (e.g. a
+    // distributor would silently leave out a consumer), so the node reports it and computes nothing.
+    core::Diagnostics missing = missingInputs(node, type, arrivals);
+    if (!missing.empty())
+    {
+        return std::unexpected{ std::move(missing) };
+    }
+    expr::Environment environment = parameterEnvironment(node, type);
+    const auto is_input = [](const model::PinDeclaration & pin)
+    {
+        return pin.direction == model::Direction::INPUT;
+    };
+    for (const model::PinDeclaration & pin : type.pins | std::views::filter(is_input))
+    {
+        addInputFields(catalog, pin, arrivals, environment);
     }
     return environment;
 }
@@ -261,6 +362,7 @@ void reportMissingInput(const model::Node & node, const model::PinRef & input, s
 /// @return the message with every formula replaced by its formatted value ("?" if it fails).
 [[nodiscard]] std::string formatMessage(const model::Check & check, const expr::Environment & environment, const model::Catalog & catalog)
 {
+    constexpr std::string_view NO_VALUE = "?";
     std::string message;
     for (const model::MessagePart & part : check.message)
     {
@@ -271,9 +373,115 @@ void reportMissingInput(const model::Node & node, const model::PinRef & input, s
         }
         const auto & formula = std::get<expr::CheckedExpression>(part);
         const auto value = expr::evaluate(formula, environment);
-        message += value.has_value() ? formatValue(formula.type(), *value, catalog) : std::string{ "?" };
+        message += value.has_value() ? formatValue(formula.type(), *value, catalog) : std::string{ NO_VALUE };
     }
     return message;
+}
+
+/// @brief Evaluates the formula of a named value or an output field.
+/// @param[in] definition   the definition.
+/// @param[in] section      the section the definition belongs to, for the error location.
+/// @param[in] environment  the node's values so far.
+/// @param[in] node         the node id, for the error location.
+/// @return the value in the shape of the definition's type, or the error.
+[[nodiscard]] std::expected<expr::Value, core::Diagnostic>
+    evaluateDefinition(const model::Definition & definition, Section section, const expr::Environment & environment, std::string_view node)
+{
+    auto value = expr::evaluate(definition.formula, environment);
+    if (!value.has_value())
+    {
+        std::string pointer = std::format("/{}/{}", toString(section), definition.target);
+        std::string message = std::format("{}: {}", definition.target, value.error().message);
+        return std::unexpected{ nodeError(node, std::move(pointer), value.error().column, std::move(message)) };
+    }
+    return shaped(std::move(*value), definition.type);
+}
+
+/// @brief Evaluates the named values of a node in definition order.
+/// @param[in] type             the node's type.
+/// @param[in,out] environment  the node's values; receives each value for the later formulas.
+/// @param[in,out] result       receives the values, or the error of the first value that fails.
+/// @return true if every value was computed.
+[[nodiscard]] bool evaluateValues(const model::NodeType & type, expr::Environment & environment, NodeResult & result)
+{
+    for (const model::Definition & definition : type.values)
+    {
+        auto value = evaluateDefinition(definition, Section::VALUES, environment, result.node);
+        if (!value.has_value())
+        {
+            result.diagnostics.push_back(std::move(value.error()));
+            return false;
+        }
+        environment.values.insert_or_assign(definition.target, *value);
+        result.values.push_back({ .name = definition.target, .type = definition.type, .value = std::move(*value) });
+    }
+    return true;
+}
+
+/// @brief Stores the value of an output field under its pin.
+/// @param[in,out] store    the output store.
+/// @param[in] node         the node id.
+/// @param[in] definition   the definition of the output field; its target is "pin.field".
+/// @param[in] value        the value.
+void storeOutput(OutputStore & store, std::string_view node, const model::Definition & definition, const expr::Value & value)
+{
+    const std::string_view target = definition.target;
+    const std::size_t dot = target.find('.');
+    const std::string_view pin = target.substr(0, dot);
+    const std::string_view field = target.substr(dot + 1);
+    const PinKey key{ .node = std::string{ node }, .pin = std::string{ pin } };
+    store[key].insert_or_assign(std::string{ field }, value);
+}
+
+/// @brief Evaluates the output fields of a node.
+///
+/// A node publishes its outputs all or nothing: if one output field fails, linked nodes see the pin
+/// as not computed instead of a pin with missing fields (found by the edit_session fuzz target).
+/// @param[in] type             the node's type.
+/// @param[in,out] environment  the node's values; receives each output field for the checks.
+/// @param[in,out] result       receives the output fields, or the error of the first one that fails.
+/// @return the node's outputs by pin, or std::nullopt if a field failed.
+[[nodiscard]] std::optional<OutputStore> evaluateOutputs(const model::NodeType & type, expr::Environment & environment, NodeResult & result)
+{
+    OutputStore computed;
+    for (const model::Definition & definition : type.outputs)
+    {
+        auto value = evaluateDefinition(definition, Section::OUTPUTS, environment, result.node);
+        if (!value.has_value())
+        {
+            result.diagnostics.push_back(std::move(value.error()));
+            return std::nullopt;
+        }
+        result.outputs.push_back({ .name = definition.target, .type = definition.type, .value = *value });
+        storeOutput(computed, result.node, definition, *value);
+        environment.values.insert_or_assign(definition.target, std::move(*value));
+    }
+    return computed;
+}
+
+/// @brief Evaluates the checks of a node.
+/// @param[in] catalog      the loaded libraries (for units in messages).
+/// @param[in] type         the node's type.
+/// @param[in] environment  the node's values and outputs.
+/// @param[in,out] result   receives one outcome per check, or an error if a condition fails.
+void evaluateChecks(const model::Catalog & catalog,
+                    const model::NodeType & type,
+                    const expr::Environment & environment,
+                    NodeResult & result)
+{
+    for (const model::Check & check : type.checks)
+    {
+        const auto condition = expr::evaluate(check.condition, environment);
+        if (!condition.has_value())
+        {
+            std::string message = std::format("check '{}': {}", check.condition.source, condition.error().message);
+            result.diagnostics.push_back(nodeError(result.node, "/checks", condition.error().column, std::move(message)));
+            continue;
+        }
+        const bool passed = expr::isTrue(condition->elements.front());
+        std::string message = passed ? std::string{} : formatMessage(check, environment, catalog);
+        result.checks.push_back({ .severity = check.severity, .passed = passed, .message = std::move(message) });
+    }
 }
 
 /// @brief Evaluates one node: values, then outputs, then checks.
@@ -289,77 +497,28 @@ void reportMissingInput(const model::Node & node, const model::PinRef & input, s
     const auto type = catalog.findNodeType(node.type);
     if (!type.has_value())
     {
-        result.diagnostics.push_back(
-            core::error({ .source = node.id, .pointer = {}, .column = std::nullopt }, std::format("unknown node type '{}'", node.type)));
+        std::string message = std::format("unknown node type '{}'", node.type);
+        result.diagnostics.push_back(nodeError(node.id, {}, std::nullopt, std::move(message)));
         return result;
     }
-
-    // A linked input whose source could not be evaluated makes every total of this node wrong (e.g. a
-    // distributor would silently leave out a consumer), so the node reports it and computes nothing.
-    core::Diagnostics missing;
-    expr::Environment environment = inputEnvironment(catalog, flow, node, *type, outputs, missing);
-    if (!missing.empty())
+    const InputArrivals arrivals = arrivalsAt(flow, outputs, node.id);
+    auto environment = nodeEnvironment(catalog, node, *type, arrivals);
+    if (!environment.has_value())
     {
-        result.diagnostics = std::move(missing);
+        result.diagnostics = std::move(environment.error());
         return result;
     }
-    const auto run = [&](const model::Definition & definition, std::string_view section) -> std::optional<expr::Value>
+    if (!evaluateValues(*type, *environment, result))
     {
-        auto value = expr::evaluate(definition.formula, environment);
-        if (!value.has_value())
-        {
-            result.diagnostics.push_back(core::error(
-                { .source = node.id, .pointer = std::format("/{}/{}", section, definition.target), .column = value.error().column },
-                std::format("{}: {}", definition.target, value.error().message)));
-            return std::nullopt;
-        }
-        return shaped(std::move(*value), definition.type);
-    };
-
-    for (const model::Definition & definition : type->values)
-    {
-        auto value = run(definition, "values");
-        if (!value.has_value())
-        {
-            return result;
-        }
-        environment.values.insert_or_assign(definition.target, *value);
-        result.values.push_back({ .name = definition.target, .type = definition.type, .value = std::move(*value) });
+        return result;
     }
-    // A node publishes its outputs all or nothing: if one output field fails, linked nodes see the pin
-    // as not computed instead of a pin with missing fields (found by the edit_session fuzz target).
-    OutputStore computed;
-    for (const model::Definition & definition : type->outputs)
+    auto computed = evaluateOutputs(*type, *environment, result);
+    if (!computed.has_value())
     {
-        auto value = run(definition, "outputs");
-        if (!value.has_value())
-        {
-            return result;
-        }
-        result.outputs.push_back({ .name = definition.target, .type = definition.type, .value = *value });
-        const std::size_t dot = definition.target.find('.');
-        computed[PinKey{ .node = node.id, .pin = definition.target.substr(0, dot) }].insert_or_assign(definition.target.substr(dot + 1),
-                                                                                                      *value);
-        environment.values.insert_or_assign(definition.target, std::move(*value));
+        return result;
     }
-    outputs.merge(computed);
-
-    for (const model::Check & check : type->checks)
-    {
-        const auto condition = expr::evaluate(check.condition, environment);
-        if (!condition.has_value())
-        {
-            result.diagnostics.push_back(core::error({ .source = node.id, .pointer = "/checks", .column = condition.error().column },
-                                                     std::format("check '{}': {}", check.condition.source, condition.error().message)));
-            continue;
-        }
-        const bool passed = expr::isTrue(condition->elements.front());
-        result.checks.push_back({
-            .severity = check.severity,
-            .passed = passed,
-            .message = passed ? std::string{} : formatMessage(check, environment, catalog),
-        });
-    }
+    outputs.merge(*computed);
+    evaluateChecks(catalog, *type, *environment, result);
     return result;
 }
 
