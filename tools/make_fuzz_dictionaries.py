@@ -60,7 +60,10 @@ def document_keys() -> list[str]:
     """
     keys: set[str] = set()
     for path in ("src/model/library_io.cppm", "src/model/flow_io.cppm"):
-        keys |= set(re.findall(r'(?:string|array|object|optional|number|value|required|at)\("([a-z_]+)"', read(path)))
+        text = read(path)
+        keys |= set(re.findall(r'(?:string|array|object|optional|number|value|required|at)\("([a-z_]+)"', text))
+        # Arrays decoded element by element: forEachElement(reader, "key", ...).
+        keys |= set(re.findall(r'forEachElement\(\w+, "([a-z_]+)"', text))
     return sorted(keys)
 
 
