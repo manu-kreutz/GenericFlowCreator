@@ -1,8 +1,10 @@
-/// The application window as seen by layers: a concept that window backends satisfy, and a copyable
-/// handle that refers to any such window without naming its type (ARC-004, ARC-005).
+// The application window as seen by layers: a concept that window backends satisfy, and a value that
+// records what layers request from the window. The main loop applies the requests to the backend's
+// window after each frame, so nothing stores a reference to the window (ARC-004, ARC-005, LNG-011).
 export module gfc.ui:window;
 
 import std;
+import gfc.core;
 import :chrome;
 
 export namespace gfc::ui {
@@ -23,151 +25,162 @@ concept WindowControls = requires(W & window, const W & const_window, ChromeRegi
 template<typename T>
 concept WindowReference = std::is_lvalue_reference_v<T> && WindowControls<std::remove_reference_t<T>>;
 
-/// A non-owning handle to a window that satisfies WindowControls. It is copied like a value; all copies
-/// refer to the same window, which must outlive them. The window's type is erased, so layers use any
-/// backend's window without being templates.
-class WindowRef
+/// What the window looked like at the start of a frame.
+struct WindowState
+{
+    bool custom_title_bar{}; ///< The UI draws the title bar and the window buttons.
+    bool maximized{};        ///< The window is maximised.
+
+    /// @brief Compares all members.
+    /// @return true if both objects are equal member by member.
+    [[nodiscard]] bool operator==(const WindowState &) const = default;
+};
+
+/// A request to minimise (iconify) the window.
+struct MinimizeWindow
+{
+    /// @brief Compares all members.
+    /// @return true if both objects are equal member by member.
+    [[nodiscard]] bool operator==(const MinimizeWindow &) const = default;
+};
+
+/// A request to maximise the window, or to restore it if it is maximised.
+struct ToggleMaximizeWindow
+{
+    /// @brief Compares all members.
+    /// @return true if both objects are equal member by member.
+    [[nodiscard]] bool operator==(const ToggleMaximizeWindow &) const = default;
+};
+
+/// A request to move or resize the window with the pressed mouse button.
+struct BeginWindowDrag
+{
+    ChromeRegion region{}; ///< The dragged region (CAPTION moves, borders resize).
+
+    /// @brief Compares all members.
+    /// @return true if both objects are equal member by member.
+    [[nodiscard]] bool operator==(const BeginWindowDrag &) const = default;
+};
+
+/// A request to set the title shown by the system (task bar, window list).
+struct SetWindowTitle
+{
+    std::string title; ///< The UTF-8 title.
+
+    /// @brief Compares all members.
+    /// @return true if both objects are equal member by member.
+    [[nodiscard]] bool operator==(const SetWindowTitle &) const = default;
+};
+
+/// Everything a layer can ask the window to do.
+using WindowRequest = std::variant<MinimizeWindow, ToggleMaximizeWindow, BeginWindowDrag, SetWindowTitle>;
+
+/// The window as layers see it: its state at the start of the frame and the requests made during the
+/// frame. A value; the main loop refreshes the state and carries the requests out (applyWindowRequest).
+class Window
 {
 public:
-    /// @brief Refers to a window.
-    /// @tparam W  the window type.
-    /// @param[in,out] window  the window; must outlive the handle and all its copies.
-    template<WindowControls W>
-        requires(!std::same_as<std::remove_cvref_t<W>, WindowRef>)
-    explicit WindowRef(W & window) :
-        _window(std::make_shared<const Holder<W>>(window))
+    /// @brief Creates the view of a window.
+    /// @param[in] state  the window's current state.
+    explicit Window(WindowState state) noexcept :
+        _state(state)
     {}
 
     /// @brief Tells whether the window has no system title bar, so the UI draws its own.
     /// @return true if the UI must draw the title bar and the window buttons.
-    [[nodiscard]] bool customTitleBar() const
+    [[nodiscard]] bool customTitleBar() const noexcept
     {
-        return _window->customTitleBar();
+        return _state.custom_title_bar;
     }
 
-    /// @brief Tells whether the window is maximised.
+    /// @brief Tells whether the window was maximised at the start of the frame.
     /// @return true if maximised.
-    [[nodiscard]] bool maximized() const
+    [[nodiscard]] bool maximized() const noexcept
     {
-        return _window->maximized();
+        return _state.maximized;
     }
 
-    /// @brief Minimises (iconifies) the window.
+    /// @brief Requests to minimise (iconify) the window.
     void minimize()
     {
-        _window->minimize();
+        _requests.emplace_back(MinimizeWindow{});
     }
 
-    /// @brief Maximises the window, or restores it if it is maximised.
+    /// @brief Requests to maximise the window, or to restore it if it is maximised.
     void toggleMaximize()
     {
-        _window->toggleMaximize();
+        _requests.emplace_back(ToggleMaximizeWindow{});
     }
 
-    /// @brief Starts moving or resizing the window with the pressed mouse button.
+    /// @brief Requests to move or resize the window with the pressed mouse button.
     /// @param[in] region  the dragged region (CAPTION moves, borders resize).
     void beginDrag(ChromeRegion region)
     {
-        _window->beginDrag(region);
+        _requests.emplace_back(BeginWindowDrag{ .region = region });
     }
 
-    /// @brief Sets the window title shown by the system (task bar, window list).
+    /// @brief Requests to set the window title shown by the system.
     /// @param[in] title  the UTF-8 title.
     void setTitle(std::string_view title)
     {
-        _window->setTitle(title);
+        _requests.emplace_back(SetWindowTitle{ .title = std::string{ title } });
+    }
+
+    /// @brief Records the window's state at the start of a frame (called by the main loop).
+    /// @param[in] state  the current state.
+    void observe(WindowState state) noexcept
+    {
+        _state = state;
+    }
+
+    /// @brief Hands the requests of the frame to the main loop.
+    /// @return the requests in the order they were made; none are left.
+    [[nodiscard]] std::vector<WindowRequest> takeRequests() noexcept
+    {
+        return std::exchange(_requests, {});
     }
 
 private:
-    /// The type-erased calls; an implementation detail of the handle, not an interface to derive from.
-    class Erased
-    {
-    public:
-        Erased() = default;
-        Erased(const Erased &) = delete ("held behind a shared pointer and never copied");
-        Erased(Erased &&) = delete ("held behind a shared pointer and never moved");
-        Erased & operator=(const Erased &) = delete ("held behind a shared pointer and never copied");
-        Erased & operator=(Erased &&) = delete ("held behind a shared pointer and never moved");
-        /// @brief Destroys the holder.
-        virtual ~Erased() = default;
-
-        /// @brief Forwards customTitleBar.
-        /// @return the window's answer.
-        [[nodiscard]] virtual bool customTitleBar() const = 0;
-        /// @brief Forwards maximized.
-        /// @return the window's answer.
-        [[nodiscard]] virtual bool maximized() const = 0;
-        /// @brief Forwards minimize.
-        virtual void minimize() const = 0;
-        /// @brief Forwards toggleMaximize.
-        virtual void toggleMaximize() const = 0;
-        /// @brief Forwards beginDrag.
-        /// @param[in] region  the dragged region.
-        virtual void beginDrag(ChromeRegion region) const = 0;
-        /// @brief Forwards setTitle.
-        /// @param[in] title  the title.
-        virtual void setTitle(std::string_view title) const = 0;
-    };
-
-    /// Forwards the calls to a window of type @p W.
-    /// @tparam W  the window type.
-    template<WindowControls W>
-    class Holder final : public Erased
-    {
-    public:
-        /// @brief Refers to a window.
-        /// @param[in,out] window  the window.
-        explicit Holder(W & window) :
-            _target(window)
-        {}
-
-        /// @brief Forwards customTitleBar.
-        /// @return the window's answer.
-        [[nodiscard]] bool customTitleBar() const override
-        {
-            return _target.get().customTitleBar();
-        }
-
-        /// @brief Forwards maximized.
-        /// @return the window's answer.
-        [[nodiscard]] bool maximized() const override
-        {
-            return _target.get().maximized();
-        }
-
-        /// @brief Forwards minimize.
-        void minimize() const override
-        {
-            _target.get().minimize();
-        }
-
-        /// @brief Forwards toggleMaximize.
-        void toggleMaximize() const override
-        {
-            _target.get().toggleMaximize();
-        }
-
-        /// @brief Forwards beginDrag.
-        /// @param[in] region  the dragged region.
-        void beginDrag(ChromeRegion region) const override
-        {
-            _target.get().beginDrag(region);
-        }
-
-        /// @brief Forwards setTitle.
-        /// @param[in] title  the title.
-        void setTitle(std::string_view title) const override
-        {
-            _target.get().setTitle(title);
-        }
-
-    private:
-        std::reference_wrapper<W> _target; ///< The window.
-    };
-
-    std::shared_ptr<const Erased> _window; ///< The type-erased window; shared by all copies.
+    WindowState _state;                   ///< The state at the start of the frame.
+    std::vector<WindowRequest> _requests; ///< Requests not yet carried out.
 };
 
-static_assert(WindowControls<WindowRef>, "the handle itself offers the window controls");
+static_assert(WindowControls<Window>, "layers use the window like any window that offers the controls");
+
+/// @brief Reads the state of a window.
+/// @tparam W  the window type.
+/// @param[in] window  the window.
+/// @return whether it draws its own title bar and whether it is maximised.
+template<WindowControls W>
+[[nodiscard]] WindowState stateOf(const W & window)
+{
+    return { .custom_title_bar = window.customTitleBar(), .maximized = window.maximized() };
+}
+
+/// @brief Carries out a request on a window.
+/// @tparam W  the window type.
+/// @param[in,out] window  the window.
+/// @param[in] request     the request.
+template<WindowControls W>
+void applyWindowRequest(W & window, const WindowRequest & request)
+{
+    if (std::holds_alternative<MinimizeWindow>(request))
+    {
+        window.minimize();
+        return;
+    }
+    if (std::holds_alternative<ToggleMaximizeWindow>(request))
+    {
+        window.toggleMaximize();
+        return;
+    }
+    if (const auto drag = core::alternative<BeginWindowDrag>(request))
+    {
+        window.beginDrag(drag->region);
+        return;
+    }
+    const auto & title = std::get<SetWindowTitle>(request);
+    window.setTitle(title.title);
+}
 
 } // namespace gfc::ui
