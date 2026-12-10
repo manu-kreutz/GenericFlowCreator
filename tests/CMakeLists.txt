@@ -109,6 +109,18 @@ gfc_add_test(
     LIBRARIES gfc::ui
 )
 
+# The editor layer runs in a headless Dear ImGui context, so it needs the GUI libraries but no window.
+if (GFC_BUILD_GUI)
+    gfc_add_test(
+        gfc_gui_unit_tests
+        SOURCES unit/gui/editor_layer_test.cpp
+        LIBRARIES gfc::gui_app gfc::io_json
+    )
+    target_compile_definitions(
+        gfc_gui_unit_tests PRIVATE GFC_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples"
+    )
+endif ()
+
 # --- CLI unit and system tests --------------------------------------------------------------------
 if (GFC_BUILD_CLI)
     gfc_add_test(
