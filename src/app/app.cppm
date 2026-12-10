@@ -9,8 +9,11 @@ import gfc.model;
 
 export namespace gfc::app {
 
-/// Largest file that is read, in bytes.
-inline constexpr std::uintmax_t MAX_FILE_SIZE = std::uintmax_t{ 16 } * 1024 * 1024;
+/// Bytes in a mebibyte (MiB).
+inline constexpr std::uintmax_t BYTES_PER_MEBIBYTE = std::uintmax_t{ 1024 } * 1024;
+
+/// Largest file that is read, in bytes: 16 MiB.
+inline constexpr std::uintmax_t MAX_FILE_SIZE = 16 * BYTES_PER_MEBIBYTE;
 
 /// What a document contains, according to its "format" member.
 enum class DocumentKind : std::uint8_t
@@ -43,28 +46,37 @@ struct Document
     }
 };
 
+/// @brief Builds an error that refers to a whole file.
+/// @param[in] path     the file.
+/// @param[in] message  what is wrong.
+/// @return the diagnostic.
+[[nodiscard]] core::Diagnostic fileError(const std::filesystem::path & path, std::string message)
+{
+    const core::Location location{ .source = path.string(), .pointer = {}, .column = std::nullopt };
+    return core::error(location, std::move(message));
+}
+
 /// @brief Reads a whole text file.
 /// @param[in] path  the file.
 /// @return its content, or a diagnostic if it cannot be read or exceeds MAX_FILE_SIZE.
 [[nodiscard]] std::expected<std::string, core::Diagnostic> readFile(const std::filesystem::path & path)
 {
-    const core::Location location{ .source = path.string(), .pointer = {}, .column = std::nullopt };
     std::error_code error;
     const std::uintmax_t size = std::filesystem::file_size(path, error);
     if (error)
     {
-        return std::unexpected{ core::error(location, std::format("cannot read file: {}", error.message())) };
+        return std::unexpected{ fileError(path, std::format("cannot read file: {}", error.message())) };
     }
     if (size > MAX_FILE_SIZE)
     {
-        return std::unexpected{ core::error(location, std::format("file is larger than {} bytes", MAX_FILE_SIZE)) };
+        return std::unexpected{ fileError(path, std::format("file is larger than {} bytes", MAX_FILE_SIZE)) };
     }
     std::ifstream file{ path, std::ios::binary };
     std::string content{ std::istreambuf_iterator<char>{ file }, std::istreambuf_iterator<char>{} };
     if (file.bad()) // GCOVR_EXCL_BR_LINE: I/O errors after a successful open cannot be provoked in tests
     {
         return std::unexpected{
-            core::error(location, "cannot read file")
+            fileError(path, "cannot read file")
         }; // GCOVR_EXCL_LINE: I/O errors after a successful open cannot be provoked in tests
     }
     return content;
@@ -79,20 +91,17 @@ struct Document
     const auto format = formats.forPath(path);
     if (!format.has_value())
     {
-        return std::unexpected{ core::error({ .source = path.string(), .pointer = {}, .column = std::nullopt },
-                                            "unsupported file extension") };
+        return std::unexpected{ fileError(path, "unsupported file extension") };
     }
-    return readFile(path)
-        .and_then(
-            [&](const std::string & text)
-            {
-                return format->parse(text, path.string());
-            })
-        .transform(
-            [&](data::Value content)
-            {
-                return Document{ .path = path, .content = std::move(content) };
-            });
+    const auto parse = [&](const std::string & text)
+    {
+        return format->parse(text, path.string());
+    };
+    const auto to_document = [&](data::Value content)
+    {
+        return Document{ .path = path, .content = std::move(content) };
+    };
+    return readFile(path).and_then(parse).transform(to_document);
 }
 
 /// @brief Writes a flow with the format matching the file extension.
@@ -104,20 +113,40 @@ struct Document
 [[nodiscard]] std::expected<void, core::Diagnostic>
     saveFlow(const std::filesystem::path & path, const model::Catalog & catalog, const model::Flow & flow, const data::FormatSet & formats)
 {
-    const core::Location location{ .source = path.string(), .pointer = {}, .column = std::nullopt };
     const auto format = formats.forPath(path);
     if (!format.has_value())
     {
-        return std::unexpected{ core::error(location, "unsupported file extension") };
+        return std::unexpected{ fileError(path, "unsupported file extension") };
     }
+    const data::Value document = model::encodeFlow(catalog, flow);
+    const std::string text = format->write(document);
     std::ofstream file{ path, std::ios::binary | std::ios::trunc };
-    file << format->write(model::encodeFlow(catalog, flow));
+    file << text;
     file.close();
     if (!file)
     {
-        return std::unexpected{ core::error(location, "cannot write file") };
+        return std::unexpected{ fileError(path, "cannot write file") };
     }
     return {};
+}
+
+/// @brief Lists the files with a supported extension below a directory.
+/// @param[in] directory  the directory, searched recursively.
+/// @param[in] formats    the supported formats.
+/// @return the files, sorted.
+[[nodiscard]] std::vector<std::filesystem::path> filesBelow(const std::filesystem::path & directory, const data::FormatSet & formats)
+{
+    std::error_code error;
+    std::vector<std::filesystem::path> found;
+    for (const auto & entry : std::filesystem::recursive_directory_iterator{ directory, error })
+    {
+        if (entry.is_regular_file() && formats.forPath(entry.path()).has_value())
+        {
+            found.push_back(entry.path());
+        }
+    }
+    std::ranges::sort(found);
+    return found;
 }
 
 /// @brief Expands files and directories (recursively) into the sorted list of files with a supported extension.
@@ -134,16 +163,7 @@ struct Document
         std::error_code error;
         if (std::filesystem::is_directory(path, error))
         {
-            std::vector<std::filesystem::path> found;
-            for (const auto & entry : std::filesystem::recursive_directory_iterator{ path, error })
-            {
-                if (entry.is_regular_file() && formats.forPath(entry.path()).has_value())
-                {
-                    found.push_back(entry.path());
-                }
-            }
-            std::ranges::sort(found);
-            files.insert(files.end(), found.begin(), found.end());
+            files.append_range(filesBelow(path, formats));
         }
         else if (std::filesystem::is_regular_file(path, error))
         {
@@ -151,8 +171,7 @@ struct Document
         }
         else
         {
-            diagnostics.push_back(
-                core::error({ .source = path.string(), .pointer = {}, .column = std::nullopt }, "no such file or directory"));
+            diagnostics.push_back(fileError(path, "no such file or directory"));
         }
     }
     return files;
@@ -167,6 +186,45 @@ struct Workspace
     std::size_t library_count{};                                      ///< Number of library documents found.
     std::size_t flow_count{};                                         ///< Number of flow documents found.
 };
+
+/// @brief Adds a library document to the workspace's catalog, or its errors to the diagnostics.
+/// @param[in,out] workspace  the workspace.
+/// @param[in] document       the library document.
+void addLibraryDocument(Workspace & workspace, const Document & document)
+{
+    ++workspace.library_count;
+    auto catalog = model::addLibrary(workspace.catalog, document.content, document.path.string());
+    if (!catalog.has_value())
+    {
+        std::ranges::move(catalog.error(), std::back_inserter(workspace.diagnostics));
+        return;
+    }
+    workspace.catalog = std::move(*catalog);
+}
+
+/// @brief Decodes a flow document against the workspace's catalog and adds the flow, or its errors.
+/// @param[in,out] workspace  the workspace.
+/// @param[in] document       the flow document.
+void addFlowDocument(Workspace & workspace, const Document & document)
+{
+    auto flow = model::decodeFlow(workspace.catalog, document.content, document.path.string());
+    if (!flow.has_value())
+    {
+        std::ranges::move(flow.error(), std::back_inserter(workspace.diagnostics));
+        return;
+    }
+    workspace.flows.emplace_back(document.path, std::move(*flow));
+}
+
+/// @brief Builds the error for a document of unknown kind.
+/// @param[in] document  the document.
+/// @return the diagnostic, located at its "format" member.
+[[nodiscard]] core::Diagnostic unknownKind(const Document & document)
+{
+    const core::Location location{ .source = document.path.string(), .pointer = "/format", .column = std::nullopt };
+    std::string message = std::format("not a GFC document: 'format' must be '{}' or '{}'", model::LIBRARY_FORMAT, model::FLOW_FORMAT);
+    return core::error(location, std::move(message));
+}
 
 /// @brief Loads libraries and flows from files and directories (CLI-002): all libraries first (in path
 /// order), then every flow against them. Documents of unknown kind are reported.
@@ -188,41 +246,20 @@ struct Workspace
         switch (document->kind()) // GCOVR_EXCL_BR_LINE: exhaustive switch over an enum class, out-of-range values cannot occur
         {
         case DocumentKind::LIBRARY:
-            {
-                ++workspace.library_count;
-                auto catalog = model::addLibrary(workspace.catalog, document->content, file.string());
-                if (catalog.has_value())
-                {
-                    workspace.catalog = std::move(*catalog);
-                }
-                else
-                {
-                    std::ranges::move(catalog.error(), std::back_inserter(workspace.diagnostics));
-                }
-                break;
-            }
+            addLibraryDocument(workspace, *document);
+            break;
         case DocumentKind::FLOW:
             ++workspace.flow_count;
             flows.push_back(std::move(*document));
             break;
         case DocumentKind::UNKNOWN:
-            workspace.diagnostics.push_back(
-                core::error({ .source = file.string(), .pointer = "/format", .column = std::nullopt },
-                            std::format("not a GFC document: 'format' must be '{}' or '{}'", model::LIBRARY_FORMAT, model::FLOW_FORMAT)));
+            workspace.diagnostics.push_back(unknownKind(*document));
             break;
         }
     }
     for (const Document & document : flows)
     {
-        auto flow = model::decodeFlow(workspace.catalog, document.content, document.path.string());
-        if (flow.has_value())
-        {
-            workspace.flows.emplace_back(document.path, std::move(*flow));
-        }
-        else
-        {
-            std::ranges::move(flow.error(), std::back_inserter(workspace.diagnostics));
-        }
+        addFlowDocument(workspace, document);
     }
     return workspace;
 }
