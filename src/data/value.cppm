@@ -118,7 +118,9 @@ core::OptionalRef<Value> Value::find(std::string_view key) const
 /// @return a short name of the type of @p value ("null", "boolean", "number", "string", "array", "object").
 [[nodiscard]] std::string_view typeName(const Value & value) noexcept
 {
-    static constexpr std::array<std::string_view, 6> NAMES{ "null", "boolean", "number", "string", "array", "object" };
+    // One name per alternative of Value::content, in the order of the alternatives.
+    constexpr std::size_t ALTERNATIVES = std::variant_size_v<decltype(Value::content)>;
+    static constexpr std::array<std::string_view, ALTERNATIVES> NAMES{ "null", "boolean", "number", "string", "array", "object" };
     return NAMES.at(value.content.index());
 }
 

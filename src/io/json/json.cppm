@@ -61,56 +61,90 @@ struct TooDeep : std::runtime_error
     std::unreachable();
 }
 
+/// @brief Converts a GFC document tree into an nlohmann document (defined below; ToJson recurses through it).
+/// @param[in] value  the document tree.
+/// @return the equivalent nlohmann document.
+[[nodiscard]] nlohmann::ordered_json toJson(const data::Value & value);
+
+/// Converts the alternatives of a document tree into nlohmann values: one overload per alternative of
+/// data::Value::content, called through std::visit.
+struct ToJson
+{
+    /// @brief Converts null.
+    /// @return the JSON null.
+    [[nodiscard]] nlohmann::ordered_json operator()(data::Null /*null*/) const
+    {
+        // NOLINTNEXTLINE(modernize-return-braced-init-list): braces would build an array holding null
+        return nlohmann::ordered_json(nlohmann::ordered_json::value_t::null);
+    }
+
+    /// @brief Converts a boolean.
+    /// @param[in] value  the boolean.
+    /// @return the JSON boolean.
+    [[nodiscard]] nlohmann::ordered_json operator()(bool value) const
+    {
+        return value;
+    }
+
+    /// @brief Converts a number; integral values are written without a fraction, so "count": 6 stays 6.
+    /// @param[in] value  the number.
+    /// @return a JSON integer if @p value is integral and exactly representable, otherwise a JSON float.
+    [[nodiscard]] nlohmann::ordered_json operator()(double value) const
+    {
+        // A double holds every integer up to 2^53 exactly; beyond that the conversion could change the value.
+        constexpr double MAX_EXACT = 9007199254740992.0; // 2^53
+        const bool integral = std::isfinite(value) && !std::islessgreater(std::trunc(value), value);
+        if (integral && std::abs(value) <= MAX_EXACT)
+        {
+            return static_cast<std::int64_t>(value);
+        }
+        return value;
+    }
+
+    /// @brief Converts a string.
+    /// @param[in] text  the string.
+    /// @return the JSON string.
+    [[nodiscard]] nlohmann::ordered_json operator()(const std::string & text) const
+    {
+        return text;
+    }
+
+    /// @brief Converts an array element by element.
+    /// @param[in] elements  the array.
+    /// @return the JSON array.
+    // NOLINTNEXTLINE(misc-no-recursion): recursion depth is bounded by the depth of the parsed or built tree
+    [[nodiscard]] nlohmann::ordered_json operator()(const data::Array & elements) const
+    {
+        nlohmann::ordered_json array = nlohmann::ordered_json::array();
+        for (const data::Value & element : elements)
+        {
+            array.push_back(toJson(element));
+        }
+        return array;
+    }
+
+    /// @brief Converts an object member by member, keeping their order.
+    /// @param[in] members  the object.
+    /// @return the JSON object.
+    // NOLINTNEXTLINE(misc-no-recursion): recursion depth is bounded by the depth of the parsed or built tree
+    [[nodiscard]] nlohmann::ordered_json operator()(const data::Object & members) const
+    {
+        nlohmann::ordered_json object = nlohmann::ordered_json::object();
+        for (const data::Member & member : members)
+        {
+            object.emplace(member.key, toJson(member.value));
+        }
+        return object;
+    }
+};
+
 /// @brief Converts a GFC document tree into an nlohmann document for writing.
 /// @param[in] value  the document tree.
 /// @return the equivalent nlohmann document; object members keep their order.
 // NOLINTNEXTLINE(misc-no-recursion): recursion depth is bounded by the depth of the parsed or built tree
 [[nodiscard]] nlohmann::ordered_json toJson(const data::Value & value)
 {
-    return std::visit(
-        [](const auto & content) -> nlohmann::ordered_json
-        {
-            using T = std::remove_cvref_t<decltype(content)>;
-            if constexpr (std::is_same_v<T, data::Null>)
-            {
-                // NOLINTNEXTLINE(modernize-return-braced-init-list): braces would build an array holding null
-                return nlohmann::ordered_json(nlohmann::ordered_json::value_t::null);
-            }
-            else if constexpr (std::is_same_v<T, double>)
-            {
-                // Integral values are written without fraction, so "count": 6 stays 6.
-                constexpr double MAX_EXACT = 9007199254740992.0; // 2^53
-                const bool integral = std::isfinite(content) && !std::islessgreater(std::trunc(content), content);
-                if (integral && std::abs(content) <= MAX_EXACT)
-                {
-                    return static_cast<std::int64_t>(content);
-                }
-                return content;
-            }
-            else if constexpr (std::is_same_v<T, data::Array>)
-            {
-                nlohmann::ordered_json array = nlohmann::ordered_json::array();
-                for (const data::Value & element : content)
-                {
-                    array.push_back(toJson(element));
-                }
-                return array;
-            }
-            else if constexpr (std::is_same_v<T, data::Object>)
-            {
-                nlohmann::ordered_json object = nlohmann::ordered_json::object();
-                for (const data::Member & member : content)
-                {
-                    object.emplace(member.key, toJson(member.value));
-                }
-                return object;
-            }
-            else
-            {
-                return content;
-            }
-        },
-        value.content);
+    return std::visit(ToJson{}, value.content);
 }
 
 } // namespace gfc::io::json::detail
@@ -153,28 +187,34 @@ public:
             return true;
         };
 
+        const core::Location document{ .source = std::string{ source }, .pointer = {}, .column = std::nullopt };
         try
         {
-            return detail::toValue(nlohmann::ordered_json::parse(text, limit_depth));
+            const auto parsed = nlohmann::ordered_json::parse(text, limit_depth);
+            return detail::toValue(parsed);
         }
         catch (const nlohmann::ordered_json::exception & exception)
         {
-            return std::unexpected{ core::error({ .source = std::string{ source }, .pointer = {}, .column = std::nullopt },
-                                                exception.what()) };
+            return std::unexpected{ core::error(document, exception.what()) };
         }
         catch (const detail::TooDeep &)
         {
-            return std::unexpected{ core::error({ .source = std::string{ source }, .pointer = {}, .column = std::nullopt },
-                                                std::format("document nests deeper than {} levels", MAX_DEPTH)) };
+            std::string message = std::format("document nests deeper than {} levels", MAX_DEPTH);
+            return std::unexpected{ core::error(document, std::move(message)) };
         }
     }
 
-    /// @brief Writes a document as JSON indented by 2 spaces. Invalid UTF-8 is replaced, never thrown.
+    /// @brief Writes a document as JSON indented by INDENT_WIDTH spaces. Invalid UTF-8 is replaced, never thrown.
     /// @param[in] value  the document tree.
     /// @return the JSON text, ending with a newline.
     [[nodiscard]] static std::string write(const data::Value & value)
     {
-        return detail::toJson(value).dump(2, ' ', false, nlohmann::ordered_json::error_handler_t::replace) + "\n";
+        constexpr int INDENT_WIDTH = 2;
+        constexpr char INDENT_CHARACTER = ' ';
+        constexpr bool ESCAPE_NON_ASCII = false; // files are UTF-8, so non-ASCII text is written as it is
+        constexpr auto INVALID_UTF8 = nlohmann::ordered_json::error_handler_t::replace;
+        const nlohmann::ordered_json document = detail::toJson(value);
+        return document.dump(INDENT_WIDTH, INDENT_CHARACTER, ESCAPE_NON_ASCII, INVALID_UTF8) + "\n";
     }
 };
 
