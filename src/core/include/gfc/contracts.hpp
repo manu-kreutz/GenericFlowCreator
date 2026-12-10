@@ -19,6 +19,20 @@
 ///
 /// @note Functions with preconditions must not be `noexcept` (narrow contract), otherwise a throwing
 ///       violation handler (as used in the tests, TST-005) terminates the program.
+///
+/// @warning GCC 16.2 drops `pre` and `post` of templated functions (function templates, member templates,
+///          members of class templates) that a module exports, when an importing translation unit
+///          instantiates them; `contract_assert` in the body is still checked. In templates exported from
+///          modules, check preconditions with GFC_ASSERT at the start of the body and postconditions with
+///          GFC_ASSERT before each return, and keep `@pre`/`@post` in the documentation:
+/// @code
+/// template<std::regular T>
+/// const T & History<T>::undo()
+/// {
+///     GFC_ASSERT(canUndo()); // precondition; GFC_PRE is not checked in templates (see above)
+///     ...
+/// }
+/// @endcode
 
 #if defined(__cpp_contracts)
 /// @brief Precondition of a function: `pre(...)`.

@@ -1,6 +1,6 @@
 /// @file
 /// @brief Text helpers on string views: number parsing (the only place where `std::from_chars` pointers
-/// are used, LNG-010) and UTF-8 validation.
+/// are used, LNG-011) and UTF-8 validation.
 export module gfc.core:text;
 
 import std;
@@ -117,6 +117,7 @@ export namespace gfc::core {
 /// @brief A number read from the start of a text.
 /// @tparam T  the arithmetic type.
 template<typename T>
+    requires std::is_arithmetic_v<T>
 struct NumberPrefix
 {
     T value{};            ///< The number.

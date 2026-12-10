@@ -4,7 +4,7 @@ import std;
 
 export namespace gfc::core {
 
-/// Severity of a diagnostic.
+/// Severity of a diagnostic, declared in rank order: a later severity is more serious (LNG-016).
 enum class Severity : std::uint8_t
 {
     INFO,
@@ -42,17 +42,20 @@ struct Location
     /// @return this location extended by one JSON pointer segment (with `~` and `/` escaped).
     [[nodiscard]] Location child(std::string_view key) const
     {
+        // RFC 6901, section 3: '~' is written as "~0" and '/' as "~1" inside a reference token.
+        constexpr std::string_view ESCAPED_TILDE = "~0";
+        constexpr std::string_view ESCAPED_SLASH = "~1";
         std::string escaped;
         escaped.reserve(key.size());
         for (const char character : key)
         {
             if (character == '~')
             {
-                escaped += "~0";
+                escaped += ESCAPED_TILDE;
             }
             else if (character == '/')
             {
-                escaped += "~1";
+                escaped += ESCAPED_SLASH;
             }
             else
             {

@@ -12,7 +12,9 @@ export namespace gfc::core {
 /// @code
 /// using NodeId = StrongType<std::uint64_t, struct NodeIdTag>;
 /// @endcode
-template<typename T, typename Tag>
+/// @tparam T    the wrapped type, a regular value type.
+/// @tparam Tag  any type that makes the strong type distinct, usually an incomplete struct declared in place.
+template<std::regular T, typename Tag>
 class StrongType
 {
 public:

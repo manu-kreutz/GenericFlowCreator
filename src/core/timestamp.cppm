@@ -16,7 +16,8 @@ export namespace gfc::core {
 /// @return the current UTC time as `YYYY_MM_DD_HH-MM-SS`.
 [[nodiscard]] std::string currentFileTimestamp()
 {
-    return formatFileTimestamp(std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
+    const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+    return formatFileTimestamp(now);
 }
 
 } // namespace gfc::core
