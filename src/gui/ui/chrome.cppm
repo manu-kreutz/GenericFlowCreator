@@ -74,7 +74,7 @@ struct Edges
 /// @param[in] border       the width of the resize border.
 /// @return a border or corner region, or CLIENT inside the border.
 /// @pre @p border is not negative.
-[[nodiscard]] constexpr ChromeRegion borderRegion(Vec2 window_size, Vec2 cursor, float border) GFC_PRE(border >= 0.0F)
+[[nodiscard]] ChromeRegion borderRegion(Vec2 window_size, Vec2 cursor, float border) GFC_PRE(border >= 0.0F)
 {
     using enum ChromeRegion;
     // Bands along one axis, used as indices into GRID.
@@ -121,7 +121,7 @@ struct ChromeQuery
 /// @param[in] metrics  the chrome sizes.
 /// @return the region under the cursor; CLIENT outside the window.
 /// @pre the window size is not negative.
-[[nodiscard]] constexpr ChromeRegion hitTest(const ChromeQuery & query, const ChromeMetrics & metrics)
+[[nodiscard]] ChromeRegion hitTest(const ChromeQuery & query, const ChromeMetrics & metrics)
     GFC_PRE(query.window_size.x >= 0.0F && query.window_size.y >= 0.0F)
 {
     if (!Rect::fromSize({}, query.window_size).contains(query.cursor))
@@ -144,7 +144,7 @@ struct ChromeQuery
 /// @param[in] delta     the cursor movement since the drag began, in screen coordinates.
 /// @param[in] min_size  the smallest allowed window size; must fit into @p start.
 /// @return the new window rectangle: @p start for CLIENT, moved for CAPTION, resized otherwise.
-[[nodiscard]] constexpr Rect dragWindow(const Rect & start, const ChromeRegion region, const Vec2 delta, const Vec2 min_size)
+[[nodiscard]] Rect dragWindow(const Rect & start, const ChromeRegion region, const Vec2 delta, const Vec2 min_size)
     GFC_PRE(min_size.x <= start.width() && min_size.y <= start.height())
         GFC_POST(result : region == ChromeRegion::CLIENT || region == ChromeRegion::CAPTION
                  || (result.width() >= min_size.x && result.height() >= min_size.y))
