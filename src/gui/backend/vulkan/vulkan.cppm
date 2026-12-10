@@ -89,9 +89,9 @@ public:
     }
 
     Renderer(const Renderer &) = delete ("the renderer owns GPU objects");
-    Renderer(Renderer &&) = delete ("the UI backend refers to the renderer, so it never moves");
+    Renderer(Renderer &&) = delete ("the UI backend refers to the renderer and needs a fixed address");
     Renderer & operator=(const Renderer &) = delete ("the renderer owns GPU objects");
-    Renderer & operator=(Renderer &&) = delete ("the UI backend refers to the renderer, so it never moves");
+    Renderer & operator=(Renderer &&) = delete ("the UI backend refers to the renderer and needs a fixed address");
 
     /// @brief Waits until the GPU is idle, then releases everything (in reverse member order).
     ~Renderer()

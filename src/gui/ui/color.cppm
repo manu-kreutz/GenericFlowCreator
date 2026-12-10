@@ -2,7 +2,7 @@ module;
 
 #include "gfc/contracts.hpp"
 
-/// Colours, written as hex literals that are checked at compile time (LNG-001).
+// Colours, written as hex literals that are checked at compile time (LNG-001).
 export module gfc.ui:color;
 
 import std;

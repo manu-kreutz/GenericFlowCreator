@@ -2,8 +2,8 @@ module;
 
 #include "gfc/contracts.hpp"
 
-/// Paints the node editor into a backend-neutral draw list: grid, links, nodes and the selection box, in
-/// the style of the README hero images (GUI-002, GUI-003).
+// Paints the node editor into a backend-neutral draw list: grid, links, nodes and the selection box, in
+// the style of the README hero images (GUI-002, GUI-003).
 export module gfc.editor:painter;
 
 import std;

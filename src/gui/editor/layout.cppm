@@ -2,8 +2,8 @@ module;
 
 #include "gfc/contracts.hpp"
 
-/// Node positions: an automatic layered layout, and reading/writing positions in the flow's `layout`
-/// member. The layout member comes from user files, so reading it accepts anything (GUI-006).
+// Node positions: an automatic layered layout, and reading/writing positions in the flow's `layout`
+// member. The layout member comes from user files, so reading it accepts anything (GUI-006).
 export module gfc.editor:layout;
 
 import std;

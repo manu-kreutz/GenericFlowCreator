@@ -2,9 +2,9 @@ module;
 
 #include "gfc/contracts.hpp"
 
-/// The open document of the editor: the loaded libraries and flows, the active flow with its evaluation,
-/// node views, positions, selection and undo history. Uses the same services as the CLI (gfc.app), so
-/// every rule is identical in both front-ends.
+// The open document of the editor: the loaded libraries and flows, the active flow with its evaluation,
+// node views, positions, selection and undo history. Uses the same services as the CLI (gfc.app), so
+// every rule is identical in both front-ends.
 export module gfc.editor:document;
 
 import std;

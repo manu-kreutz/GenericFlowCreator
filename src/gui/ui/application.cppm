@@ -2,7 +2,7 @@ module;
 
 #include "gfc/contracts.hpp"
 
-/// The application: owns the layer stack and runs the main loop on a backend chosen at compile time.
+// The application: owns the layer stack and runs the main loop on a backend chosen at compile time.
 export module gfc.ui:application;
 
 import std;
@@ -34,9 +34,9 @@ public:
     }
 
     Application(const Application &) = delete ("the application owns its layers");
-    Application(Application &&) = delete ("the application refers to its backend and is never moved");
+    Application(Application &&) = delete ("attached layers belong to this application");
     Application & operator=(const Application &) = delete ("the application owns its layers");
-    Application & operator=(Application &&) = delete ("the application refers to its backend and is never moved");
+    Application & operator=(Application &&) = delete ("attached layers belong to this application");
 
     /// @brief Detaches and destroys all layers, the top one first.
     ~Application()

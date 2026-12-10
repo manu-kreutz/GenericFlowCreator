@@ -1,6 +1,6 @@
-/// The editor's pointer interaction as a state machine: select, drag nodes, box-select, pan and zoom.
-/// The UI backend translates its input into a PointerInput once per frame; everything else happens here,
-/// so the behaviour is the same with every UI library and is unit-tested.
+// The editor's pointer interaction as a state machine: select, drag nodes, box-select, pan and zoom.
+// The UI backend translates its input into a PointerInput once per frame; everything else happens here,
+// so the behaviour is the same with every UI library and is unit-tested.
 export module gfc.editor:interaction;
 
 import std;

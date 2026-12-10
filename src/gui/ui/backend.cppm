@@ -1,7 +1,7 @@
-/// What a backend must offer, as concepts (ARC-004, ARC-005). A backend is chosen at compile time by
-/// the composition root (main.cpp); the concepts check it there, with no virtual call per frame or per
-/// draw command. Platform (window, input), renderer (GPU) and UI toolkit are separate parts, so each
-/// one can be replaced on its own.
+// What a backend must offer, as concepts (ARC-004, ARC-005). A backend is chosen at compile time by
+// the composition root (main.cpp); the concepts check it there, with no virtual call per frame or per
+// draw command. Platform (window, input), renderer (GPU) and UI toolkit are separate parts, so each
+// one can be replaced on its own.
 export module gfc.ui:backend;
 
 import std;

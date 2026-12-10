@@ -2,7 +2,7 @@ module;
 
 #include "gfc/contracts.hpp"
 
-/// The ordered set of layers: normal layers below, overlays (e.g. tool windows, notifications) on top.
+// The ordered set of layers: normal layers below, overlays (e.g. tool windows, notifications) on top.
 export module gfc.ui:layer_stack;
 
 import std;

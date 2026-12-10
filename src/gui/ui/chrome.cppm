@@ -2,8 +2,8 @@ module;
 
 #include "gfc/contracts.hpp"
 
-/// Window chrome of a window with a custom title bar (GUI-002): which part of the window the cursor is
-/// over, and how a move or resize changes the window. Pure geometry, shared by every platform backend.
+// Window chrome of a window with a custom title bar (GUI-002): which part of the window the cursor is
+// over, and how a move or resize changes the window. Pure geometry, shared by every platform backend.
 export module gfc.ui:chrome;
 
 import std;

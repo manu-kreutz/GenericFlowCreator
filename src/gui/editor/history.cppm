@@ -2,7 +2,7 @@ module;
 
 #include "gfc/contracts.hpp"
 
-/// Undo and redo for value types: a flow is a value, so the history is simply a list of flows.
+// Undo and redo for value types: a flow is a value, so the history is simply a list of flows.
 export module gfc.editor:history;
 
 import std;
