@@ -3,16 +3,67 @@
 
 import std;
 import gfc.core;
+import gfc.data;
+import gfc.gui.app;
+import gfc.io.json;
+import gfc.ui;
+import gfc.ui.glfw;
+import gfc.ui.imgui;
+import gfc.ui.vulkan;
 
-/// @brief Entry point of the GUI (placeholder until the GUI is implemented).
+namespace {
+
+/// @brief The paths given on the command line (everything after the program name).
+/// @param[in] arguments  the command line arguments.
+/// @return the paths to open; untrusted input (GUI-006).
+[[nodiscard]] std::vector<std::filesystem::path> pathsOf(std::span<char *> arguments)
+{
+    const auto to_path = [](const char * argument)
+    {
+        return std::filesystem::path{ argument };
+    };
+    return arguments | std::views::drop(1) | std::views::transform(to_path) | std::ranges::to<std::vector>();
+}
+
+/// @brief Builds the backends, pushes the editor layer and runs the main loop until the window closes.
+/// @param[in] paths  files and folders to open at the start.
+void runGui(std::vector<std::filesystem::path> paths)
+{
+    namespace ui = gfc::ui;
+    const ui::glfw::Library library;
+    ui::glfw::Platform platform{ ui::glfw::WindowSpec{} };
+    const std::vector<const char *> extensions = ui::glfw::Platform::vulkanExtensions();
+    const auto create_surface = [&platform](auto instance)
+    {
+        return platform.createSurface(instance);
+    };
+    const ui::vulkan::RendererSpec renderer_spec{};
+    ui::vulkan::Renderer renderer{ extensions, create_surface, platform.framebufferSize(), renderer_spec };
+    ui::imgui::GlfwVulkanBackend backend{ platform, renderer, ui::imgui::BackendSpec{} };
+    gfc::log::info("GUI backend: {}", backend.description());
+
+    ui::Application application{ backend };
+    gfc::data::FormatSet formats{ { gfc::io::json::format() } };
+    // The custom title bar is as tall as the chrome metrics say, in pixels of the current display scale.
+    const float caption_height = backend.chrome().caption_height * backend.scale();
+    application.emplaceLayer<gfc::gui::EditorLayer>(std::move(formats), std::move(paths), caption_height);
+    application.run(backend);
+}
+
+} // namespace
+
+/// @brief Entry point and composition root of the GUI: backends and file formats are chosen here (ARC-008).
+/// @param[in] argc  number of command line arguments, including the program name.
+/// @param[in] argv  the command line arguments: files and folders to open.
 /// @return the process exit code.
-int main()
+int main(int argc, char * argv[])
 {
     try
     {
         namespace build_info = gfc::core::build_info;
         gfc::log::info("{} {} started", build_info::PROJECT_NAME, build_info::VERSION);
-        std::println("{} {} - the GUI is not implemented yet.", build_info::PROJECT_NAME, build_info::VERSION);
+        const std::span arguments{ argv, static_cast<std::size_t>(argc) };
+        runGui(pathsOf(arguments));
         gfc::log::info("{} stopped", build_info::PROJECT_NAME);
         return EXIT_SUCCESS;
     }
