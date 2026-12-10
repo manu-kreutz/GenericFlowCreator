@@ -24,7 +24,7 @@ struct Color
     /// @param[in] opacity  the new opacity from 0 (transparent) to 1 (opaque); clamped.
     /// @return the colour with the new alpha.
     /// @pre @p opacity is a number (not NaN).
-    [[nodiscard]] constexpr Color withAlpha(float opacity) const GFC_PRE(!std::isnan(opacity))
+    [[nodiscard]] Color withAlpha(float opacity) const GFC_PRE(!std::isnan(opacity))
     {
         const float clamped = std::clamp(opacity, 0.0F, 1.0F);
         // Opacity in [0, 1] to an 8-bit channel: a = round(opacity · CHANNEL_MAX).
@@ -52,7 +52,7 @@ struct Color
 /// @param[in] t     the mix ratio; clamped to [0, 1].
 /// @return the mixed colour.
 /// @pre @p t is a number (not NaN).
-[[nodiscard]] constexpr Color mix(Color from, Color to, float t) GFC_PRE(!std::isnan(t))
+[[nodiscard]] Color mix(Color from, Color to, float t) GFC_PRE(!std::isnan(t))
 {
     const float clamped = std::clamp(t, 0.0F, 1.0F);
     // Linear interpolation of each 8-bit channel, rounded: c = round(c_from + (c_to − c_from) · t).

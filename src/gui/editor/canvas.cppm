@@ -76,7 +76,7 @@ public:
     /// @brief Moves the view.
     /// @param[in] delta  the movement in view pixels.
     /// @pre @p delta is finite.
-    constexpr void pan(ui::Vec2 delta) GFC_PRE(ui::isFinite(delta)) GFC_POST(valid())
+    void pan(ui::Vec2 delta) GFC_PRE(ui::isFinite(delta)) GFC_POST(valid())
     {
         _offset += delta;
     }
@@ -120,7 +120,7 @@ public:
     /// @param[in] point      the canvas point.
     /// @param[in] view_size  the size of the view.
     /// @pre @p point and @p view_size are finite.
-    constexpr void centerOn(ui::Vec2 point, ui::Vec2 view_size) GFC_PRE(ui::isFinite(point) && ui::isFinite(view_size)) GFC_POST(valid())
+    void centerOn(ui::Vec2 point, ui::Vec2 view_size) GFC_PRE(ui::isFinite(point) && ui::isFinite(view_size)) GFC_POST(valid())
     {
         // The point must map to the view centre:
         //   view_size / 2 = point · zoom + offset  ⇒  offset = view_size / 2 − point · zoom

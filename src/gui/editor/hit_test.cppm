@@ -33,7 +33,7 @@ export namespace gfc::editor {
 /// @param[in] t       the curve parameter in [0, 1].
 /// @return the point at @p t.
 /// @pre 0 ≤ @p t ≤ 1.
-[[nodiscard]] constexpr ui::Vec2 bezierPoint(const ui::Bezier & points, float t) GFC_PRE(t >= 0.0F && t <= 1.0F)
+[[nodiscard]] ui::Vec2 bezierPoint(const ui::Bezier & points, float t) GFC_PRE(t >= 0.0F && t <= 1.0F)
 {
     // Bernstein form of a cubic Bézier curve, with u = 1 − t:
     //   B(t) = u³·P₀ + 3u²t·P₁ + 3ut²·P₂ + t³·P₃

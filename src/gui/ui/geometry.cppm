@@ -43,7 +43,7 @@ struct Vec2
     /// @param[in] divisor  the divisor.
     /// @return both components divided by @p divisor.
     /// @pre @p divisor is neither zero nor NaN.
-    [[nodiscard]] constexpr Vec2 operator/(float divisor) const GFC_PRE(divisor < 0.0F || divisor > 0.0F)
+    [[nodiscard]] Vec2 operator/(float divisor) const GFC_PRE(divisor < 0.0F || divisor > 0.0F)
     {
         return { .x = x / divisor, .y = y / divisor };
     }
@@ -108,7 +108,7 @@ struct Rect
     /// @param[in] size      the width and height.
     /// @return the rectangle.
     /// @pre the size is not negative (and not NaN), so that min is the top-left corner.
-    [[nodiscard]] static constexpr Rect fromSize(Vec2 position, Vec2 size) GFC_PRE(size.x >= 0.0F && size.y >= 0.0F)
+    [[nodiscard]] static Rect fromSize(Vec2 position, Vec2 size) GFC_PRE(size.x >= 0.0F && size.y >= 0.0F)
     {
         return { .min = position, .max = position + size };
     }
