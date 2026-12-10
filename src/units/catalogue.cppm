@@ -20,7 +20,7 @@ namespace mp = mp_units;
 /// @tparam Base   the mp-units dimension type of @p base.
 /// @param[in] base  an mp-units base dimension, e.g. `mp::isq::dim_length`.
 /// @return the mp-units dimension `base^E`.
-template<int E, typename Base>
+template<int E, mp::Dimension Base>
 consteval auto dimensionPower(Base base)
 {
     if constexpr (E == 0)
@@ -66,7 +66,7 @@ inline constexpr auto MP_DIMENSION =
 /// @tparam N   exponent of amount of substance.
 /// @tparam J   exponent of luminous intensity.
 /// @return the runtime dimension with these exponents; compilation fails if mp-units disagrees.
-template<auto QS, int L, int M, int T, int I, int TH = 0, int N = 0, int J = 0>
+template<mp::QuantitySpec auto QS, int L, int M, int T, int I, int TH = 0, int N = 0, int J = 0>
 consteval Dimension checkedDimension()
 {
     static_assert(QS.dimension == MP_DIMENSION<L, M, T, I, TH, N, J>, "catalogue dimension disagrees with mp-units");
@@ -79,7 +79,7 @@ consteval Dimension checkedDimension()
 /// @tparam UNIT     the unit to convert from, e.g. `mp::si::kilo<mp::si::watt>`.
 /// @tparam SI_UNIT  the coherent SI unit of @p QS, e.g. `mp::si::watt`.
 /// @return the value of one @p UNIT expressed in @p SI_UNIT, e.g. 1000 for kW.
-template<auto QS, auto UNIT, auto SI_UNIT>
+template<mp::QuantitySpec auto QS, mp::Unit auto UNIT, mp::Unit auto SI_UNIT>
 consteval double checkedFactor()
 {
     return mp::delta<QS[UNIT]>(1.0).numerical_value_in(SI_UNIT);
