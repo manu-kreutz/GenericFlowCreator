@@ -16,10 +16,14 @@ using gfc::ui::LayerId;
 using gfc::ui::LayerStack;
 using gfc::ui::ThemeKind;
 using gfc::ui::Timestep;
-using gfc::ui::WindowRef;
+using gfc::ui::Window;
+using gfc::ui::WindowState;
 
 /// The hook calls of all layers of a test, in order, e.g. "base:ui".
 using Journal = std::vector<std::string>;
+
+/// A journal shared by a test and its layers; the test reads it after the layers are destroyed.
+using SharedJournal = std::shared_ptr<Journal>;
 
 /// A window that records the calls it receives.
 struct FakeWindow
@@ -78,11 +82,11 @@ class RecordingLayer
 public:
     /// @brief Creates the layer.
     /// @param[in]     name     its name, used as prefix in the journal.
-    /// @param[in,out] journal  the journal; must outlive the layer.
+    /// @param[in]     journal  the journal, shared with the test.
     /// @param[in]     handles  whether onEvent reports events as handled.
-    RecordingLayer(std::string name, Journal & journal, bool handles = false) :
+    RecordingLayer(std::string name, SharedJournal journal, bool handles = false) :
         _name(std::move(name)),
-        _journal(journal),
+        _journal(std::move(journal)),
         _handles(handles)
     {}
 
@@ -135,12 +139,12 @@ private:
     /// @param[in] hook  the called hook.
     void record(std::string_view hook)
     {
-        _journal.get().push_back(std::format("{}:{}", _name, hook));
+        _journal->push_back(std::format("{}:{}", _name, hook));
     }
 
-    std::string _name;                        ///< Name and journal prefix.
-    std::reference_wrapper<Journal> _journal; ///< The journal.
-    bool _handles;                            ///< Result of onEvent.
+    std::string _name;      ///< Name and journal prefix.
+    SharedJournal _journal; ///< The journal.
+    bool _handles;          ///< Result of onEvent.
 };
 
 static_assert(gfc::ui::Layer<RecordingLayer>);
@@ -242,38 +246,54 @@ private:
 
 static_assert(gfc::ui::Backend<FakeBackend>);
 
-// --- WindowRef ------------------------------------------------------------------------------------
+// --- Window ---------------------------------------------------------------------------------------
 
-TEST(WindowRef, ForwardsAllCallsToTheWindow)
+TEST(Window, RecordsRequestsInOrderUntilTheyAreTaken)
 {
-    FakeWindow window;
-    WindowRef handle{ window };
-    handle.minimize();
-    handle.toggleMaximize();
-    handle.beginDrag(ChromeRegion::CAPTION);
-    handle.setTitle("flow");
-    EXPECT_TRUE(handle.customTitleBar());
-    EXPECT_TRUE(handle.maximized());
-    EXPECT_EQ(window.minimized, 1);
-    EXPECT_EQ(window.drags, std::vector{ ChromeRegion::CAPTION });
-    EXPECT_EQ(window.title, "flow");
+    Window window{ WindowState{ .custom_title_bar = true, .maximized = false } };
+    window.minimize();
+    window.toggleMaximize();
+    window.beginDrag(ChromeRegion::CAPTION);
+    window.setTitle("flow");
+    const std::vector<gfc::ui::WindowRequest> expected{
+        gfc::ui::MinimizeWindow{},
+        gfc::ui::ToggleMaximizeWindow{},
+        gfc::ui::BeginWindowDrag{ .region = ChromeRegion::CAPTION },
+        gfc::ui::SetWindowTitle{ .title = "flow" },
+    };
+    EXPECT_EQ(window.takeRequests(), expected);
+    EXPECT_TRUE(window.takeRequests().empty()) << "taken requests are gone";
 }
 
-TEST(WindowRef, CopiesReferToTheSameWindow)
+TEST(Window, ReportsTheObservedState)
+{
+    Window window{ WindowState{ .custom_title_bar = true, .maximized = false } };
+    EXPECT_TRUE(window.customTitleBar());
+    EXPECT_FALSE(window.maximized());
+    window.observe(WindowState{ .custom_title_bar = false, .maximized = true });
+    EXPECT_FALSE(window.customTitleBar());
+    EXPECT_TRUE(window.maximized());
+}
+
+TEST(Window, AppliesEveryRequestToARealWindow)
 {
     FakeWindow window;
-    const WindowRef first{ window };
-    WindowRef copy = first;
-    copy.toggleMaximize();
-    EXPECT_TRUE(first.maximized());
+    gfc::ui::applyWindowRequest(window, gfc::ui::MinimizeWindow{});
+    gfc::ui::applyWindowRequest(window, gfc::ui::ToggleMaximizeWindow{});
+    gfc::ui::applyWindowRequest(window, gfc::ui::BeginWindowDrag{ .region = ChromeRegion::CAPTION });
+    gfc::ui::applyWindowRequest(window, gfc::ui::SetWindowTitle{ .title = "flow" });
+    EXPECT_EQ(window.minimized, 1);
+    EXPECT_TRUE(window.maximized());
+    EXPECT_EQ(window.drags, std::vector{ ChromeRegion::CAPTION });
+    EXPECT_EQ(window.title, "flow");
+    EXPECT_EQ(gfc::ui::stateOf(window), (WindowState{ .custom_title_bar = true, .maximized = true }));
 }
 
 // --- AppContext and FrameTimer --------------------------------------------------------------------
 
 TEST(AppContext, AppliesAThemeSwitchOnlyWhenTaken)
 {
-    FakeWindow window;
-    AppContext context{ WindowRef{ window }, ThemeKind::DARK };
+    AppContext context{ WindowState{}, ThemeKind::DARK };
     EXPECT_FALSE(context.takeThemeChange().has_value());
     context.setTheme(ThemeKind::LIGHT);
     EXPECT_EQ(context.theme(), ThemeKind::LIGHT) << "the requested theme is reported at once";
@@ -284,8 +304,7 @@ TEST(AppContext, AppliesAThemeSwitchOnlyWhenTaken)
 
 TEST(AppContext, RemembersACloseRequest)
 {
-    FakeWindow window;
-    AppContext context{ WindowRef{ window }, ThemeKind::DARK };
+    AppContext context{ WindowState{}, ThemeKind::DARK };
     EXPECT_FALSE(context.closeRequested());
     context.requestClose();
     EXPECT_TRUE(context.closeRequested());
@@ -308,8 +327,7 @@ TEST(FrameTimer, StartsWithTheFirstFrameAndSmoothsTheNext)
 
 TEST(AnyLayer, CallsOnlyTheHooksTheLayerOffers)
 {
-    FakeWindow window;
-    AppContext context{ WindowRef{ window }, ThemeKind::DARK };
+    AppContext context{ WindowState{}, ThemeKind::DARK };
     AnyLayer layer{ UiOnlyLayer{} };
     layer.attach(context);
     layer.update(Timestep{ 0.1F });
@@ -322,7 +340,7 @@ TEST(AnyLayer, CallsOnlyTheHooksTheLayerOffers)
 
 TEST(AnyLayer, KnowsTheTypeOfItsLayer)
 {
-    Journal journal;
+    const auto journal = std::make_shared<Journal>();
     AnyLayer layer{ std::in_place_type<RecordingLayer>, "a", journal };
     EXPECT_TRUE(layer.holds<RecordingLayer>());
     EXPECT_FALSE(layer.holds<UiOnlyLayer>());
@@ -347,18 +365,16 @@ TEST(AnyLayer, KeepsTheLayerInPlaceWhenMoved)
 /// @return the names in drawing order.
 std::vector<std::string> names(LayerStack & stack)
 {
-    return stack.bottomUp()
-           | std::views::transform(
-               [](const AnyLayer & layer)
-               {
-                   return std::string{ layer.name() };
-               })
-           | std::ranges::to<std::vector>();
+    const auto name_of = [](const AnyLayer & layer)
+    {
+        return std::string{ layer.name() };
+    };
+    return stack.bottomUp() | std::views::transform(name_of) | std::ranges::to<std::vector>();
 }
 
 TEST(LayerStack, KeepsOverlaysAboveLayers)
 {
-    Journal journal;
+    const auto journal = std::make_shared<Journal>();
     LayerStack stack;
     static_cast<void>(stack.pushOverlay(AnyLayer{ std::in_place_type<RecordingLayer>, "overlay", journal }));
     static_cast<void>(stack.pushLayer(AnyLayer{ std::in_place_type<RecordingLayer>, "first", journal }));
@@ -370,20 +386,19 @@ TEST(LayerStack, KeepsOverlaysAboveLayers)
 
 TEST(LayerStack, DispatchesFromTheTopUntilALayerHandles)
 {
-    Journal journal;
-    FakeWindow window;
-    AppContext context{ WindowRef{ window }, ThemeKind::DARK };
+    const auto journal = std::make_shared<Journal>();
+    AppContext context{ WindowState{}, ThemeKind::DARK };
     LayerStack stack;
     static_cast<void>(stack.pushLayer(AnyLayer{ std::in_place_type<RecordingLayer>, "bottom", journal }));
     static_cast<void>(stack.pushLayer(AnyLayer{ std::in_place_type<RecordingLayer>, "handler", journal, true }));
     static_cast<void>(stack.pushOverlay(AnyLayer{ std::in_place_type<RecordingLayer>, "top", journal }));
     EXPECT_TRUE(stack.dispatch(gfc::ui::WindowFocusChanged{}, context));
-    EXPECT_EQ(journal, (Journal{ "top:event", "handler:event" }));
+    EXPECT_EQ(*journal, (Journal{ "top:event", "handler:event" }));
 }
 
 TEST(LayerStack, RemovesLayersByIdAndNeverReusesIds)
 {
-    Journal journal;
+    const auto journal = std::make_shared<Journal>();
     LayerStack stack;
     const LayerId layer = stack.pushLayer(AnyLayer{ std::in_place_type<RecordingLayer>, "layer", journal });
     const LayerId overlay = stack.pushOverlay(AnyLayer{ std::in_place_type<RecordingLayer>, "overlay", journal });
@@ -401,7 +416,7 @@ TEST(LayerStack, RemovesLayersByIdAndNeverReusesIds)
 
 TEST(LayerStack, PopsFromTheTop)
 {
-    Journal journal;
+    const auto journal = std::make_shared<Journal>();
     LayerStack stack;
     static_cast<void>(stack.pushLayer(AnyLayer{ std::in_place_type<RecordingLayer>, "layer", journal }));
     static_cast<void>(stack.pushOverlay(AnyLayer{ std::in_place_type<RecordingLayer>, "overlay", journal }));
@@ -425,16 +440,16 @@ TEST(LayerStack, RejectsAnEmptyLayer)
 
 TEST(Application, AttachesUpdatesAndDrawsLayersBottomUp)
 {
-    Journal journal;
+    const auto journal = std::make_shared<Journal>();
     FakeBackend backend;
     {
         Application application{ backend };
         static_cast<void>(application.emplaceOverlay<RecordingLayer>("top", journal));
         static_cast<void>(application.emplaceLayer<RecordingLayer>("base", journal));
-        EXPECT_TRUE(application.frame());
+        EXPECT_TRUE(application.frame(backend));
     }
     const Journal expected{ "top:attach", "base:attach", "base:update", "top:update", "base:ui", "top:ui", "top:detach", "base:detach" };
-    EXPECT_EQ(journal, expected);
+    EXPECT_EQ(*journal, expected);
     EXPECT_EQ(backend.frames, 1);
 }
 
@@ -455,17 +470,17 @@ TEST(Application, EndsOnAnUnhandledCloseRequest)
     Application application{ backend };
     static_cast<void>(application.emplaceLayer<UiOnlyLayer>());
     backend.events.emplace_back(gfc::ui::WindowCloseRequested{});
-    EXPECT_FALSE(application.frame());
+    EXPECT_FALSE(application.frame(backend));
 }
 
 TEST(Application, KeepsRunningWhenALayerHandlesTheCloseRequest)
 {
-    Journal journal;
+    const auto journal = std::make_shared<Journal>();
     FakeBackend backend;
     Application application{ backend };
     static_cast<void>(application.emplaceLayer<RecordingLayer>("guard", journal, true));
     backend.events.emplace_back(gfc::ui::WindowCloseRequested{});
-    EXPECT_TRUE(application.frame());
+    EXPECT_TRUE(application.frame(backend));
 }
 
 TEST(Application, SkipsDrawingWhileTheWindowCannotBeDrawn)
@@ -474,7 +489,7 @@ TEST(Application, SkipsDrawingWhileTheWindowCannotBeDrawn)
     Application application{ backend };
     const UiOnlyLayer & layer = application.emplaceLayer<UiOnlyLayer>();
     backend.drawable = false;
-    EXPECT_TRUE(application.frame());
+    EXPECT_TRUE(application.frame(backend));
     EXPECT_EQ(layer.drawn, 0);
     EXPECT_EQ(backend.frames, 0);
 }
@@ -484,7 +499,7 @@ TEST(Application, SwitchesTheThemeAfterTheFrame)
     FakeBackend backend;
     Application application{ backend, ThemeKind::DARK };
     application.context().setTheme(ThemeKind::LIGHT);
-    EXPECT_TRUE(application.frame());
+    EXPECT_TRUE(application.frame(backend));
     EXPECT_EQ(backend.themes, (std::vector{ ThemeKind::DARK, ThemeKind::LIGHT }));
 }
 
@@ -492,8 +507,8 @@ TEST(Application, MeasuresTheFrameRate)
 {
     FakeBackend backend;
     Application application{ backend };
-    static_cast<void>(application.frame());
-    static_cast<void>(application.frame());
+    static_cast<void>(application.frame(backend));
+    static_cast<void>(application.frame(backend));
     // The fake clock advances 20 ms per frame: 1 / 0.02 s = 50 frames per second.
     EXPECT_NEAR(application.context().framesPerSecond(), 50.0F, 0.01F);
 }
@@ -503,6 +518,8 @@ TEST(Application, ExposesItsWindowToLayers)
     FakeBackend backend;
     Application application{ backend };
     application.context().window().setTitle("flow");
+    EXPECT_TRUE(backend.window.title.empty()) << "requests are carried out after the frame";
+    EXPECT_TRUE(application.frame(backend));
     EXPECT_EQ(backend.window.title, "flow");
 }
 

@@ -29,7 +29,8 @@ public:
     {
         const LayerId id = nextId();
         const auto position = _entries.begin() + static_cast<std::ptrdiff_t>(_overlay_start);
-        _entries.insert(position, Entry{ .id = id, .layer = std::move(layer) });
+        Entry entry{ .id = id, .layer = std::move(layer) };
+        _entries.insert(position, std::move(entry));
         ++_overlay_start;
         return id;
     }
@@ -41,7 +42,8 @@ public:
     LayerId pushOverlay(AnyLayer layer) GFC_PRE(layer.hasValue()) GFC_POST(id : contains(id))
     {
         const LayerId id = nextId();
-        _entries.push_back(Entry{ .id = id, .layer = std::move(layer) });
+        Entry entry{ .id = id, .layer = std::move(layer) };
+        _entries.push_back(std::move(entry));
         return id;
     }
 

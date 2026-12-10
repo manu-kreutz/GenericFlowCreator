@@ -52,10 +52,10 @@ class AppContext
 {
 public:
     /// @brief Creates the context of an application.
-    /// @param[in] window  the application window.
+    /// @param[in] window  the state of the application window.
     /// @param[in] theme   the initial theme.
-    AppContext(WindowRef window, ThemeKind theme) noexcept :
-        _window(std::move(window)),
+    AppContext(WindowState window, ThemeKind theme) noexcept :
+        _window(window),
         _theme(theme)
     {}
 
@@ -72,9 +72,16 @@ public:
         return _close_requested;
     }
 
+    /// @brief The application window: its state and the requests layers make to it.
+    /// @return the window.
+    [[nodiscard]] Window & window() noexcept
+    {
+        return _window;
+    }
+
     /// @brief The application window.
-    /// @return a handle to the window.
-    [[nodiscard]] WindowRef window() const noexcept
+    /// @return the window.
+    [[nodiscard]] const Window & window() const noexcept
     {
         return _window;
     }
@@ -121,7 +128,7 @@ public:
     }
 
 private:
-    WindowRef _window;                       ///< The application window.
+    Window _window;                          ///< The application window.
     ThemeKind _theme;                        ///< The active theme.
     std::optional<ThemeKind> _pending_theme; ///< Theme to activate after the frame.
     FrameTimer _timer;                       ///< Frame rate measurement.
