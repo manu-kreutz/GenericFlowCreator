@@ -10,6 +10,21 @@ export namespace gfc::model {
 /// @brief Largest number of pins in a pin group.
 inline constexpr std::size_t MAX_PIN_COUNT = 1024;
 
+/// Whether a pin is a single pin or one pin of a group (LNG-016).
+enum class PinKind : std::uint8_t
+{
+    SINGLE, ///< The only pin of its declaration.
+    GROUP,  ///< One of several pins of a declaration, addressed by index.
+};
+
+/// @brief Classifies the pins of a declaration by their number.
+/// @param[in] count  the number of pins the declaration has.
+/// @return GROUP for more than one pin, SINGLE otherwise.
+[[nodiscard]] constexpr PinKind pinKind(std::size_t count) noexcept
+{
+    return count > 1 ? PinKind::GROUP : PinKind::SINGLE;
+}
+
 /// Direction of the data flow through a pin. Outputs are computed by their node, inputs receive the
 /// values of the output linked to them.
 enum class Direction : std::uint8_t

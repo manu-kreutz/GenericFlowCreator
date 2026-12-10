@@ -226,6 +226,70 @@ struct NodePath
     return false;
 }
 
+/// @brief Formats a pin reference for messages, as it is written in flow files.
+/// @param[in] ref          the pin reference.
+/// @param[in] declaration  the declaration of the pin.
+/// @return e.g. "gen.out" or "hub.in[2]".
+[[nodiscard]] std::string describePin(const PinRef & ref, const PinDeclaration & declaration)
+{
+    return toString(ref, pinKind(declaration.count));
+}
+
+/// @brief Checks that two pins may be linked: an output into an input of the same pin type, with
+/// connector tags that fit.
+/// @param[in] link  the new link.
+/// @param[in] from  the declaration of the link's source pin.
+/// @param[in] to    the declaration of the link's target pin.
+/// @return nothing, or why the pins do not fit.
+[[nodiscard]] std::expected<void, std::string> checkPinsFit(const Link & link, const PinDeclaration & from, const PinDeclaration & to)
+{
+    if (from.direction != Direction::OUTPUT)
+    {
+        return std::unexpected{ std::format("'{}' is not an output pin", describePin(link.from, from)) };
+    }
+    if (to.direction != Direction::INPUT)
+    {
+        return std::unexpected{ std::format("'{}' is not an input pin", describePin(link.to, to)) };
+    }
+    if (from.type != to.type)
+    {
+        return std::unexpected{ std::format("pin types differ: '{}' carries {}, '{}' expects {}",
+                                            describePin(link.from, from),
+                                            from.type,
+                                            describePin(link.to, to),
+                                            to.type) };
+    }
+    if (from.connector.has_value() && to.connector.has_value() && from.connector != to.connector)
+    {
+        return std::unexpected{ std::format("connectors do not fit: {} into {}", *from.connector, *to.connector) };
+    }
+    return {};
+}
+
+/// @brief Checks that neither pin of a new link is linked already.
+/// @param[in] flow  the flow.
+/// @param[in] link  the new link.
+/// @param[in] from  the declaration of the link's source pin.
+/// @param[in] to    the declaration of the link's target pin.
+/// @return nothing, or which pin is already connected.
+[[nodiscard]] std::expected<void, std::string>
+    checkPinsFree(const Flow & flow, const Link & link, const PinDeclaration & from, const PinDeclaration & to)
+{
+    for (const Link & existing : flow.links)
+    {
+        // Outputs only appear as `from`, inputs only as `to` (checkPinsFit).
+        if (existing.from == link.from)
+        {
+            return std::unexpected{ std::format("'{}' is already connected", describePin(link.from, from)) };
+        }
+        if (existing.to == link.to)
+        {
+            return std::unexpected{ std::format("'{}' is already connected", describePin(link.to, to)) };
+        }
+    }
+    return {};
+}
+
 /// @brief Connects an output pin to an input pin (UNT-004, GUI-004).
 ///
 /// Both pins exist, the directions fit, the pin types are equal, tagged connectors match, neither
@@ -246,38 +310,17 @@ struct NodePath
     {
         return std::unexpected{ to.error() };
     }
-    if (from->direction != Direction::OUTPUT)
+    const auto acceptable = checkPinsFit(link, *from, *to)
+                                .and_then(
+                                    [&]
+                                    {
+                                        return checkPinsFree(flow, link, *from, *to);
+                                    });
+    if (!acceptable.has_value())
     {
-        return std::unexpected{ std::format("'{}' is not an output pin", toString(link.from, from->count > 1)) };
+        return std::unexpected{ acceptable.error() };
     }
-    if (to->direction != Direction::INPUT)
-    {
-        return std::unexpected{ std::format("'{}' is not an input pin", toString(link.to, to->count > 1)) };
-    }
-    if (from->type != to->type)
-    {
-        return std::unexpected{ std::format("pin types differ: '{}' carries {}, '{}' expects {}",
-                                            toString(link.from, from->count > 1),
-                                            from->type,
-                                            toString(link.to, to->count > 1),
-                                            to->type) };
-    }
-    if (from->connector.has_value() && to->connector.has_value() && from->connector != to->connector)
-    {
-        return std::unexpected{ std::format("connectors do not fit: {} into {}", *from->connector, *to->connector) };
-    }
-    for (const Link & existing : flow.links)
-    {
-        // Outputs only appear as `from`, inputs only as `to` (checked above).
-        if (existing.from == link.from)
-        {
-            return std::unexpected{ std::format("'{}' is already connected", toString(link.from, from->count > 1)) };
-        }
-        if (existing.to == link.to)
-        {
-            return std::unexpected{ std::format("'{}' is already connected", toString(link.to, to->count > 1)) };
-        }
-    }
+    // A link from A to B closes a cycle exactly if A can already be reached from B.
     if (reaches(flow, { .start = link.to.node, .target = link.from.node }))
     {
         return std::unexpected{ std::format("linking '{}' to '{}' would create a cycle", link.from.node, link.to.node) };
@@ -304,18 +347,28 @@ struct NodePath
     return flow;
 }
 
-/// @brief Computes the order in which nodes are evaluated: every node after all nodes linked into it.
+/// The links of a flow as a directed graph over node indices.
+struct LinkGraph
+{
+    std::vector<std::size_t> incoming;              ///< Per node: number of links into it.
+    std::vector<std::vector<std::size_t>> outgoing; ///< Per node: the nodes its links lead to.
+};
+
+/// @brief Builds the graph of a flow's links.
 /// @param[in] flow  the flow.
-/// @return node indices into `flow.nodes`, or an error if the links contain a cycle or unknown nodes.
-[[nodiscard]] std::expected<std::vector<std::size_t>, std::string> evaluationOrder(const Flow & flow)
+/// @return the graph, or an error if a link refers to an unknown node.
+[[nodiscard]] std::expected<LinkGraph, std::string> linkGraph(const Flow & flow)
 {
     std::map<std::string_view, std::size_t> index_of;
     for (const auto [index, node] : core::indexed(flow.nodes))
     {
         index_of.emplace(node.id, index);
     }
-    std::vector<std::size_t> incoming(flow.nodes.size(), 0);
-    std::vector<std::vector<std::size_t>> outgoing(flow.nodes.size());
+    const std::size_t node_count = flow.nodes.size();
+    LinkGraph graph{
+        .incoming = std::vector<std::size_t>(node_count, 0),
+        .outgoing = std::vector<std::vector<std::size_t>>(node_count),
+    };
     for (const Link & link : flow.links)
     {
         const auto from = index_of.find(link.from.node);
@@ -326,28 +379,52 @@ struct NodePath
                 std::format("link {}.{} -> {}.{} refers to an unknown node", link.from.node, link.from.pin, link.to.node, link.to.pin)
             };
         }
-        outgoing.at(from->second).push_back(to->second);
-        ++incoming.at(to->second);
+        graph.outgoing.at(from->second).push_back(to->second);
+        ++graph.incoming.at(to->second);
     }
+    return graph;
+}
 
+/// @brief Sorts the nodes of a graph topologically with Kahn's algorithm: start with the nodes without
+/// incoming links; whenever a node is placed, remove its links, and place every node that has no
+/// incoming link left. Nodes on a cycle never lose all incoming links, so they are left out.
+/// @param[in] graph  the graph; consumed.
+/// @return the node indices in topological order; fewer than the nodes of the graph if it has a cycle.
+[[nodiscard]] std::vector<std::size_t> topologicalOrder(LinkGraph graph)
+{
+    const std::size_t node_count = graph.incoming.size();
+    const auto has_no_incoming = [&](std::size_t index)
+    {
+        return graph.incoming.at(index) == 0;
+    };
     std::vector<std::size_t> order;
-    order.reserve(flow.nodes.size());
-    order.append_range(std::views::iota(std::size_t{ 0 }, flow.nodes.size())
-                       | std::views::filter(
-                           [&](std::size_t index)
-                           {
-                               return incoming.at(index) == 0;
-                           }));
+    order.reserve(node_count);
+    order.append_range(std::views::iota(std::size_t{ 0 }, node_count) | std::views::filter(has_no_incoming));
+    // `order` doubles as the queue: the nodes from `position` on are placed but not yet processed.
     for (std::size_t position = 0; position < order.size(); ++position)
     {
-        for (const std::size_t next : outgoing.at(order.at(position)))
+        for (const std::size_t next : graph.outgoing.at(order.at(position)))
         {
-            if (--incoming.at(next) == 0)
+            if (--graph.incoming.at(next) == 0)
             {
                 order.push_back(next);
             }
         }
     }
+    return order;
+}
+
+/// @brief Computes the order in which nodes are evaluated: every node after all nodes linked into it.
+/// @param[in] flow  the flow.
+/// @return node indices into `flow.nodes`, or an error if the links contain a cycle or unknown nodes.
+[[nodiscard]] std::expected<std::vector<std::size_t>, std::string> evaluationOrder(const Flow & flow)
+{
+    auto graph = linkGraph(flow);
+    if (!graph.has_value())
+    {
+        return std::unexpected{ std::move(graph.error()) };
+    }
+    std::vector<std::size_t> order = topologicalOrder(std::move(*graph));
     if (order.size() != flow.nodes.size())
     {
         return std::unexpected{ std::string{ "the links contain a cycle" } };

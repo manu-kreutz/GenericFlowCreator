@@ -8,7 +8,25 @@ import :edit;
 import :flow;
 import :reader;
 
+export namespace gfc::model {
+
+/// @brief Format tag of flow documents.
+inline constexpr std::string_view FLOW_FORMAT = "gfc.flow/1";
+
+} // namespace gfc::model
+
 namespace gfc::model::detail {
+
+/// @brief Checks the format tag of a flow document.
+/// @param[in,out] root  the flow document; receives the error if the tag is missing or wrong.
+void checkFormat(ObjectReader & root)
+{
+    const auto format = root.string("format", Presence::REQUIRED);
+    if (format.has_value() && *format != FLOW_FORMAT)
+    {
+        root.report(root.at("format"), std::format("expected format '{}', got '{}'", FLOW_FORMAT, *format));
+    }
+}
 
 /// @brief Reads the "libraries" member of a flow document; every library must be loaded.
 /// @param[in,out] root     the flow document; receives errors.
@@ -16,7 +34,7 @@ namespace gfc::model::detail {
 /// @param[in,out] flow     receives the library ids.
 void decodeLibraries(ObjectReader & root, const Catalog & catalog, Flow & flow)
 {
-    const auto libraries = root.array("libraries", true);
+    const auto libraries = root.array("libraries", Presence::REQUIRED);
     if (!libraries.has_value())
     {
         return;
@@ -43,14 +61,16 @@ void decodeLibraries(ObjectReader & root, const Catalog & catalog, Flow & flow)
 [[nodiscard]] Node decodeNode(ObjectReader & reader)
 {
     Node node;
-    node.id = reader.string("id", true).value_or("");
-    node.type = reader.string("type", true).value_or("");
-    node.label = reader.string("label", false).value_or("");
-    if (const auto parameters = reader.object("parameters", false))
+    node.id = reader.string("id", Presence::REQUIRED).value_or("");
+    node.type = reader.string("type", Presence::REQUIRED).value_or("");
+    node.label = reader.string("label", Presence::OPTIONAL).value_or("");
+    if (const auto parameters = reader.object("parameters", Presence::OPTIONAL))
     {
+        const core::Location location = reader.at("parameters");
         for (const data::Member & member : *parameters)
         {
-            if (const auto text = stringValue(member.value, reader.at("parameters").child(member.key), reader.diagnostics()))
+            const core::Location here = location.child(member.key);
+            if (const auto text = stringValue(member.value, here, reader.diagnostics()))
             {
                 node.parameters.insert_or_assign(member.key, ParameterValue{ .value = {}, .text = *text });
             }
@@ -66,7 +86,7 @@ void decodeLibraries(ObjectReader & root, const Catalog & catalog, Flow & flow)
 /// @param[in,out] flow   receives the valid nodes.
 void decodeNodes(ObjectReader & root, const Catalog & catalog, Flow & flow)
 {
-    const auto nodes = root.array("nodes", true);
+    const auto nodes = root.array("nodes", Presence::REQUIRED);
     if (!nodes.has_value())
     {
         return;
@@ -91,8 +111,8 @@ void decodeNodes(ObjectReader & root, const Catalog & catalog, Flow & flow)
 /// @return the link, or std::nullopt if a member is missing or a pin reference is malformed.
 [[nodiscard]] std::optional<Link> decodeLink(ObjectReader & reader)
 {
-    const auto from_text = reader.string("from", true);
-    const auto to_text = reader.string("to", true);
+    const auto from_text = reader.string("from", Presence::REQUIRED);
+    const auto to_text = reader.string("to", Presence::REQUIRED);
     reader.finish();
     if (!from_text.has_value() || !to_text.has_value())
     {
@@ -114,7 +134,7 @@ void decodeNodes(ObjectReader & root, const Catalog & catalog, Flow & flow)
 /// @param[in,out] flow   receives the valid links.
 void decodeLinks(ObjectReader & root, const Catalog & catalog, Flow & flow)
 {
-    const auto links = root.array("links", false);
+    const auto links = root.array("links", Presence::OPTIONAL);
     if (!links.has_value())
     {
         return;
@@ -139,12 +159,57 @@ void decodeLinks(ObjectReader & root, const Catalog & catalog, Flow & flow)
     }
 }
 
+/// @brief Encodes one node of a flow.
+/// @param[in] node  the node.
+/// @return the node object; label and parameters only if there are any.
+[[nodiscard]] data::Value encodeNode(const Node & node)
+{
+    data::Object object{
+        { .key = "id", .value = data::Value{ node.id } },
+        { .key = "type", .value = data::Value{ node.type } },
+    };
+    if (!node.label.empty())
+    {
+        object.push_back({ .key = "label", .value = data::Value{ node.label } });
+    }
+    if (!node.parameters.empty())
+    {
+        data::Object parameters;
+        for (const auto & [name, parameter] : node.parameters)
+        {
+            parameters.push_back({ .key = name, .value = data::Value{ parameter.text } });
+        }
+        object.push_back({ .key = "parameters", .value = data::Value{ std::move(parameters) } });
+    }
+    return data::Value{ std::move(object) };
+}
+
+/// @brief Encodes the links of a flow.
+/// @param[in] catalog  the loaded libraries (to know which pins are groups).
+/// @param[in] flow     the flow.
+/// @return one object with "from" and "to" per link.
+[[nodiscard]] data::Array encodeLinks(const Catalog & catalog, const Flow & flow)
+{
+    // A pin that cannot be resolved is written as a single pin; the flow is saved as it is.
+    const auto written = [&](const PinRef & ref)
+    {
+        const auto resolved = resolvePin(catalog, flow, ref);
+        const PinKind kind = resolved.has_value() ? pinKind(resolved->count) : PinKind::SINGLE;
+        return data::Value{ toString(ref, kind) };
+    };
+    const auto encode_link = [&](const Link & link)
+    {
+        return data::object({
+            { .key = "from", .value = written(link.from) },
+            { .key = "to", .value = written(link.to) },
+        });
+    };
+    return flow.links | std::views::transform(encode_link) | std::ranges::to<data::Array>();
+}
+
 } // namespace gfc::model::detail
 
 export namespace gfc::model {
-
-/// @brief Format tag of flow documents.
-inline constexpr std::string_view FLOW_FORMAT = "gfc.flow/1";
 
 /// @brief Decodes a flow document.
 ///
@@ -158,17 +223,13 @@ inline constexpr std::string_view FLOW_FORMAT = "gfc.flow/1";
     decodeFlow(const Catalog & catalog, const data::Value & document, std::string_view source)
 {
     const auto diagnostics = std::make_shared<core::Diagnostics>();
-    detail::ObjectReader root{ document,
-                               core::Location{ .source = std::string{ source }, .pointer = {}, .column = std::nullopt },
-                               diagnostics };
+    core::Location whole_document{ .source = std::string{ source }, .pointer = {}, .column = std::nullopt };
+    detail::ObjectReader root{ document, std::move(whole_document), diagnostics };
     if (!root.valid())
     {
         return std::unexpected{ std::move(*diagnostics) };
     }
-    if (const auto format = root.string("format", true); format.has_value() && *format != FLOW_FORMAT)
-    {
-        root.report(root.at("format"), std::format("expected format '{}', got '{}'", FLOW_FORMAT, *format));
-    }
+    detail::checkFormat(root);
 
     Flow flow;
     detail::decodeLibraries(root, catalog, flow);
@@ -193,52 +254,13 @@ inline constexpr std::string_view FLOW_FORMAT = "gfc.flow/1";
 /// @return the document tree.
 [[nodiscard]] data::Value encodeFlow(const Catalog & catalog, const Flow & flow)
 {
-    auto libraries = flow.libraries
-                     | std::views::transform(
-                         [](const std::string & id)
-                         {
-                             return data::Value{ id };
-                         })
-                     | std::ranges::to<data::Array>();
-
-    data::Array nodes;
-    for (const Node & node : flow.nodes)
+    const auto to_value = [](const std::string & id)
     {
-        data::Object object{
-            { .key = "id", .value = data::Value{ node.id } },
-            { .key = "type", .value = data::Value{ node.type } },
-        };
-        if (!node.label.empty())
-        {
-            object.push_back({ .key = "label", .value = data::Value{ node.label } });
-        }
-        if (!node.parameters.empty())
-        {
-            data::Object parameters;
-            for (const auto & [name, parameter] : node.parameters)
-            {
-                parameters.push_back({ .key = name, .value = data::Value{ parameter.text } });
-            }
-            object.push_back({ .key = "parameters", .value = data::Value{ std::move(parameters) } });
-        }
-        nodes.push_back(data::Value{ std::move(object) });
-    }
-
-    const auto is_group = [&](const PinRef & ref)
-    {
-        const auto resolved = resolvePin(catalog, flow, ref);
-        return resolved.has_value() && resolved->count > 1;
+        return data::Value{ id };
     };
-    auto links = flow.links
-                 | std::views::transform(
-                     [&](const Link & link)
-                     {
-                         return data::object({
-                             { .key = "from", .value = data::Value{ toString(link.from, is_group(link.from)) } },
-                             { .key = "to", .value = data::Value{ toString(link.to, is_group(link.to)) } },
-                         });
-                     })
-                 | std::ranges::to<data::Array>();
+    auto libraries = flow.libraries | std::views::transform(to_value) | std::ranges::to<data::Array>();
+    auto nodes = flow.nodes | std::views::transform(detail::encodeNode) | std::ranges::to<data::Array>();
+    auto links = detail::encodeLinks(catalog, flow);
 
     data::Object document{
         { .key = "format", .value = data::Value{ std::string{ FLOW_FORMAT } } },

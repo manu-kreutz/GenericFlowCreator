@@ -4,6 +4,7 @@ import std;
 import gfc.core;
 import gfc.data;
 import gfc.units;
+import :definitions;
 
 export namespace gfc::model {
 
@@ -44,12 +45,16 @@ struct PinRef
 };
 
 /// @brief Formats a pin reference as it is written in flow files.
-/// @param[in] ref    the pin reference.
-/// @param[in] group  whether the pin belongs to a group (then the index is always written).
-/// @return the textual form of @p ref: "node.pin" for index 0 of a single pin, "node.pin[i]" otherwise.
-[[nodiscard]] std::string toString(const PinRef & ref, bool group)
+/// @param[in] ref   the pin reference.
+/// @param[in] kind  whether the pin belongs to a group (then the index is always written).
+/// @return the textual form of @p ref: "node.pin" for a single pin, "node.pin[i]" for a pin of a group.
+[[nodiscard]] std::string toString(const PinRef & ref, PinKind kind)
 {
-    return group ? std::format("{}.{}[{}]", ref.node, ref.pin, ref.index) : std::format("{}.{}", ref.node, ref.pin);
+    if (kind == PinKind::GROUP)
+    {
+        return std::format("{}.{}[{}]", ref.node, ref.pin, ref.index);
+    }
+    return std::format("{}.{}", ref.node, ref.pin);
 }
 
 /// @brief Parses "node.pin" or "node.pin[index]".
@@ -71,7 +76,10 @@ struct PinRef
         {
             return std::nullopt;
         }
-        const std::optional<std::size_t> index = core::parseWholeNumber<std::size_t>(pin.substr(open + 1, pin.size() - open - 2));
+        // The index is the text between '[' and the final ']': it starts after '[' and is two characters
+        // shorter than the rest from '[' on.
+        const std::string_view index_text = pin.substr(open + 1, pin.size() - open - 2);
+        const std::optional<std::size_t> index = core::parseWholeNumber<std::size_t>(index_text);
         if (!index.has_value())
         {
             return std::nullopt;
