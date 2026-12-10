@@ -103,67 +103,73 @@ export namespace gfc::ui::imgui {
     return fromImVec(measured);
 }
 
-/// Replays gfc.ui draw commands into an ImGui draw list; one overload per command type (std::visit).
+/// Replays gfc.ui draw commands into an ImGui draw list; one overload per command type (std::visit). The
+/// draw list is passed to every call, so the replayer holds only values (LNG-011).
 class Replayer
 {
 public:
     /// @brief Prepares replaying.
-    /// @param[in,out] target  the ImGui draw list; must outlive the replayer.
-    /// @param[in]     origin  the screen position of the commands' origin.
-    Replayer(ImDrawList & target, Vec2 origin) :
-        _target(target),
+    /// @param[in] origin  the screen position of the commands' origin.
+    explicit Replayer(Vec2 origin) noexcept :
         _origin(origin)
     {}
 
     /// @brief Draws a line.
+    /// @param[in,out] target  the ImGui draw list.
     /// @param[in] line  the command.
-    void operator()(const LineCommand & line) const
+    void draw(ImDrawList & target, const LineCommand & line) const
     {
-        target().AddLine(at(line.from), at(line.to), toU32(line.stroke.color), line.stroke.thickness);
+        target.AddLine(at(line.from), at(line.to), toU32(line.stroke.color), line.stroke.thickness);
     }
 
     /// @brief Draws a Bézier curve.
+    /// @param[in,out] target  the ImGui draw list.
     /// @param[in] curve  the command.
-    void operator()(const BezierCommand & curve) const
+    void draw(ImDrawList & target, const BezierCommand & curve) const
     {
         const auto & [p0, p1, p2, p3] = curve.points;
-        target().AddBezierCubic(at(p0), at(p1), at(p2), at(p3), toU32(curve.stroke.color), curve.stroke.thickness);
+        target.AddBezierCubic(at(p0), at(p1), at(p2), at(p3), toU32(curve.stroke.color), curve.stroke.thickness);
     }
 
     /// @brief Draws a filled rectangle.
+    /// @param[in,out] target  the ImGui draw list.
     /// @param[in] rect  the command.
-    void operator()(const FillRectCommand & rect) const
+    void draw(ImDrawList & target, const FillRectCommand & rect) const
     {
         const ImDrawFlags corners = cornerFlags(rect.fill.corners);
-        target().AddRectFilled(at(rect.rect.min), at(rect.rect.max), toU32(rect.fill.color), rect.fill.rounding, corners);
+        target.AddRectFilled(at(rect.rect.min), at(rect.rect.max), toU32(rect.fill.color), rect.fill.rounding, corners);
     }
 
     /// @brief Draws an outlined rectangle.
+    /// @param[in,out] target  the ImGui draw list.
     /// @param[in] rect  the command.
-    void operator()(const StrokeRectCommand & rect) const
+    void draw(ImDrawList & target, const StrokeRectCommand & rect) const
     {
-        target().AddRect(at(rect.rect.min), at(rect.rect.max), toU32(rect.stroke.color), rect.rounding, rect.stroke.thickness);
+        target.AddRect(at(rect.rect.min), at(rect.rect.max), toU32(rect.stroke.color), rect.rounding, rect.stroke.thickness);
     }
 
     /// @brief Draws a filled circle.
+    /// @param[in,out] target  the ImGui draw list.
     /// @param[in] circle  the command.
-    void operator()(const FillCircleCommand & circle) const
+    void draw(ImDrawList & target, const FillCircleCommand & circle) const
     {
-        target().AddCircleFilled(at(circle.circle.center), circle.circle.radius, toU32(circle.color));
+        target.AddCircleFilled(at(circle.circle.center), circle.circle.radius, toU32(circle.color));
     }
 
     /// @brief Draws an outlined circle.
+    /// @param[in,out] target  the ImGui draw list.
     /// @param[in] circle  the command.
-    void operator()(const StrokeCircleCommand & circle) const
+    void draw(ImDrawList & target, const StrokeCircleCommand & circle) const
     {
         constexpr int AUTOMATIC_SEGMENTS = 0;
         const ImU32 color = toU32(circle.stroke.color);
-        target().AddCircle(at(circle.circle.center), circle.circle.radius, color, AUTOMATIC_SEGMENTS, circle.stroke.thickness);
+        target.AddCircle(at(circle.circle.center), circle.circle.radius, color, AUTOMATIC_SEGMENTS, circle.stroke.thickness);
     }
 
     /// @brief Draws text; text below MIN_TEXT_SIZE is unreadable and skipped.
+    /// @param[in,out] target  the ImGui draw list.
     /// @param[in] text  the command.
-    void operator()(const TextCommand & text) const
+    void draw(ImDrawList & target, const TextCommand & text) const
     {
         if (text.style.size < MIN_TEXT_SIZE || text.text.empty())
         {
@@ -172,34 +178,29 @@ public:
         const std::string_view content = text.text;
         const float size = quantizedFontSize(text.style.size);
         const ImU32 color = toU32(text.style.color);
-        target().AddText(&font(text.style.font), size, at(text.position), color, beginOf(content), endOf(content));
+        target.AddText(&font(text.style.font), size, at(text.position), color, beginOf(content), endOf(content));
     }
 
     /// @brief Starts clipping.
+    /// @param[in,out] target  the ImGui draw list.
     /// @param[in] clip  the command.
-    void operator()(const PushClipCommand & clip) const
+    void draw(ImDrawList & target, const PushClipCommand & clip) const
     {
         constexpr bool INTERSECT_WITH_CURRENT = true;
-        target().PushClipRect(at(clip.rect.min), at(clip.rect.max), INTERSECT_WITH_CURRENT);
+        target.PushClipRect(at(clip.rect.min), at(clip.rect.max), INTERSECT_WITH_CURRENT);
     }
 
     /// @brief Ends clipping.
+    /// @param[in,out] target  the ImGui draw list.
     /// @param[in] clip  the command (no data).
-    void operator()(const PopClipCommand & clip) const
+    static void draw(ImDrawList & target, const PopClipCommand & clip)
     {
         static_cast<void>(clip);
-        target().PopClipRect();
+        target.PopClipRect();
     }
 
 private:
     static constexpr float MIN_TEXT_SIZE = 3.0F; ///< Smallest drawn font size in pixels.
-
-    /// @brief The target draw list.
-    /// @return the ImGui draw list.
-    [[nodiscard]] ImDrawList & target() const noexcept
-    {
-        return _target.get();
-    }
 
     /// @brief Converts a local point to screen coordinates.
     /// @param[in] point  the point relative to the origin.
@@ -228,8 +229,7 @@ private:
         std::unreachable();
     }
 
-    std::reference_wrapper<ImDrawList> _target; ///< The ImGui draw list.
-    Vec2 _origin;                               ///< Screen position of the origin.
+    Vec2 _origin; ///< Screen position of the origin.
 };
 
 /// @brief Replays a gfc.ui draw list into an ImGui draw list.
@@ -238,10 +238,14 @@ private:
 /// @param[in]     origin  the screen position of the list's origin.
 void replay(const DrawList & list, ImDrawList & target, Vec2 origin)
 {
-    const Replayer replayer{ target, origin };
+    const Replayer replayer{ origin };
+    const auto draw_command = [&](const auto & command)
+    {
+        replayer.draw(target, command);
+    };
     for (const DrawCommand & command : list.commands())
     {
-        std::visit(replayer, command);
+        std::visit(draw_command, command);
     }
 }
 

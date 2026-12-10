@@ -158,11 +158,11 @@ struct NodeView
     }
     const auto failed = [&](core::Severity severity)
     {
-        return std::ranges::any_of(result->checks,
-                                   [severity](const engine::CheckOutcome & check)
-                                   {
-                                       return !check.passed && check.severity == severity;
-                                   });
+        const auto failed_with_severity = [severity](const engine::CheckOutcome & check)
+        {
+            return !check.passed && check.severity == severity;
+        };
+        return std::ranges::any_of(result->checks, failed_with_severity);
     };
     if (!result->complete() || failed(core::Severity::ERROR))
     {
@@ -171,35 +171,201 @@ struct NodeView
     return failed(core::Severity::WARNING) ? NodeStatus::WARNING : NodeStatus::OK;
 }
 
+/// @brief Tells whether a link starts or ends at a pin.
+/// @param[in] flow  the flow.
+/// @param[in] ref   the pin.
+/// @return true if the pin is linked.
+[[nodiscard]] bool isLinked(const model::Flow & flow, const model::PinRef & ref)
+{
+    const auto touches_pin = [&ref](const model::Link & link)
+    {
+        return link.from == ref || link.to == ref;
+    };
+    return std::ranges::any_of(flow.links, touches_pin);
+}
+
+/// @brief Adds the pins of a node type, inputs first; a pin group adds one pin per member.
+/// @param[in]     flow  the flow, to tell linked pins.
+/// @param[in]     node  the node.
+/// @param[in]     type  its node type.
+/// @param[in,out] view  receives the pins (positions are set when the view is placed).
+void addPins(const model::Flow & flow, const model::Node & node, const model::NodeType & type, NodeView & view)
+{
+    for (const model::Direction direction : { model::Direction::INPUT, model::Direction::OUTPUT })
+    {
+        const auto in_direction = [direction](const model::PinDeclaration & candidate)
+        {
+            return candidate.direction == direction;
+        };
+        for (const model::PinDeclaration & pin : type.pins | std::views::filter(in_direction))
+        {
+            for (const std::size_t index : std::views::iota(std::size_t{ 0 }, pin.count))
+            {
+                model::PinRef ref{ .node = node.id, .pin = pin.name, .index = index };
+                const bool linked = isLinked(flow, ref);
+                // Members of a group are numbered from 1 for people.
+                const std::size_t number = index + 1;
+                std::string label = model::pinKind(pin.count) == model::PinKind::GROUP ? std::format("{} {}", pin.name, number) : pin.name;
+                view.pins.push_back({
+                    .ref = std::move(ref),
+                    .direction = direction,
+                    .label = std::move(label),
+                    .type = pin.type,
+                    .offset = {},
+                    .linked = linked,
+                    .label_width = {},
+                });
+            }
+        }
+    }
+}
+
+/// @brief Adds what the node type defines: the pins and one row per parameter.
+/// @param[in]     catalog  the loaded libraries.
+/// @param[in]     flow     the flow.
+/// @param[in]     node     the node.
+/// @param[in,out] view     receives pins and rows, or an error badge if the type is unknown.
+void addTypeContent(const model::Catalog & catalog, const model::Flow & flow, const model::Node & node, NodeView & view)
+{
+    const auto type = catalog.findNodeType(node.type);
+    if (!type.has_value())
+    {
+        view.status = NodeStatus::ERROR;
+        view.badges.push_back({ .severity = core::Severity::ERROR, .message = std::format("unknown node type '{}'", node.type) });
+        return;
+    }
+    view.type_title = type->title;
+    addPins(flow, node, *type, view);
+    for (const model::Parameter & parameter : type->parameters)
+    {
+        const auto override_value = node.parameters.find(parameter.name);
+        const bool is_default = override_value == node.parameters.end();
+        view.rows.push_back({
+            .kind = RowKind::PARAMETER,
+            .label = parameter.name,
+            .sublabel = {},
+            .value = is_default ? parameter.default_text : override_value->second.text,
+            .is_default = is_default,
+            .value_width = {},
+        });
+    }
+}
+
+/// @brief Creates a row of a computed value.
+/// @param[in] label     the value name (empty for later elements of a vector).
+/// @param[in] sublabel  the element label of a vector.
+/// @param[in] value     the formatted value.
+/// @return the row.
+[[nodiscard]] RowView valueRow(std::string label, std::string sublabel, std::string value)
+{
+    return {
+        .kind = RowKind::VALUE,
+        .label = std::move(label),
+        .sublabel = std::move(sublabel),
+        .value = std::move(value),
+        .is_default = false,
+        .value_width = {},
+    };
+}
+
+/// @brief Finds the element labels of a vector value, e.g. the phases "L1", "L2", "L3".
+/// @param[in] catalog  the loaded libraries, which define the index sets.
+/// @param[in] value    the value.
+/// @return the labels, or std::nullopt for a scalar or an unknown index set.
+[[nodiscard]] std::optional<std::span<const std::string>> elementLabels(const model::Catalog & catalog, const engine::NamedValue & value)
+{
+    if (!value.type.index_set.has_value())
+    {
+        return std::nullopt;
+    }
+    const auto found = catalog.index_sets.find(*value.type.index_set);
+    if (found == catalog.index_sets.end())
+    {
+        return std::nullopt;
+    }
+    return std::span<const std::string>{ found->second };
+}
+
+/// @brief Adds the rows of one computed value: one row for a scalar, one per element for a vector.
+/// @param[in]     catalog  the loaded libraries (units and index set labels).
+/// @param[in]     value    the value.
+/// @param[in,out] rows     receives the rows.
+void addValueRows(const model::Catalog & catalog, const engine::NamedValue & value, std::vector<RowView> & rows)
+{
+    const auto labels = elementLabels(catalog, value);
+    if (!labels.has_value() || value.value.elements.size() <= 1)
+    {
+        rows.push_back(valueRow(value.name, {}, engine::formatValue(value.type, value.value, catalog)));
+        return;
+    }
+    for (const auto & [index, element] : std::views::enumerate(value.value.elements))
+    {
+        const auto position = static_cast<std::size_t>(index);
+        // Only the first element row names the value; elements without a label are numbered from 1.
+        std::string label = position == 0 ? value.name : std::string{};
+        std::string sublabel = position < labels->size() ? labels->at(position) : std::to_string(position + 1);
+        const expr::Value single{ { element } };
+        std::string text = engine::formatValue(value.type, single, catalog);
+        rows.push_back(valueRow(std::move(label), std::move(sublabel), std::move(text)));
+    }
+}
+
+/// @brief Adds what the evaluation computed: value rows, failed checks and errors.
+/// @param[in]     catalog  the loaded libraries.
+/// @param[in]     result   the node's evaluation result.
+/// @param[in,out] view     receives rows and badges.
+void addResultContent(const model::Catalog & catalog, const engine::NodeResult & result, NodeView & view)
+{
+    for (const engine::NamedValue & value : result.values)
+    {
+        addValueRows(catalog, value, view.rows);
+    }
+    const auto failed = [](const engine::CheckOutcome & outcome)
+    {
+        return !outcome.passed;
+    };
+    for (const engine::CheckOutcome & check : result.checks | std::views::filter(failed))
+    {
+        view.badges.push_back({ .severity = check.severity, .message = check.message });
+    }
+    for (const core::Diagnostic & diagnostic : result.diagnostics)
+    {
+        view.badges.push_back({ .severity = diagnostic.severity, .message = diagnostic.message });
+    }
+}
+
 /// Builds the node views of one flow.
 ///
-/// Everything the nodes share (libraries, flow, colour categories, text measurement, sizes) is given
-/// once to the constructor, so building a node needs only the node and its result. `build` runs three
-/// small steps: collect the content (pins, rows, badges), measure it, and place the sections.
+/// What all nodes share (colour categories, text measurement, sizes) is given once to the constructor;
+/// the libraries and the flow are passed to each call, so the builder holds only values (LNG-011).
+/// `build` runs three small steps: collect the content (pins, rows, badges), measure it, and place the
+/// sections.
 class NodeViewBuilder
 {
 public:
     /// Pin sides: inputs (left edge) and outputs (right edge), indexed by model::Direction.
     static constexpr std::size_t SIDES = static_cast<std::size_t>(model::Direction::OUTPUT) + 1;
 
-    /// @brief Prepares building the views of a flow.
-    /// @param[in] catalog  the loaded libraries; must outlive the builder.
-    /// @param[in] flow     the flow; must outlive the builder.
-    /// @param[in] measure  measures text in the backend's fonts; must outlive the builder.
+    /// @brief Prepares building node views.
+    /// @param[in] catalog  the loaded libraries, which give the colour categories.
+    /// @param[in] measure  measures text in the backend's fonts; must outlive the builder (a view, D-18).
     /// @param[in] style    the node sizes.
-    NodeViewBuilder(const model::Catalog & catalog, const model::Flow & flow, ui::TextMeasure measure, const NodeStyle & style) :
-        _catalog(catalog),
-        _flow(flow),
+    NodeViewBuilder(const model::Catalog & catalog, ui::TextMeasure measure, const NodeStyle & style) :
         _categories(nodeCategories(catalog)),
         _measure(measure),
         _style(style)
     {}
 
     /// @brief Builds the view of one node.
-    /// @param[in] node    a node of the flow.
-    /// @param[in] result  its evaluation result, or std::nullopt if the flow was not evaluated.
+    /// @param[in] catalog  the loaded libraries.
+    /// @param[in] flow     the flow.
+    /// @param[in] node     a node of the flow.
+    /// @param[in] result   its evaluation result, or std::nullopt if the flow was not evaluated.
     /// @return the node view with its size and pin positions.
-    [[nodiscard]] NodeView build(const model::Node & node, core::OptionalRef<engine::NodeResult> result) const
+    [[nodiscard]] NodeView build(const model::Catalog & catalog,
+                                 const model::Flow & flow,
+                                 const model::Node & node,
+                                 core::OptionalRef<engine::NodeResult> result) const
     {
         NodeView view{
             .id = node.id,
@@ -216,178 +382,38 @@ public:
             .label_column = {},
             .sublabel_column = {},
         };
-        addTypeContent(node, view);
+        addTypeContent(catalog, flow, node, view);
         if (result.has_value())
         {
-            addResultContent(*result, view);
+            addResultContent(catalog, *result, view);
         }
         place(view, measure(view));
         return view;
     }
 
-    /// @brief Builds the views of all nodes of the flow.
+    /// @brief Builds the views of all nodes of a flow.
+    /// @param[in] catalog     the loaded libraries.
+    /// @param[in] flow        the flow.
     /// @param[in] evaluation  the evaluation of the flow, or std::nullopt if it could not be evaluated.
     /// @return one view per node, in the order of the flow's nodes.
-    [[nodiscard]] std::vector<NodeView> buildAll(core::OptionalRef<engine::Evaluation> evaluation) const
+    [[nodiscard]] std::vector<NodeView>
+        buildAll(const model::Catalog & catalog, const model::Flow & flow, core::OptionalRef<engine::Evaluation> evaluation) const
     {
         std::vector<NodeView> views;
-        views.reserve(_flow.get().nodes.size());
-        for (const model::Node & node : _flow.get().nodes)
+        views.reserve(flow.nodes.size());
+        for (const model::Node & node : flow.nodes)
         {
-            const auto result = evaluation.and_then(
-                [&](const engine::Evaluation & complete)
-                {
-                    return complete.find(node.id);
-                });
-            views.push_back(build(node, result));
+            const auto result_of_node = [&node](const engine::Evaluation & complete)
+            {
+                return complete.find(node.id);
+            };
+            const auto result = evaluation.and_then(result_of_node);
+            views.push_back(build(catalog, flow, node, result));
         }
         return views;
     }
 
 private:
-    // --- Content ------------------------------------------------------------------------------
-
-    /// @brief Adds what the node type defines: the pins and one row per parameter.
-    /// @param[in]     node  the node.
-    /// @param[in,out] view  receives pins and rows, or an error badge if the type is unknown.
-    void addTypeContent(const model::Node & node, NodeView & view) const
-    {
-        const auto type = _catalog.get().findNodeType(node.type);
-        if (!type.has_value())
-        {
-            view.status = NodeStatus::ERROR;
-            view.badges.push_back({ .severity = core::Severity::ERROR, .message = std::format("unknown node type '{}'", node.type) });
-            return;
-        }
-        view.type_title = type->title;
-        addPins(node, *type, view);
-        for (const model::Parameter & parameter : type->parameters)
-        {
-            const auto override_value = node.parameters.find(parameter.name);
-            const bool is_default = override_value == node.parameters.end();
-            view.rows.push_back({
-                .kind = RowKind::PARAMETER,
-                .label = parameter.name,
-                .sublabel = {},
-                .value = is_default ? parameter.default_text : override_value->second.text,
-                .is_default = is_default,
-                .value_width = {},
-            });
-        }
-    }
-
-    /// @brief Adds the pins of a node type, inputs first; a pin group adds one pin per member.
-    /// @param[in]     node  the node.
-    /// @param[in]     type  its node type.
-    /// @param[in,out] view  receives the pins (positions are set by place()).
-    void addPins(const model::Node & node, const model::NodeType & type, NodeView & view) const
-    {
-        for (const model::Direction direction : { model::Direction::INPUT, model::Direction::OUTPUT })
-        {
-            for (const model::PinDeclaration & pin : type.pins
-                                                         | std::views::filter(
-                                                             [direction](const model::PinDeclaration & candidate)
-                                                             {
-                                                                 return candidate.direction == direction;
-                                                             }))
-            {
-                for (std::size_t index = 0; index < pin.count; ++index)
-                {
-                    model::PinRef ref{ .node = node.id, .pin = pin.name, .index = index };
-                    const bool linked = isLinked(ref);
-                    view.pins.push_back({
-                        .ref = std::move(ref),
-                        .direction = direction,
-                        .label = pin.count > 1 ? std::format("{} {}", pin.name, index + 1) : pin.name,
-                        .type = pin.type,
-                        .offset = {},
-                        .linked = linked,
-                        .label_width = {},
-                    });
-                }
-            }
-        }
-    }
-
-    /// @brief Tells whether a link starts or ends at a pin.
-    /// @param[in] ref  the pin.
-    /// @return true if the pin is linked.
-    [[nodiscard]] bool isLinked(const model::PinRef & ref) const
-    {
-        return std::ranges::any_of(_flow.get().links,
-                                   [&](const model::Link & link)
-                                   {
-                                       return link.from == ref || link.to == ref;
-                                   });
-    }
-
-    /// @brief Adds what the evaluation computed: value rows, failed checks and errors.
-    /// @param[in]     result  the node's evaluation result.
-    /// @param[in,out] view    receives rows and badges.
-    void addResultContent(const engine::NodeResult & result, NodeView & view) const
-    {
-        for (const engine::NamedValue & value : result.values)
-        {
-            addValueRows(value, view.rows);
-        }
-        for (const engine::CheckOutcome & check : result.checks
-                                                      | std::views::filter(
-                                                          [](const engine::CheckOutcome & outcome)
-                                                          {
-                                                              return !outcome.passed;
-                                                          }))
-        {
-            view.badges.push_back({ .severity = check.severity, .message = check.message });
-        }
-        for (const core::Diagnostic & diagnostic : result.diagnostics)
-        {
-            view.badges.push_back({ .severity = diagnostic.severity, .message = diagnostic.message });
-        }
-    }
-
-    /// @brief Adds the rows of one computed value: one row for a scalar, one per element for a vector.
-    /// @param[in]     value  the value.
-    /// @param[in,out] rows   receives the rows.
-    void addValueRows(const engine::NamedValue & value, std::vector<RowView> & rows) const
-    {
-        const model::Catalog & catalog = _catalog.get();
-        const auto labels = value.type.index_set.and_then(
-            [&](const std::string & name) -> std::optional<std::span<const std::string>>
-            {
-                const auto found = catalog.index_sets.find(name);
-                return found == catalog.index_sets.end() ? std::nullopt : std::optional{ std::span<const std::string>{ found->second } };
-            });
-        if (!labels.has_value() || value.value.elements.size() <= 1)
-        {
-            rows.push_back(valueRow(value.name, {}, engine::formatValue(value.type, value.value, catalog)));
-            return;
-        }
-        for (const auto & [index, element] : std::views::enumerate(value.value.elements))
-        {
-            const auto position = static_cast<std::size_t>(index);
-            rows.push_back(valueRow(position == 0 ? value.name : std::string{},
-                                    position < labels->size() ? labels->at(position) : std::to_string(position + 1),
-                                    engine::formatValue(value.type, expr::Value{ { element } }, catalog)));
-        }
-    }
-
-    /// @brief Creates a row of a computed value.
-    /// @param[in] label     the value name (empty for later elements of a vector).
-    /// @param[in] sublabel  the element label of a vector.
-    /// @param[in] value     the formatted value.
-    /// @return the row.
-    [[nodiscard]] static RowView valueRow(std::string label, std::string sublabel, std::string value)
-    {
-        return {
-            .kind = RowKind::VALUE,
-            .label = std::move(label),
-            .sublabel = std::move(sublabel),
-            .value = std::move(value),
-            .is_default = false,
-            .value_width = {},
-        };
-    }
-
     // --- Measuring ----------------------------------------------------------------------------
 
     /// @brief Measures a text.
@@ -523,11 +549,9 @@ private:
         view.size.y = badges_bottom + _style.section_gap;
     }
 
-    std::reference_wrapper<const model::Catalog> _catalog; ///< The loaded libraries.
-    std::reference_wrapper<const model::Flow> _flow;       ///< The flow.
-    std::vector<std::string> _categories;                  ///< Node categories (header colours).
-    ui::TextMeasure _measure;                              ///< Text measurement of the UI backend.
-    NodeStyle _style;                                      ///< Node sizes.
+    std::vector<std::string> _categories; ///< Node categories (header colours).
+    ui::TextMeasure _measure;             ///< Text measurement of the UI backend.
+    NodeStyle _style;                     ///< Node sizes.
 };
 
 /// @brief Finds a pin of a node view.

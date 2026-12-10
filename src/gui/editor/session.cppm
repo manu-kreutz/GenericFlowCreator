@@ -251,14 +251,16 @@ public:
     }
 
     /// @brief Paints the editor view as of the last update.
-    /// @param[in,out] list     the draw list.
-    /// @param[in]     palette  the colours.
-    void paint(ui::DrawList & list, const ui::Palette & palette) const
+    /// @param[in] palette  the colours.
+    /// @return the drawing commands in view coordinates; none while no flow is shown.
+    [[nodiscard]] ui::DrawList paint(const ui::Palette & palette) const
     {
-        if (_document.hasFlow() && !_document.viewsStale())
+        if (!_document.hasFlow() || _document.viewsStale())
         {
-            Painter{ list, palette, _style }.paint(_document.scene(), _document.state(), _overlay, _view_size);
+            return {};
         }
+        Painter painter{ palette, _style };
+        return std::move(painter).paint(_document.scene(), _document.state(), _overlay, _view_size);
     }
 
 private:
