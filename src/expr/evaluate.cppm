@@ -1,3 +1,7 @@
+module;
+
+#include "gfc/contracts.hpp"
+
 export module gfc.expr:evaluate;
 
 import std;
@@ -25,9 +29,19 @@ namespace gfc::expr::detail {
 using NodeValue = std::variant<Value, GroupValue>;
 using NodeResult = std::expected<NodeValue, FormulaError>;
 
-/// A binary operation on single elements. A plain function type rather than a template, so all
-/// operators share one implementation of broadcast().
-using ElementOperation = double (*)(double, double);
+/// A binary operation on single elements.
+using ElementOperation = std::function_ref<double(double, double)>;
+
+/// @brief Reads an element of an operand that takes part in an element-wise operation; a scalar stands for
+/// every element (broadcast).
+/// @param[in] value    the operand.
+/// @param[in] element  the element position in the result.
+/// @return the element at @p element, or the only element of a scalar.
+[[nodiscard]] double elementAt(const Value & value, std::size_t element)
+{
+    const std::size_t position = value.elements.size() == 1 ? 0 : element;
+    return value.elements.at(position);
+}
 
 /// @brief Combines two values element by element; a scalar operand is used for every element.
 /// @param[in] lhs        the left operand.
@@ -39,10 +53,10 @@ using ElementOperation = double (*)(double, double);
     const std::size_t size = std::max(lhs.elements.size(), rhs.elements.size());
     Value result;
     result.elements.reserve(size);
-    for (std::size_t index = 0; index < size; ++index)
+    for (std::size_t element = 0; element < size; ++element)
     {
-        const double left = lhs.elements.at(lhs.elements.size() == 1 ? 0 : index);
-        const double right = rhs.elements.at(rhs.elements.size() == 1 ? 0 : index);
+        const double left = elementAt(lhs, element);
+        const double right = elementAt(rhs, element);
         result.elements.push_back(operation(left, right));
     }
     return result;
@@ -52,7 +66,7 @@ using ElementOperation = double (*)(double, double);
 /// @param[in] operand    the value.
 /// @param[in] operation  the function applied to each element.
 /// @return the value of the results, as large as @p operand.
-[[nodiscard]] Value map(const Value & operand, const std::function<double(double)> & operation)
+[[nodiscard]] Value map(const Value & operand, std::function_ref<double(double)> operation)
 {
     Value result;
     result.elements.reserve(operand.elements.size());
@@ -64,7 +78,66 @@ using ElementOperation = double (*)(double, double);
 /// @param[in] value  the boolean.
 /// @return 1.0 for true, 0.0 for false.
 [[nodiscard]] double truth(bool value) noexcept
-{ return value ? 1.0 : 0.0; }
+{
+    return value ? 1.0 : 0.0;
+}
+
+/// @brief Applies a binary operator to one element of each operand. Comparisons use the quiet comparison
+/// functions, so NaN never raises a floating-point exception.
+/// @param[in] op     the operator.
+/// @param[in] left   the element of the left operand.
+/// @param[in] right  the element of the right operand.
+/// @return the result element; booleans are 1 or 0.
+[[nodiscard]] double applyBinary(BinaryOperator op, double left, double right) noexcept
+{
+    switch (op) // GCOVR_EXCL_BR_LINE: exhaustive switch over an enum class, out-of-range values cannot occur
+    {
+    case BinaryOperator::OR:
+        return truth(isTrue(left) || isTrue(right));
+    case BinaryOperator::AND:
+        return truth(isTrue(left) && isTrue(right));
+    case BinaryOperator::LESS:
+        return truth(std::isless(left, right));
+    case BinaryOperator::LESS_EQUAL:
+        return truth(std::islessequal(left, right));
+    case BinaryOperator::GREATER:
+        return truth(std::isgreater(left, right));
+    case BinaryOperator::GREATER_EQUAL:
+        return truth(std::isgreaterequal(left, right));
+    case BinaryOperator::EQUAL:
+        return truth(!std::islessgreater(left, right));
+    case BinaryOperator::NOT_EQUAL:
+        return truth(std::islessgreater(left, right));
+    case BinaryOperator::ADD:
+        return left + right;
+    case BinaryOperator::SUBTRACT:
+        return left - right;
+    case BinaryOperator::MULTIPLY:
+        return left * right;
+    case BinaryOperator::DIVIDE:
+        return left / right;
+    }
+    std::unreachable();
+}
+
+/// @brief Folds one element into the running result of a reduction.
+/// @param[in] function     SUM, MIN, MAX or AVG (AVG sums here and divides at the end).
+/// @param[in] accumulated  the result so far.
+/// @param[in] next         the next element.
+/// @return the new result.
+/// @pre `isReduction(function)`
+[[nodiscard]] double accumulate(Function function, double accumulated, double next) GFC_PRE(isReduction(function))
+{
+    if (function == Function::MIN)
+    {
+        return std::min(accumulated, next);
+    }
+    if (function == Function::MAX)
+    {
+        return std::max(accumulated, next);
+    }
+    return accumulated + next;
+}
 
 /// @brief What the evaluation of one node needs to know about it besides its content.
 struct NodeSite
@@ -119,7 +192,9 @@ private:
     /// @param[in] message  what is wrong.
     /// @return the error.
     [[nodiscard]] static std::unexpected<FormulaError> fail(std::size_t column, std::string message)
-    { return std::unexpected{ FormulaError{ .message = std::move(message), .column = column } }; }
+    {
+        return std::unexpected{ FormulaError{ .message = std::move(message), .column = column } };
+    }
 
     /// @brief Reads the result of an already evaluated node that is not a pin group.
     /// @param[in] index  the node.
@@ -139,7 +214,9 @@ private:
     /// @param[in] site     the node's position (unused).
     /// @return the literal's value in SI units.
     static NodeResult evaluate(const Literal & literal, [[maybe_unused]] const NodeSite & site)
-    { return Value{ { literal.value.value } }; }
+    {
+        return Value{ { literal.value.value } };
+    }
 
     /// @brief Looks up the value of a reference.
     /// @param[in] reference    the reference.
@@ -260,107 +337,20 @@ private:
         {
             return std::unexpected{ std::move(rhs.error()) };
         }
-
-        switch (binary.op) // GCOVR_EXCL_BR_LINE: exhaustive switch over an enum class, out-of-range values cannot occur
+        const auto is_zero = [](double value)
         {
-        case BinaryOperator::OR:
-            return broadcast(*lhs,
-                             *rhs,
-                             [](double left, double right)
-                             {
-                                 return truth(isTrue(left) || isTrue(right));
-                             });
-        case BinaryOperator::AND:
-            return broadcast(*lhs,
-                             *rhs,
-                             [](double left, double right)
-                             {
-                                 return truth(isTrue(left) && isTrue(right));
-                             });
-        case BinaryOperator::LESS:
-            return broadcast(*lhs,
-                             *rhs,
-                             [](double left, double right)
-                             {
-                                 return truth(std::isless(left, right));
-                             });
-        case BinaryOperator::LESS_EQUAL:
-            return broadcast(*lhs,
-                             *rhs,
-                             [](double left, double right)
-                             {
-                                 return truth(std::islessequal(left, right));
-                             });
-        case BinaryOperator::GREATER:
-            return broadcast(*lhs,
-                             *rhs,
-                             [](double left, double right)
-                             {
-                                 return truth(std::isgreater(left, right));
-                             });
-        case BinaryOperator::GREATER_EQUAL:
-            return broadcast(*lhs,
-                             *rhs,
-                             [](double left, double right)
-                             {
-                                 return truth(std::isgreaterequal(left, right));
-                             });
-        case BinaryOperator::EQUAL:
-            return broadcast(*lhs,
-                             *rhs,
-                             [](double left, double right)
-                             {
-                                 return truth(!std::islessgreater(left, right));
-                             });
-        case BinaryOperator::NOT_EQUAL:
-            return broadcast(*lhs,
-                             *rhs,
-                             [](double left, double right)
-                             {
-                                 return truth(std::islessgreater(left, right));
-                             });
-        case BinaryOperator::ADD:
-            return finite(broadcast(*lhs,
-                                    *rhs,
-                                    [](double left, double right)
-                                    {
-                                        return left + right;
-                                    }),
-                          site.column);
-        case BinaryOperator::SUBTRACT:
-            return finite(broadcast(*lhs,
-                                    *rhs,
-                                    [](double left, double right)
-                                    {
-                                        return left - right;
-                                    }),
-                          site.column);
-        case BinaryOperator::MULTIPLY:
-            return finite(broadcast(*lhs,
-                                    *rhs,
-                                    [](double left, double right)
-                                    {
-                                        return left * right;
-                                    }),
-                          site.column);
-        case BinaryOperator::DIVIDE:
-            if (std::ranges::any_of(rhs->elements,
-                                    [](double value)
-                                    {
-                                        return !std::islessgreater(value, 0.0);
-                                    }))
-            {
-                return fail(site.column, "division by zero");
-            }
-            return finite(broadcast(*lhs,
-                                    *rhs,
-                                    [](double left, double right)
-                                    {
-                                        return left / right;
-                                    }),
-                          site.column);
+            return !std::islessgreater(value, 0.0);
+        };
+        if (binary.op == BinaryOperator::DIVIDE && std::ranges::any_of(rhs->elements, is_zero))
+        {
+            return fail(site.column, "division by zero");
         }
-        std::unreachable();
+        const auto apply = [op = binary.op](double left, double right)
+        {
+            return applyBinary(op, left, right);
+        };
+        // Comparisons and logic always give 1 or 0; only arithmetic can overflow.
+        return finite(broadcast(*lhs, *rhs, apply), site.column);
     }
 
     /// @brief Evaluates a power element-wise.
@@ -374,12 +364,11 @@ private:
         {
             return std::unexpected{ std::move(base.error()) };
         }
-        return finite(map(*base,
-                          [&](double value)
-                          {
-                              return std::pow(value, power.exponent);
-                          }),
-                      site.column);
+        const auto raise = [&](double value)
+        {
+            return std::pow(value, power.exponent);
+        };
+        return finite(map(*base, raise), site.column);
     }
 
     /// @brief Evaluates a function call.
@@ -388,54 +377,82 @@ private:
     /// @return the result, or an argument's error, or a domain error such as sqrt() of a negative value.
     NodeResult evaluate(const Call & call, const NodeSite & site) const
     {
-        if (call.function == "if")
+        const std::optional<Function> function = functionNamed(call.function);
+        GFC_ASSERT(function.has_value()); // the checker rejected unknown functions
+        switch (*function)                // GCOVR_EXCL_BR_LINE: exhaustive switch over an enum class
         {
+        case Function::IF:
             return evaluateIf(call, site.result_size);
+        case Function::POSITIONS:
+            return positions(site.result_size);
+        case Function::ABS:
+        case Function::SQRT:
+        case Function::SUM:
+        case Function::MIN:
+        case Function::MAX:
+        case Function::AVG:
+            break;
         }
-        if (call.function == "positions")
-        {
-            // 1, 2, …, n over the index set; the argument names the set and has no value itself.
-            auto positions = std::views::iota(std::size_t{ 1 }, site.result_size + 1)
-                             | std::views::transform(
-                                 [](std::size_t position)
-                                 {
-                                     return static_cast<double>(position);
-                                 })
-                             | std::ranges::to<std::vector<double>>();
-            return Value{ std::move(positions) };
-        }
-
-        const NodeResult & argument = _results.at(call.arguments.at(0));
+        const NodeResult & argument = _results.at(call.arguments.front());
         if (!argument.has_value())
         {
             return argument;
         }
-        if (call.function == "abs")
+        if (*function == Function::ABS)
         {
-            return map(std::get<Value>(*argument),
-                       [](double value)
-                       {
-                           return std::abs(value);
-                       });
+            return map(std::get<Value>(*argument), absolute);
         }
-        if (call.function == "sqrt")
+        if (*function == Function::SQRT)
         {
-            const auto & operand = std::get<Value>(*argument);
-            if (std::ranges::any_of(operand.elements,
-                                    [](double value)
-                                    {
-                                        return value < 0.0;
-                                    }))
-            {
-                return fail(site.column, "sqrt() of a negative value");
-            }
-            return map(operand,
-                       [](double value)
-                       {
-                           return std::sqrt(value);
-                       });
+            return squareRoot(std::get<Value>(*argument), site.column);
         }
-        return reduce(call.function, *argument, site);
+        return reduce(*function, *argument, site);
+    }
+
+    /// @brief Computes the magnitude of an element.
+    /// @param[in] value  the element.
+    /// @return |@p value|.
+    [[nodiscard]] static double absolute(double value) noexcept
+    {
+        return std::abs(value);
+    }
+
+    /// @brief Numbers the elements of an index set: 1, 2, …, n. The argument of positions() names the set
+    /// and has no value itself.
+    /// @param[in] size  the number of elements n.
+    /// @return the positions.
+    [[nodiscard]] static NodeResult positions(std::size_t size)
+    {
+        const auto to_number = [](std::size_t position)
+        {
+            return static_cast<double>(position);
+        };
+        constexpr std::size_t FIRST_POSITION = 1;
+        const std::size_t past_last = size + 1;
+        auto numbered =
+            std::views::iota(FIRST_POSITION, past_last) | std::views::transform(to_number) | std::ranges::to<std::vector<double>>();
+        return Value{ std::move(numbered) };
+    }
+
+    /// @brief Takes the square root element-wise.
+    /// @param[in] operand  the value.
+    /// @param[in] column   where to report an error.
+    /// @return the roots, or an error if an element is negative.
+    [[nodiscard]] static NodeResult squareRoot(const Value & operand, std::size_t column)
+    {
+        const auto is_negative = [](double value)
+        {
+            return value < 0.0;
+        };
+        if (std::ranges::any_of(operand.elements, is_negative))
+        {
+            return fail(column, "sqrt() of a negative value");
+        }
+        const auto root = [](double value)
+        {
+            return std::sqrt(value);
+        };
+        return map(operand, root);
     }
 
     /// @brief Chooses element-wise between two values; only the branches actually chosen must be valid.
@@ -444,109 +461,97 @@ private:
     /// @return the chosen elements, or the error of the condition or of a chosen branch.
     [[nodiscard]] NodeResult evaluateIf(const Call & call, std::size_t size) const
     {
-        auto condition = scalarOrVector(call.arguments.at(0));
+        auto condition = scalarOrVector(call.arguments.at(IF_CONDITION));
         if (!condition.has_value())
         {
             return std::unexpected{ std::move(condition.error()) };
         }
-        const auto chosen = [&](std::size_t element)
-        {
-            return isTrue(condition->elements.at(condition->elements.size() == 1 ? 0 : element));
-        };
+        // Each branch is evaluated at most once, and only if an element chooses it.
         std::optional<Value> when_true;
         std::optional<Value> when_false;
         Value result;
         for (std::size_t element = 0; element < size; ++element)
         {
-            std::optional<Value> & branch = chosen(element) ? when_true : when_false;
+            const bool chosen = isTrue(elementAt(*condition, element));
+            std::optional<Value> & branch = chosen ? when_true : when_false;
             if (!branch.has_value())
             {
-                auto value = scalarOrVector(call.arguments.at(chosen(element) ? 1 : 2));
+                const std::size_t argument = chosen ? IF_THEN : IF_ELSE;
+                auto value = scalarOrVector(call.arguments.at(argument));
                 if (!value.has_value())
                 {
                     return std::unexpected{ std::move(value.error()) };
                 }
                 branch = std::move(*value);
             }
-            result.elements.push_back(branch->elements.at(branch->elements.size() == 1 ? 0 : element));
+            result.elements.push_back(elementAt(*branch, element));
         }
         return result;
     }
 
-    /// @brief Computes sum, min, max or avg over the pins of a group (element-wise) or over the elements of a vector.
-    /// @param[in] function  "sum", "min", "max" or "avg".
+    /// @brief Collects the items a reduction runs over: the connected pins of a group, or the elements of a
+    /// vector as scalars.
     /// @param[in] argument  the pin group or the vector.
-    /// @param[in] site      the node's position and result size (an empty sum has this many zeros).
-    /// @return the result, or an error if min, max or avg get no connected pins.
-    [[nodiscard]] static NodeResult reduce(std::string_view function, const NodeValue & argument, const NodeSite & site)
+    /// @return the items.
+    [[nodiscard]] static std::vector<Value> reductionItems(const NodeValue & argument)
     {
         std::vector<Value> items;
         if (const auto group = core::alternative<GroupValue>(argument))
         {
-            for (const std::optional<Value> & pin : *group)
+            const auto is_connected = [](const std::optional<Value> & pin)
             {
-                if (pin.has_value())
-                {
-                    items.push_back(*pin);
-                }
+                return pin.has_value();
+            };
+            for (const std::optional<Value> & pin : *group | std::views::filter(is_connected))
+            {
+                items.push_back(*pin);
             }
+            return items;
         }
-        else
+        for (const double element : std::get<Value>(argument).elements)
         {
-            for (const double element : std::get<Value>(argument).elements)
-            {
-                items.push_back(Value{ { element } });
-            }
+            items.push_back(Value{ { element } });
         }
+        return items;
+    }
 
+    /// @brief Computes sum, min, max or avg over the pins of a group (element-wise) or over the elements of a vector.
+    /// @param[in] function  SUM, MIN, MAX or AVG.
+    /// @param[in] argument  the pin group or the vector.
+    /// @param[in] site      the node's position and result size (an empty sum has this many zeros).
+    /// @return the result, or an error if min, max or avg get no connected pins.
+    /// @pre `isReduction(function)`
+    [[nodiscard]] static NodeResult reduce(Function function, const NodeValue & argument, const NodeSite & site)
+        GFC_PRE(isReduction(function))
+    {
+        const std::vector<Value> items = reductionItems(argument);
         if (items.empty())
         {
-            if (function == "sum")
+            if (function == Function::SUM)
             {
                 return Value{ std::vector<double>(site.result_size, 0.0) };
             }
-            return fail(site.column, std::format("{}() of no connected pins", function));
+            return fail(site.column, std::format("{}() of no connected pins", nameOf(function)));
         }
-
-        Value result = items.front();
-        for (const Value & item : items | std::views::drop(1))
+        const auto fold = [function](double accumulated, double next)
         {
-            if (function == "min")
-            {
-                result = broadcast(result,
-                                   item,
-                                   [](double left, double right)
-                                   {
-                                       return std::min(left, right);
-                                   });
-            }
-            else if (function == "max")
-            {
-                result = broadcast(result,
-                                   item,
-                                   [](double left, double right)
-                                   {
-                                       return std::max(left, right);
-                                   });
-            }
-            else
-            {
-                result = broadcast(result,
-                                   item,
-                                   [](double left, double right)
-                                   {
-                                       return left + right;
-                                   });
-            }
-        }
-        if (function == "avg")
+            return accumulate(function, accumulated, next);
+        };
+        const auto combine = [&fold](const Value & accumulated, const Value & item)
         {
+            return broadcast(accumulated, item, fold);
+        };
+        // `items` is not empty, so the fold has a result.
+        Value result = *std::ranges::fold_left_first(items, combine);
+        if (function == Function::AVG)
+        {
+            // mean = sum of the n items / n
             const auto count = static_cast<double>(items.size());
-            result = map(result,
-                         [count](double value)
-                         {
-                             return value / count;
-                         });
+            const auto divide_by_count = [count](double value)
+            {
+                return value / count;
+            };
+            result = map(result, divide_by_count);
         }
         return finite(std::move(result), site.column);
     }
@@ -581,6 +586,8 @@ export namespace gfc::expr {
 /// @return the value (one element per index of the result type), or the first error that reached the
 ///         result: division by zero, overflow, unconnected pins, missing values.
 [[nodiscard]] std::expected<Value, FormulaError> evaluate(const CheckedExpression & expression, const Environment & environment)
-{ return detail::Evaluator{}.run(expression, environment); }
+{
+    return detail::Evaluator{}.run(expression, environment);
+}
 
 } // namespace gfc::expr

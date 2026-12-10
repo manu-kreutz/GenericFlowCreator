@@ -27,10 +27,14 @@ TEST(ResolveLogFilePath, DirectoryGetsTimestampedFileName)
 }
 
 TEST(ResolveLogFilePath, FilePathIsUsedAsIs)
-{ EXPECT_EQ(gfc::log::resolveLogFilePath("/tmp/my.log", START_TIME), std::filesystem::path{ "/tmp/my.log" }); }
+{
+    EXPECT_EQ(gfc::log::resolveLogFilePath("/tmp/my.log", START_TIME), std::filesystem::path{ "/tmp/my.log" });
+}
 
 TEST(ResolveLogFilePathContracts, RejectsEmptyPath)
-{ EXPECT_CONTRACT_VIOLATION(static_cast<void>(gfc::log::resolveLogFilePath("", START_TIME))); }
+{
+    EXPECT_CONTRACT_VIOLATION(static_cast<void>(gfc::log::resolveLogFilePath("", START_TIME)));
+}
 
 TEST(Logger, WritesAllLevelsWithCallSite)
 {

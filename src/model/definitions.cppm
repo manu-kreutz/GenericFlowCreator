@@ -10,6 +10,21 @@ export namespace gfc::model {
 /// @brief Largest number of pins in a pin group.
 inline constexpr std::size_t MAX_PIN_COUNT = 1024;
 
+/// Whether a pin is a single pin or one pin of a group (LNG-016).
+enum class PinKind : std::uint8_t
+{
+    SINGLE, ///< The only pin of its declaration.
+    GROUP,  ///< One of several pins of a declaration, addressed by index.
+};
+
+/// @brief Classifies the pins of a declaration by their number.
+/// @param[in] count  the number of pins the declaration has.
+/// @return GROUP for more than one pin, SINGLE otherwise.
+[[nodiscard]] constexpr PinKind pinKind(std::size_t count) noexcept
+{
+    return count > 1 ? PinKind::GROUP : PinKind::SINGLE;
+}
+
 /// Direction of the data flow through a pin. Outputs are computed by their node, inputs receive the
 /// values of the output linked to them.
 enum class Direction : std::uint8_t
@@ -114,13 +129,17 @@ struct NodeType
     /// @param[in] name  the pin name.
     /// @return the pin called @p name, or std::nullopt.
     [[nodiscard]] core::OptionalRef<PinDeclaration> findPin(std::string_view name) const
-    { return core::findFirst(pins, name, &PinDeclaration::name); }
+    {
+        return core::findFirst(pins, name, &PinDeclaration::name);
+    }
 
     /// @brief Looks up a parameter.
     /// @param[in] name  the parameter name.
     /// @return the parameter called @p name, or std::nullopt.
     [[nodiscard]] core::OptionalRef<Parameter> findParameter(std::string_view name) const
-    { return core::findFirst(parameters, name, &Parameter::name); }
+    {
+        return core::findFirst(parameters, name, &Parameter::name);
+    }
 
     /// @brief Compares all members.
     /// @return true if both objects are equal member by member.
@@ -154,19 +173,25 @@ struct Catalog
     /// @param[in] id  the library id.
     /// @return the library with id @p id, or std::nullopt.
     [[nodiscard]] core::OptionalRef<Library> findLibrary(std::string_view id) const
-    { return core::findFirst(libraries, id, &Library::id); }
+    {
+        return core::findFirst(libraries, id, &Library::id);
+    }
 
     /// @brief Looks up a node type in all loaded libraries.
     /// @param[in] id  the node type id.
     /// @return the node type with id @p id, or std::nullopt.
     [[nodiscard]] core::OptionalRef<NodeType> findNodeType(std::string_view id) const
-    { return core::findFirst(libraries | std::views::transform(&Library::node_types) | std::views::join, id, &NodeType::id); }
+    {
+        return core::findFirst(libraries | std::views::transform(&Library::node_types) | std::views::join, id, &NodeType::id);
+    }
 
     /// @brief Looks up a pin type in all loaded libraries.
     /// @param[in] id  the pin type id.
     /// @return the pin type with id @p id, or std::nullopt.
     [[nodiscard]] core::OptionalRef<PinType> findPinType(std::string_view id) const
-    { return core::findFirst(libraries | std::views::transform(&Library::pin_types) | std::views::join, id, &PinType::id); }
+    {
+        return core::findFirst(libraries | std::views::transform(&Library::pin_types) | std::views::join, id, &PinType::id);
+    }
 
     /// @brief Compares all members.
     /// @return true if both objects are equal member by member.
@@ -193,6 +218,8 @@ struct Catalog
 /// @param[in] name  the name to check.
 /// @return true if @p name is an identifier: a letter or '_' first, then letters, digits or '_'.
 [[nodiscard]] constexpr bool isIdentifier(std::string_view name) noexcept
-{ return units::isValidUnitSymbol(name); }
+{
+    return units::isValidUnitSymbol(name);
+}
 
 } // namespace gfc::model

@@ -32,32 +32,44 @@ struct Value
     /// @brief Accesses the members of an object.
     /// @return the members if this is an object, otherwise std::nullopt.
     [[nodiscard]] core::OptionalRef<Object> asObject() const noexcept
-    { return core::alternative<Object>(content); }
+    {
+        return core::alternative<Object>(content);
+    }
 
     /// @brief Accesses the elements of an array.
     /// @return the elements if this is an array, otherwise std::nullopt.
     [[nodiscard]] core::OptionalRef<Array> asArray() const noexcept
-    { return core::alternative<Array>(content); }
+    {
+        return core::alternative<Array>(content);
+    }
 
     /// @brief Accesses the text of a string.
     /// @return the text if this is a string, otherwise std::nullopt.
     [[nodiscard]] core::OptionalRef<std::string> asString() const noexcept
-    { return core::alternative<std::string>(content); }
+    {
+        return core::alternative<std::string>(content);
+    }
 
     /// @brief Reads a number.
     /// @return the number if this is a number, otherwise std::nullopt.
     [[nodiscard]] std::optional<double> asNumber() const noexcept
-    { return core::alternative<double>(content); }
+    {
+        return core::alternative<double>(content);
+    }
 
     /// @brief Reads a boolean.
     /// @return the boolean if this is a boolean, otherwise std::nullopt.
     [[nodiscard]] std::optional<bool> asBool() const noexcept
-    { return core::alternative<bool>(content); }
+    {
+        return core::alternative<bool>(content);
+    }
 
     /// @brief Tells whether this is null.
     /// @return true if this is null.
     [[nodiscard]] bool isNull() const noexcept
-    { return std::holds_alternative<Null>(content); }
+    {
+        return std::holds_alternative<Null>(content);
+    }
 
     /// @brief Compares two values deeply.
     /// @param[in] lhs  the first value.
@@ -82,7 +94,9 @@ struct Member
 /// @param[in] rhs  the second value.
 /// @return true if both values have the same type and content.
 bool operator==(const Value & lhs, const Value & rhs)
-{ return lhs.content == rhs.content; }
+{
+    return lhs.content == rhs.content;
+}
 
 core::OptionalRef<Value> Value::find(std::string_view key) const
 {
@@ -104,7 +118,9 @@ core::OptionalRef<Value> Value::find(std::string_view key) const
 /// @return a short name of the type of @p value ("null", "boolean", "number", "string", "array", "object").
 [[nodiscard]] std::string_view typeName(const Value & value) noexcept
 {
-    static constexpr std::array<std::string_view, 6> NAMES{ "null", "boolean", "number", "string", "array", "object" };
+    // One name per alternative of Value::content, in the order of the alternatives.
+    constexpr std::size_t ALTERNATIVES = std::variant_size_v<decltype(Value::content)>;
+    static constexpr std::array<std::string_view, ALTERNATIVES> NAMES{ "null", "boolean", "number", "string", "array", "object" };
     return NAMES.at(value.content.index());
 }
 
@@ -112,6 +128,8 @@ core::OptionalRef<Value> Value::find(std::string_view key) const
 /// @param[in] members  the members in order.
 /// @return the object value.
 [[nodiscard]] Value object(std::initializer_list<Member> members)
-{ return Value{ Object{ members } }; }
+{
+    return Value{ Object{ members } };
+}
 
 } // namespace gfc::data

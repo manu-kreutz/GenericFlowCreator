@@ -41,7 +41,9 @@ struct Unit
     /// @param[in] other  the unit to compare with.
     /// @return true if symbol, kind, factor and display flag are equal.
     [[nodiscard]] bool operator==(const Unit & other) const noexcept
-    { return symbol == other.symbol && kind == other.kind && std::equal_to<>{}(factor, other.factor) && display == other.display; }
+    {
+        return symbol == other.symbol && kind == other.kind && std::equal_to<>{}(factor, other.factor) && display == other.display;
+    }
 };
 
 /// @brief Checks a unit symbol that a definition file wants to add.
@@ -124,30 +126,40 @@ public:
     /// @param[in] id  the kind id to check.
     /// @return true if @p id identifies a kind of this registry.
     [[nodiscard]] bool contains(KindId id) const noexcept
-    { return id.get() < _kinds.size(); }
+    {
+        return id.get() < _kinds.size();
+    }
 
     /// @brief Gives access to a kind.
     /// @param[in] id  a kind of this registry.
     /// @pre `contains(id)`
     /// @return the kind.
     [[nodiscard]] const Kind & kind(KindId id) const GFC_PRE(contains(id))
-    { return _kinds.at(id.get()); }
+    {
+        return _kinds.at(id.get());
+    }
 
     /// @brief Looks up a unit.
     /// @param[in] symbol  the unit symbol, e.g. "kW".
     /// @return the unit with symbol @p symbol, or std::nullopt.
     [[nodiscard]] core::OptionalRef<Unit> findUnit(std::string_view symbol) const
-    { return core::findFirst(_units, symbol, &Unit::symbol); }
+    {
+        return core::findFirst(_units, symbol, &Unit::symbol);
+    }
 
     /// @brief Lists the known kinds, indexed by `KindId`.
     /// @return all kinds.
     [[nodiscard]] std::span<const Kind> kinds() const noexcept
-    { return _kinds; }
+    {
+        return _kinds;
+    }
 
     /// @brief Lists the known units.
     /// @return all units.
     [[nodiscard]] std::span<const Unit> units() const noexcept
-    { return _units; }
+    {
+        return _units;
+    }
 
     /// @brief Adds a kind. Adding an existing kind with the same dimension is allowed and returns it.
     /// @param[in] name       kind name, an identifier.

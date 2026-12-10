@@ -28,6 +28,108 @@ struct NodeScopes
     expr::Scope outputs;  ///< The fields of the output pins, which the "outputs" formulas assign.
 };
 
+/// A node type while it is decoded, with the names it has claimed and the names its formulas see.
+struct NodeTypeDraft
+{
+    NodeType type;               ///< The parts decoded so far.
+    std::set<std::string> names; ///< Names of parameters, pins and values, which share one namespace.
+    NodeScopes scopes;           ///< What formulas may read and what the output formulas assign.
+};
+
+/// How a pin direction is written in library files.
+struct DirectionName
+{
+    std::string_view name; ///< The written name.
+    Direction direction;   ///< The direction it stands for.
+};
+
+/// The written names of all pin directions.
+inline constexpr std::array DIRECTION_NAMES{
+    DirectionName{ .name = "input", .direction = Direction::INPUT },
+    DirectionName{ .name = "output", .direction = Direction::OUTPUT },
+};
+
+/// The severities a check may have; written as core::toString names them.
+inline constexpr std::array CHECK_SEVERITIES{ core::Severity::INFO, core::Severity::WARNING, core::Severity::ERROR };
+
+/// The severity of a check that does not name one.
+inline constexpr core::Severity DEFAULT_CHECK_SEVERITY = core::Severity::ERROR;
+
+/// Decodes one element of an array member, given the element and where it is.
+using ElementDecoder = std::function_ref<void(const data::Value &, const core::Location &)>;
+
+/// @brief Decodes every element of an array member.
+/// @param[in,out] reader  the object holding the array; receives the error if a required array is missing.
+/// @param[in] key         the member name.
+/// @param[in] presence    whether the array must be there.
+/// @param[in] decode      called with each element and its location.
+void forEachElement(ObjectReader & reader, std::string_view key, Presence presence, ElementDecoder decode)
+{
+    const auto elements = reader.array(key, presence);
+    if (!elements.has_value())
+    {
+        return;
+    }
+    const core::Location location = reader.at(key);
+    for (const auto [index, element] : core::indexed(*elements))
+    {
+        decode(element, location.child(index));
+    }
+}
+
+/// Collects the parts of a check message, merging adjacent text into one part.
+class MessageBuilder
+{
+public:
+    /// @brief Appends literal text.
+    /// @param[in] text  the text.
+    void addText(std::string_view text)
+    {
+        _literal += text;
+    }
+
+    /// @brief Appends a formula whose value is shown in the message.
+    /// @param[in] formula  the checked formula.
+    void addFormula(expr::CheckedExpression formula)
+    {
+        flushText();
+        _parts.emplace_back(std::move(formula));
+    }
+
+    /// @brief Ends the message.
+    /// @return the text and formula parts in order.
+    [[nodiscard]] std::vector<MessagePart> parts() &&
+    {
+        flushText();
+        return std::move(_parts);
+    }
+
+private:
+    /// @brief Turns the text collected so far into a part.
+    void flushText()
+    {
+        if (_literal.empty())
+        {
+            return;
+        }
+        _parts.emplace_back(std::move(_literal));
+        _literal.clear();
+    }
+
+    std::vector<MessagePart> _parts; ///< The finished parts.
+    std::string _literal;            ///< Text not yet turned into a part.
+};
+
+/// @brief Tells whether a brace in a message is doubled, which stands for a literal brace.
+/// @param[in] text   the message text.
+/// @param[in] brace  the position of a '{' or '}' in @p text.
+/// @return true if the next character is the same brace.
+[[nodiscard]] bool isEscapedBrace(std::string_view text, std::size_t brace)
+{
+    const std::size_t next = brace + 1;
+    return next < text.size() && text.at(next) == text.at(brace);
+}
+
 /// Decodes one library document into a catalog; collects all errors instead of stopping at the first.
 class LibraryDecoder
 {
@@ -44,59 +146,40 @@ public:
     /// @param[in] document  the library document.
     void decode(const data::Value & document)
     {
-        ObjectReader root{ document, core::Location{ .source = _source, .pointer = {}, .column = std::nullopt }, _diagnostics };
+        const core::Location whole_document{ .source = _source, .pointer = {}, .column = std::nullopt };
+        ObjectReader root{ document, whole_document, _diagnostics };
         if (!root.valid())
         {
             return;
         }
-        if (const auto format = root.string("format", true); format.has_value() && *format != LIBRARY_FORMAT)
-        {
-            root.report(root.at("format"), std::format("expected format '{}', got '{}'", LIBRARY_FORMAT, *format));
-        }
-
-        Library library;
-        library.source = _source;
-        if (const auto header = root.required("library"))
-        {
-            ObjectReader reader{ *header, root.at("library"), _diagnostics };
-            library.id = reader.string("id", true).value_or("");
-            library.version = reader.string("version", true).value_or("");
-            library.description = reader.string("description", false).value_or("");
-            reader.finish();
-            if (_catalog.findLibrary(library.id).has_value())
-            {
-                root.report(root.at("library"), std::format("library '{}' is already loaded", library.id));
-            }
-        }
-
-        if (const auto sets = root.object("index_sets", false))
+        checkFormat(root);
+        Library library = decodeHeader(root);
+        if (const auto sets = root.object("index_sets", Presence::OPTIONAL))
         {
             decodeIndexSets(*sets, root.at("index_sets"));
         }
-        if (const auto kinds = root.array("kinds", false))
+        const auto decode_kind = [this](const data::Value & element, const core::Location & location)
         {
-            decodeKinds(*kinds, root.at("kinds"));
-        }
-        if (const auto units = root.array("units", false))
+            decodeKind(element, location);
+        };
+        forEachElement(root, "kinds", Presence::OPTIONAL, decode_kind);
+        const auto decode_unit = [this](const data::Value & element, const core::Location & location)
         {
-            decodeUnits(*units, root.at("units"));
-        }
-        if (const auto pin_types = root.array("pin_types", false))
+            decodeUnit(element, location);
+        };
+        forEachElement(root, "units", Presence::OPTIONAL, decode_unit);
+        const auto decode_pin_type = [this, &library](const data::Value & element, const core::Location & location)
         {
-            for (const auto [index, pin_type] : core::indexed(*pin_types))
-            {
-                decodePinType(pin_type, root.at("pin_types").child(index), library);
-            }
-        }
+            decodePinType(element, location, library);
+        };
+        forEachElement(root, "pin_types", Presence::OPTIONAL, decode_pin_type);
         // Pin types must be visible while node types are checked.
         _catalog.libraries.push_back(std::move(library));
-        if (const auto node_types = root.array("node_types", false))
+        const auto decode_node_type = [this](const data::Value & element, const core::Location & location)
         {
-            for (const auto [index, node_type] : core::indexed(*node_types))
-            {
-                decodeNodeType(node_type, root.at("node_types").child(index), _catalog.libraries.back());
-            }
-        }
+            decodeNodeType(element, location, _catalog.libraries.back());
+        };
+        forEachElement(root, "node_types", Presence::OPTIONAL, decode_node_type);
         root.finish();
     }
 
@@ -116,12 +199,49 @@ private:
     /// @param[in] location  where the error is.
     /// @param[in] message   what is wrong.
     void report(const core::Location & location, std::string message)
-    { _diagnostics->push_back(core::error(location, std::move(message))); }
+    {
+        _diagnostics->push_back(core::error(location, std::move(message)));
+    }
+
+    /// @brief Checks the format tag of the document.
+    /// @param[in,out] root  the document object; receives the error if the tag is missing or wrong.
+    static void checkFormat(ObjectReader & root)
+    {
+        const auto format = root.string("format", Presence::REQUIRED);
+        if (format.has_value() && *format != LIBRARY_FORMAT)
+        {
+            root.report(root.at("format"), std::format("expected format '{}', got '{}'", LIBRARY_FORMAT, *format));
+        }
+    }
+
+    /// @brief Decodes the "library" header: id, version and description.
+    /// @param[in,out] root  the document object; receives the errors.
+    /// @return the library without pin types and node types.
+    [[nodiscard]] Library decodeHeader(ObjectReader & root)
+    {
+        Library library;
+        library.source = _source;
+        const auto header = root.required("library");
+        if (!header.has_value())
+        {
+            return library;
+        }
+        ObjectReader reader{ *header, root.at("library"), _diagnostics };
+        library.id = reader.string("id", Presence::REQUIRED).value_or("");
+        library.version = reader.string("version", Presence::REQUIRED).value_or("");
+        library.description = reader.string("description", Presence::OPTIONAL).value_or("");
+        reader.finish();
+        if (_catalog.findLibrary(library.id).has_value())
+        {
+            root.report(root.at("library"), std::format("library '{}' is already loaded", library.id));
+        }
+        return library;
+    }
 
     /// @brief Decodes index sets such as "phases": ["L1", "L2", "L3"].
+    /// A name may be defined again by another library only with the same labels.
     /// @param[in] sets      the index sets by name.
     /// @param[in] location  where they are.
-    /// A name may be defined again by another library only with the same labels.
     void decodeIndexSets(const data::Object & sets, const core::Location & location)
     {
         for (const data::Member & member : sets)
@@ -133,19 +253,7 @@ private:
                 report(here, "an index set needs a non-empty array of labels");
                 continue;
             }
-            std::vector<std::string> names;
-            for (const auto [index, element] : core::indexed(*labels))
-            {
-                const auto label = stringValue(element, here.child(index), *_diagnostics);
-                if (label.has_value() && (!isIdentifier(*label) || std::ranges::contains(names, *label)))
-                {
-                    report(here.child(index), std::format("'{}' is not a valid, unique label", *label));
-                }
-                else if (label.has_value())
-                {
-                    names.push_back(*label);
-                }
-            }
+            std::vector<std::string> names = decodeLabels(*labels, here);
             if (const auto existing = _catalog.index_sets.find(member.key);
                 existing != _catalog.index_sets.end() && existing->second != names)
             {
@@ -156,79 +264,117 @@ private:
         }
     }
 
-    /// @brief Decodes additional kinds, each defined by a unit expression of known units.
-    /// @param[in] kinds     the kind definitions.
+    /// @brief Decodes the labels of an index set; each must be a unique identifier.
+    /// @param[in] labels    the label strings.
     /// @param[in] location  where they are.
-    void decodeKinds(const data::Array & kinds, const core::Location & location)
+    /// @return the valid labels in order; the others are reported.
+    [[nodiscard]] std::vector<std::string> decodeLabels(const data::Array & labels, const core::Location & location)
     {
-        for (const auto [index, element] : core::indexed(kinds))
+        std::vector<std::string> names;
+        for (const auto [index, element] : core::indexed(labels))
         {
-            ObjectReader reader{ element, location.child(index), _diagnostics };
-            const auto name = reader.string("name", true);
-            const auto unit = reader.string("unit", true);
-            reader.finish();
-            if (!name.has_value() || !unit.has_value())
+            const core::Location here = location.child(index);
+            const auto label = stringValue(element, here, *_diagnostics);
+            if (!label.has_value())
             {
                 continue;
             }
-            const auto parsed = units::parseUnit(*unit, _catalog.registry);
-            if (!parsed.has_value())
+            if (!isIdentifier(*label) || std::ranges::contains(names, *label))
             {
-                report(reader.at("unit").at(parsed.error().column), parsed.error().message);
+                report(here, std::format("'{}' is not a valid, unique label", *label));
                 continue;
             }
-            if (const auto added = _catalog.registry.addKind(*name, parsed->dimension); !added.has_value())
-            {
-                report(reader.at("name"), added.error());
-            }
+            names.push_back(*label);
+        }
+        return names;
+    }
+
+    /// @brief Decodes an additional kind, defined by a unit expression of known units.
+    /// @param[in] value     the kind definition.
+    /// @param[in] location  where it is.
+    void decodeKind(const data::Value & value, const core::Location & location)
+    {
+        ObjectReader reader{ value, location, _diagnostics };
+        const auto name = reader.string("name", Presence::REQUIRED);
+        const auto unit = reader.string("unit", Presence::REQUIRED);
+        reader.finish();
+        if (!name.has_value() || !unit.has_value())
+        {
+            return;
+        }
+        const auto parsed = units::parseUnit(*unit, _catalog.registry);
+        if (!parsed.has_value())
+        {
+            report(reader.at("unit").at(parsed.error().column), parsed.error().message);
+            return;
+        }
+        if (const auto added = _catalog.registry.addKind(*name, parsed->dimension); !added.has_value())
+        {
+            report(reader.at("name"), added.error());
         }
     }
 
-    /// @brief Decodes additional units, each defined as a quantity of known units ("equals").
-    /// @param[in] unit_list  the unit definitions.
-    /// @param[in] location   where they are.
-    void decodeUnits(const data::Array & unit_list, const core::Location & location)
+    /// @brief Decodes an additional unit, defined as a quantity of known units ("equals").
+    /// @param[in] value     the unit definition.
+    /// @param[in] location  where it is.
+    void decodeUnit(const data::Value & value, const core::Location & location)
     {
-        for (const auto [index, element] : core::indexed(unit_list))
+        ObjectReader reader{ value, location, _diagnostics };
+        const auto symbol = reader.string("symbol", Presence::REQUIRED);
+        const auto equals = reader.string("equals", Presence::REQUIRED);
+        const auto kind_name = reader.string("kind", Presence::OPTIONAL);
+        reader.finish();
+        if (!symbol.has_value() || !equals.has_value())
         {
-            ObjectReader reader{ element, location.child(index), _diagnostics };
-            const auto symbol = reader.string("symbol", true);
-            const auto equals = reader.string("equals", true);
-            const auto kind_name = reader.string("kind", false);
-            reader.finish();
-            if (!symbol.has_value() || !equals.has_value())
+            return;
+        }
+        const auto quantity = units::parseQuantity(*equals, _catalog.registry);
+        if (!quantity.has_value())
+        {
+            report(reader.at("equals").at(quantity.error().column), quantity.error().message);
+            return;
+        }
+        const auto kind = unitKind(reader, kind_name, *quantity, *symbol);
+        if (!kind.has_value())
+        {
+            return;
+        }
+        const units::Unit unit{ .symbol = *symbol, .kind = *kind, .factor = quantity->value, .display = true };
+        if (const auto added = _catalog.registry.addUnit(unit); !added.has_value())
+        {
+            report(reader.at("symbol"), added.error());
+        }
+    }
+
+    /// @brief Determines the kind of a new unit: the declared one, else the kind of its defining quantity.
+    /// @param[in,out] reader  the unit object; receives the error.
+    /// @param[in] kind_name   the declared kind, if any.
+    /// @param[in] quantity    the quantity that defines the unit.
+    /// @param[in] symbol      the unit symbol, for the error message.
+    /// @return the kind, or std::nullopt if it is unknown or does not match the dimension of @p quantity.
+    [[nodiscard]] std::optional<units::KindId> unitKind(ObjectReader & reader,
+                                                        const std::optional<std::string> & kind_name,
+                                                        const units::Quantity & quantity,
+                                                        std::string_view symbol) const
+    {
+        std::optional<units::KindId> kind = quantity.kind;
+        if (kind_name.has_value())
+        {
+            kind = _catalog.registry.findKind(*kind_name);
+            if (!kind.has_value())
             {
-                continue;
-            }
-            const auto quantity = units::parseQuantity(*equals, _catalog.registry);
-            if (!quantity.has_value())
-            {
-                report(reader.at("equals").at(quantity.error().column), quantity.error().message);
-                continue;
-            }
-            std::optional<units::KindId> kind = quantity->kind;
-            if (kind_name.has_value())
-            {
-                kind = _catalog.registry.findKind(*kind_name);
-                if (!kind.has_value())
-                {
-                    report(reader.at("kind"), std::format("unknown kind '{}'", *kind_name));
-                    continue;
-                }
-            }
-            if (!kind.has_value() || _catalog.registry.kind(*kind).dimension != quantity->dimension)
-            {
-                report(
-                    reader.location(),
-                    std::format("unit '{}' needs a 'kind' that matches the dimension {}", *symbol, units::toString(quantity->dimension)));
-                continue;
-            }
-            const units::Unit unit{ .symbol = *symbol, .kind = *kind, .factor = quantity->value, .display = true };
-            if (const auto added = _catalog.registry.addUnit(unit); !added.has_value())
-            {
-                report(reader.at("symbol"), added.error());
+                reader.report(reader.at("kind"), std::format("unknown kind '{}'", *kind_name));
+                return std::nullopt;
             }
         }
+        if (!kind.has_value() || _catalog.registry.kind(*kind).dimension != quantity.dimension)
+        {
+            reader.report(
+                reader.location(),
+                std::format("unit '{}' needs a 'kind' that matches the dimension {}", symbol, units::toString(quantity.dimension)));
+            return std::nullopt;
+        }
+        return kind;
     }
 
     /// @brief Reads a required member naming a kind.
@@ -237,7 +383,7 @@ private:
     /// @return the kind, or std::nullopt if the member is missing or the kind is unknown.
     [[nodiscard]] std::optional<units::KindId> kind(ObjectReader & reader, std::string_view key) const
     {
-        const auto name = reader.string(key, true);
+        const auto name = reader.string(key, Presence::REQUIRED);
         if (!name.has_value())
         {
             return std::nullopt;
@@ -258,39 +404,46 @@ private:
     {
         ObjectReader reader{ value, location, _diagnostics };
         PinType pin_type;
-        pin_type.id = reader.string("id", true).value_or("");
-        pin_type.description = reader.string("description", false).value_or("");
+        pin_type.id = reader.string("id", Presence::REQUIRED).value_or("");
+        pin_type.description = reader.string("description", Presence::OPTIONAL).value_or("");
         if (_catalog.findPinType(pin_type.id).has_value() || std::ranges::contains(library.pin_types, pin_type.id, &PinType::id))
         {
             reader.report(reader.at("id"), std::format("pin type '{}' is already defined", pin_type.id));
         }
-        if (const auto fields = reader.array("fields", true))
+        const auto decode_field = [this, &pin_type](const data::Value & element, const core::Location & field_location)
         {
-            for (const auto [index, element] : core::indexed(*fields))
-            {
-                ObjectReader field_reader{ element, reader.at("fields").child(index), _diagnostics };
-                const auto name = field_reader.string("name", true);
-                const auto field_kind = kind(field_reader, "kind");
-                const auto over = field_reader.string("over", false);
-                field_reader.finish();
-                if (name.has_value() && (!isIdentifier(*name) || std::ranges::contains(pin_type.fields, *name, &Field::name)))
-                {
-                    field_reader.report(field_reader.at("name"), std::format("'{}' is not a valid, unique field name", *name));
-                    continue;
-                }
-                if (over.has_value() && !_catalog.index_sets.contains(*over))
-                {
-                    field_reader.report(field_reader.at("over"), std::format("unknown index set '{}'", *over));
-                    continue;
-                }
-                if (name.has_value() && field_kind.has_value())
-                {
-                    pin_type.fields.push_back({ .name = *name, .kind = *field_kind, .index_set = over });
-                }
-            }
-        }
+            decodeField(element, field_location, pin_type);
+        };
+        forEachElement(reader, "fields", Presence::REQUIRED, decode_field);
         reader.finish();
         library.pin_types.push_back(std::move(pin_type));
+    }
+
+    /// @brief Decodes a field of a pin type.
+    /// @param[in] value          the field definition.
+    /// @param[in] location       where it is.
+    /// @param[in,out] pin_type   receives the field.
+    void decodeField(const data::Value & value, const core::Location & location, PinType & pin_type)
+    {
+        ObjectReader reader{ value, location, _diagnostics };
+        const auto name = reader.string("name", Presence::REQUIRED);
+        const auto field_kind = kind(reader, "kind");
+        const auto over = reader.string("over", Presence::OPTIONAL);
+        reader.finish();
+        if (name.has_value() && (!isIdentifier(*name) || std::ranges::contains(pin_type.fields, *name, &Field::name)))
+        {
+            reader.report(reader.at("name"), std::format("'{}' is not a valid, unique field name", *name));
+            return;
+        }
+        if (over.has_value() && !_catalog.index_sets.contains(*over))
+        {
+            reader.report(reader.at("over"), std::format("unknown index set '{}'", *over));
+            return;
+        }
+        if (name.has_value() && field_kind.has_value())
+        {
+            pin_type.fields.push_back({ .name = *name, .kind = *field_kind, .index_set = over });
+        }
     }
 
     /// @brief Reserves a name of a node type (parameters, pins and values share one namespace).
@@ -315,6 +468,24 @@ private:
         return true;
     }
 
+    /// @brief Decodes the id, title and description of a node type.
+    /// @param[in,out] reader  the node type object; receives the error if the id is taken.
+    /// @param[in] library     the library the node type belongs to.
+    /// @return the node type without parameters, pins, formulas and checks.
+    [[nodiscard]] NodeType decodeNodeTypeHeader(ObjectReader & reader, const Library & library) const
+    {
+        NodeType type;
+        type.library = library.id;
+        type.id = reader.string("id", Presence::REQUIRED).value_or("");
+        type.title = reader.string("title", Presence::OPTIONAL).value_or(type.id);
+        type.description = reader.string("description", Presence::OPTIONAL).value_or("");
+        if (std::ranges::contains(library.node_types, type.id, &NodeType::id) || _catalog.findNodeType(type.id).has_value())
+        {
+            reader.report(reader.at("id"), std::format("node type '{}' is already defined", type.id));
+        }
+        return type;
+    }
+
     /// @brief Decodes a node type: parameters, pins, values, outputs and checks, in this order.
     /// @param[in] value       the node type definition.
     /// @param[in] location    where it is.
@@ -322,94 +493,90 @@ private:
     void decodeNodeType(const data::Value & value, const core::Location & location, Library & library)
     {
         ObjectReader reader{ value, location, _diagnostics };
-        NodeType type;
-        type.library = library.id;
-        type.id = reader.string("id", true).value_or("");
-        type.title = reader.string("title", false).value_or(type.id);
-        type.description = reader.string("description", false).value_or("");
-        if (std::ranges::contains(library.node_types, type.id, &NodeType::id) || _catalog.findNodeType(type.id).has_value())
-        {
-            reader.report(reader.at("id"), std::format("node type '{}' is already defined", type.id));
-        }
-
-        std::set<std::string> names;
-        NodeScopes scopes{
-            .formulas = { .symbols = {}, .index_sets = _catalog.index_sets },
-            .outputs = { .symbols = {}, .index_sets = _catalog.index_sets },
+        NodeType header = decodeNodeTypeHeader(reader, library);
+        const expr::Scope empty_scope{ .symbols = {}, .index_sets = _catalog.index_sets };
+        NodeTypeDraft draft{
+            .type = std::move(header),
+            .names = {},
+            .scopes = { .formulas = empty_scope, .outputs = empty_scope },
         };
-
-        if (const auto parameters = reader.array("parameters", false))
+        const auto decode_parameter = [this, &draft](const data::Value & element, const core::Location & at)
         {
-            for (const auto [index, element] : core::indexed(*parameters))
-            {
-                decodeParameter(element, reader.at("parameters").child(index), type, names, scopes.formulas);
-            }
-        }
-        if (const auto pins = reader.array("pins", false))
+            decodeParameter(element, at, draft);
+        };
+        forEachElement(reader, "parameters", Presence::OPTIONAL, decode_parameter);
+        const auto decode_pin = [this, &draft](const data::Value & element, const core::Location & at)
         {
-            for (const auto [index, element] : core::indexed(*pins))
-            {
-                decodePin(element, reader.at("pins").child(index), type, names, scopes);
-            }
-        }
-        if (const auto values = reader.array("values", false))
+            decodePin(element, at, draft);
+        };
+        forEachElement(reader, "pins", Presence::OPTIONAL, decode_pin);
+        const auto decode_value = [this, &draft](const data::Value & element, const core::Location & at)
         {
-            for (const auto [index, element] : core::indexed(*values))
-            {
-                decodeValue(element, reader.at("values").child(index), type, names, scopes.formulas);
-            }
-        }
-        if (const auto outputs = reader.object("outputs", false))
+            decodeValue(element, at, draft);
+        };
+        forEachElement(reader, "values", Presence::OPTIONAL, decode_value);
+        if (const auto outputs = reader.object("outputs", Presence::OPTIONAL))
         {
-            decodeOutputs(*outputs, reader.at("outputs"), type, scopes);
+            decodeOutputs(*outputs, reader.at("outputs"), draft);
         }
-        reportUnassignedOutputs(type, reader);
-
+        reportUnassignedOutputs(draft.type, reader);
         // Checks see everything, including the output fields.
-        for (const auto & [key, symbol] : scopes.outputs.symbols)
+        draft.scopes.formulas.symbols.insert_range(draft.scopes.outputs.symbols);
+        const auto decode_check = [this, &draft](const data::Value & element, const core::Location & at)
         {
-            scopes.formulas.symbols.insert_or_assign(key, symbol);
-        }
-        if (const auto checks = reader.array("checks", false))
-        {
-            for (const auto [index, element] : core::indexed(*checks))
-            {
-                decodeCheck(element, reader.at("checks").child(index), type, scopes.formulas);
-            }
-        }
+            decodeCheck(element, at, draft);
+        };
+        forEachElement(reader, "checks", Presence::OPTIONAL, decode_check);
         reader.finish();
-        library.node_types.push_back(std::move(type));
+        library.node_types.push_back(std::move(draft.type));
     }
 
     /// @brief Decodes a parameter and checks its default value against its kind.
     /// @param[in] value       the parameter definition.
     /// @param[in] location    where it is.
-    /// @param[in,out] type    receives the parameter.
-    /// @param[in,out] names   the names used so far in the node type.
-    /// @param[in,out] scope   receives the parameter as a symbol.
-    void decodeParameter(const data::Value & value,
-                         const core::Location & location,
-                         NodeType & type,
-                         std::set<std::string> & names,
-                         expr::Scope & scope)
+    /// @param[in,out] draft   receives the parameter, its name and its symbol.
+    void decodeParameter(const data::Value & value, const core::Location & location, NodeTypeDraft & draft)
     {
         ObjectReader reader{ value, location, _diagnostics };
-        const auto name = reader.string("name", true);
+        const auto name = reader.string("name", Presence::REQUIRED);
         const auto parameter_kind = kind(reader, "kind");
-        const auto default_text = reader.string("default", true);
-        const auto description = reader.string("description", false);
+        const auto default_text = reader.string("default", Presence::REQUIRED);
+        const auto description = reader.string("description", Presence::OPTIONAL);
         reader.finish();
-        if (!name.has_value() || !parameter_kind.has_value() || !default_text.has_value() || !claimName(names, *name, reader, "name"))
+        if (!name.has_value() || !parameter_kind.has_value() || !default_text.has_value() || !claimName(draft.names, *name, reader, "name"))
         {
             return;
         }
-        const auto quantity = units::parseQuantity(*default_text, _catalog.registry);
+        const auto default_value = decodeDefault(reader, *default_text, *parameter_kind);
+        if (!default_value.has_value())
+        {
+            return;
+        }
+        draft.type.parameters.push_back({
+            .name = *name,
+            .kind = *parameter_kind,
+            .default_value = *default_value,
+            .default_text = *default_text,
+            .description = description.value_or(""),
+        });
+        const expr::Type parameter_type = expr::quantityType(_catalog.registry, *parameter_kind);
+        draft.scopes.formulas.symbols.insert_or_assign(*name, expr::Symbol{ .type = parameter_type, .group_size = std::nullopt });
+    }
+
+    /// @brief Parses the default value of a parameter and checks it against the parameter's kind.
+    /// @param[in,out] reader  the parameter object; receives the error.
+    /// @param[in] text        the default value as written.
+    /// @param[in] kind        the kind of the parameter.
+    /// @return the default value in base units, or std::nullopt if it is invalid or of another kind.
+    [[nodiscard]] std::optional<units::Quantity> decodeDefault(ObjectReader & reader, std::string_view text, units::KindId kind) const
+    {
+        const auto quantity = units::parseQuantity(text, _catalog.registry);
         if (!quantity.has_value())
         {
             reader.report(reader.at("default").at(quantity.error().column), quantity.error().message);
-            return;
+            return std::nullopt;
         }
-        const expr::Type wanted = expr::quantityType(_catalog.registry, *parameter_kind);
+        const expr::Type wanted = expr::quantityType(_catalog.registry, kind);
         const expr::Type given{
             .category = expr::Category::QUANTITY,
             .dimension = quantity->dimension,
@@ -423,63 +590,69 @@ private:
                           std::format("default needs {}, got {}",
                                       expr::describe(wanted, _catalog.registry),
                                       expr::describe(given, _catalog.registry)));
-            return;
+            return std::nullopt;
         }
-        type.parameters.push_back({
-            .name = *name,
-            .kind = *parameter_kind,
-            .default_value = { .value = quantity->value, .dimension = quantity->dimension, .kind = parameter_kind },
-            .default_text = *default_text,
-            .description = description.value_or(""),
-        });
-        scope.symbols.insert_or_assign(*name, expr::Symbol{ .type = wanted, .group_size = std::nullopt });
+        return units::Quantity{ .value = quantity->value, .dimension = quantity->dimension, .kind = kind };
+    }
+
+    /// @brief Reads the optional "count" of a pin.
+    /// @param[in,out] reader  the pin object; receives the error.
+    /// @return the count (1 if it is not given), or std::nullopt if it is not an integer from 1 to MAX_PIN_COUNT.
+    [[nodiscard]] static std::optional<std::size_t> pinCount(ObjectReader & reader)
+    {
+        const auto count = reader.optional("count");
+        if (!count.has_value())
+        {
+            return 1;
+        }
+        const std::optional<double> number = count->asNumber();
+        constexpr auto MAX_COUNT = static_cast<double>(MAX_PIN_COUNT);
+        // Written as "is valid" so that NaN, which fails every comparison, is rejected too.
+        const bool is_valid_count =
+            number.has_value() && *number >= 1.0 && *number <= MAX_COUNT && !std::islessgreater(std::trunc(*number), *number);
+        if (!is_valid_count)
+        {
+            reader.report(reader.at("count"), std::format("count must be an integer between 1 and {}", MAX_PIN_COUNT));
+            return std::nullopt;
+        }
+        return static_cast<std::size_t>(*number);
     }
 
     /// @brief Decodes a pin (or a pin group) and makes its fields visible to formulas.
-    /// @param[in] value              the pin definition.
-    /// @param[in] location           where it is.
-    /// @param[in,out] type           receives the pin.
-    /// @param[in,out] names          the names used so far in the node type.
-    /// @param[in,out] scopes         receives the fields of input pins (formulas) and output pins (outputs).
-    void decodePin(const data::Value & value,
-                   const core::Location & location,
-                   NodeType & type,
-                   std::set<std::string> & names,
-                   NodeScopes & scopes)
+    /// @param[in] value       the pin definition.
+    /// @param[in] location    where it is.
+    /// @param[in,out] draft   receives the pin, its name and the symbols of its fields.
+    void decodePin(const data::Value & value, const core::Location & location, NodeTypeDraft & draft)
     {
         ObjectReader reader{ value, location, _diagnostics };
-        PinDeclaration pin;
-        const auto name = reader.string("name", true);
-        const auto direction = reader.string("direction", true);
-        const auto pin_type_id = reader.string("type", true);
-        pin.connector = reader.string("connector", false);
-        if (const auto count = reader.optional("count"))
+        const auto name = reader.string("name", Presence::REQUIRED);
+        const auto direction_text = reader.string("direction", Presence::REQUIRED);
+        const auto pin_type_id = reader.string("type", Presence::REQUIRED);
+        const auto connector = reader.string("connector", Presence::OPTIONAL);
+        const auto count = pinCount(reader);
+        if (!count.has_value())
         {
-            const std::optional<double> number = count->asNumber();
-            // Written as "is valid" so that NaN, which fails every comparison, is rejected too.
-            const bool is_valid_count = number.has_value() && *number >= 1.0 && *number <= static_cast<double>(MAX_PIN_COUNT)
-                                        && !std::islessgreater(std::trunc(*number), *number);
-            if (!is_valid_count)
-            {
-                reader.report(reader.at("count"), std::format("count must be an integer between 1 and {}", MAX_PIN_COUNT));
-                return;
-            }
-            pin.count = static_cast<std::size_t>(*number);
+            return;
         }
         reader.finish();
-        if (!name.has_value() || !direction.has_value() || !pin_type_id.has_value() || !claimName(names, *name, reader, "name"))
+        if (!name.has_value() || !direction_text.has_value() || !pin_type_id.has_value() || !claimName(draft.names, *name, reader, "name"))
         {
             return;
         }
-        if (*direction != "input" && *direction != "output")
+        const auto direction = core::findFirst(DIRECTION_NAMES, *direction_text, &DirectionName::name);
+        if (!direction.has_value())
         {
-            reader.report(reader.at("direction"), std::format("direction must be 'input' or 'output', got '{}'", *direction));
+            reader.report(reader.at("direction"), std::format("direction must be 'input' or 'output', got '{}'", *direction_text));
             return;
         }
-        pin.name = *name;
-        pin.direction = *direction == "input" ? Direction::INPUT : Direction::OUTPUT;
-        pin.type = *pin_type_id;
-        if (pin.direction == Direction::OUTPUT && pin.count != 1)
+        PinDeclaration pin{
+            .name = *name,
+            .direction = direction->direction,
+            .type = *pin_type_id,
+            .connector = connector,
+            .count = *count,
+        };
+        if (pin.direction == Direction::OUTPUT && pinKind(pin.count) == PinKind::GROUP)
         {
             reader.report(reader.at("count"), "output pins cannot be groups");
             return;
@@ -490,21 +663,30 @@ private:
             reader.report(reader.at("type"), std::format("unknown pin type '{}'", pin.type));
             return;
         }
-        for (const Field & field : pin_type->fields)
+        declarePinFields(pin, *pin_type, draft.scopes);
+        draft.type.pins.push_back(std::move(pin));
+    }
+
+    /// @brief Makes the fields of a pin visible: input fields to formulas, as "pin.field" or, for a group,
+    /// "pin[*].field"; output fields to the output formulas as "pin.field".
+    /// @param[in] pin          the pin.
+    /// @param[in] pin_type     the type of the pin.
+    /// @param[in,out] scopes   receives the fields.
+    void declarePinFields(const PinDeclaration & pin, const PinType & pin_type, NodeScopes & scopes) const
+    {
+        for (const Field & field : pin_type.fields)
         {
-            expr::Symbol symbol{ .type = fieldType(_catalog, field), .group_size = std::nullopt };
-            if (pin.count > 1)
+            const expr::Type field_type = fieldType(_catalog, field);
+            if (pinKind(pin.count) == PinKind::GROUP)
             {
-                symbol.group_size = pin.count;
+                const expr::Symbol symbol{ .type = field_type, .group_size = pin.count };
                 scopes.formulas.symbols.insert_or_assign(std::format("{}[*].{}", pin.name, field.name), symbol);
+                continue;
             }
-            else
-            {
-                (pin.direction == Direction::INPUT ? scopes.formulas : scopes.outputs)
-                    .symbols.insert_or_assign(std::format("{}.{}", pin.name, field.name), symbol);
-            }
+            const expr::Symbol symbol{ .type = field_type, .group_size = std::nullopt };
+            expr::Scope & scope = pin.direction == Direction::INPUT ? scopes.formulas : scopes.outputs;
+            scope.symbols.insert_or_assign(std::format("{}.{}", pin.name, field.name), symbol);
         }
-        type.pins.push_back(std::move(pin));
     }
 
     /// @brief Compiles a formula and reports its error.
@@ -527,97 +709,115 @@ private:
     /// @brief Decodes a named value: a formula with an optional declared kind.
     /// @param[in] value       the value definition.
     /// @param[in] location    where it is.
-    /// @param[in,out] type    receives the value.
-    /// @param[in,out] names   the names used so far in the node type.
-    /// @param[in,out] scope   receives the value as a symbol for later formulas.
-    void decodeValue(const data::Value & value,
-                     const core::Location & location,
-                     NodeType & type,
-                     std::set<std::string> & names,
-                     expr::Scope & scope)
+    /// @param[in,out] draft   receives the value, its name and its symbol for later formulas.
+    void decodeValue(const data::Value & value, const core::Location & location, NodeTypeDraft & draft)
     {
         ObjectReader reader{ value, location, _diagnostics };
-        const auto name = reader.string("name", true);
-        const auto formula = reader.string("formula", true);
-        const auto kind_name = reader.string("kind", false);
+        const auto name = reader.string("name", Presence::REQUIRED);
+        const auto formula = reader.string("formula", Presence::REQUIRED);
+        const auto kind_name = reader.string("kind", Presence::OPTIONAL);
         reader.finish();
-        if (!name.has_value() || !formula.has_value() || !claimName(names, *name, reader, "name"))
+        if (!name.has_value() || !formula.has_value() || !claimName(draft.names, *name, reader, "name"))
         {
             return;
         }
-        auto checked = compile(*formula, reader.at("formula"), scope);
+        auto checked = compile(*formula, reader.at("formula"), draft.scopes.formulas);
         if (!checked.has_value())
         {
             return;
         }
-        expr::Type value_type = checked->type();
-        if (kind_name.has_value())
+        const auto value_type = declaredType(reader, kind_name, checked->type());
+        if (!value_type.has_value())
         {
-            const auto declared = _catalog.registry.findKind(*kind_name);
-            if (!declared.has_value())
-            {
-                reader.report(reader.at("kind"), std::format("unknown kind '{}'", *kind_name));
-                return;
-            }
-            expr::Type wanted = expr::quantityType(_catalog.registry, *declared);
-            wanted.index_set = value_type.index_set;
-            wanted.size = value_type.size;
-            if (!expr::isAssignable(value_type, wanted))
-            {
-                reader.report(reader.at("formula"),
-                              std::format("formula gives {}, but the value is declared as {}",
-                                          expr::describe(value_type, _catalog.registry),
-                                          expr::describe(wanted, _catalog.registry)));
-                return;
-            }
-            value_type = std::move(wanted);
+            return;
         }
-        scope.symbols.insert_or_assign(*name, expr::Symbol{ .type = value_type, .group_size = std::nullopt });
-        type.values.push_back({ .target = *name, .formula = std::move(*checked), .type = value_type });
+        draft.scopes.formulas.symbols.insert_or_assign(*name, expr::Symbol{ .type = *value_type, .group_size = std::nullopt });
+        draft.type.values.push_back({ .target = *name, .formula = std::move(*checked), .type = *value_type });
+    }
+
+    /// @brief Determines the type of a named value: the type of its formula, narrowed to the declared kind.
+    /// @param[in,out] reader     the value object; receives the error.
+    /// @param[in] kind_name      the declared kind, if any.
+    /// @param[in] formula_type   the type of the value's formula.
+    /// @return the type, or std::nullopt if the kind is unknown or does not fit the formula.
+    [[nodiscard]] std::optional<expr::Type>
+        declaredType(ObjectReader & reader, const std::optional<std::string> & kind_name, const expr::Type & formula_type) const
+    {
+        if (!kind_name.has_value())
+        {
+            return formula_type;
+        }
+        const auto declared = _catalog.registry.findKind(*kind_name);
+        if (!declared.has_value())
+        {
+            reader.report(reader.at("kind"), std::format("unknown kind '{}'", *kind_name));
+            return std::nullopt;
+        }
+        expr::Type wanted = expr::quantityType(_catalog.registry, *declared);
+        wanted.index_set = formula_type.index_set;
+        wanted.size = formula_type.size;
+        if (!expr::isAssignable(formula_type, wanted))
+        {
+            reader.report(reader.at("formula"),
+                          std::format("formula gives {}, but the value is declared as {}",
+                                      expr::describe(formula_type, _catalog.registry),
+                                      expr::describe(wanted, _catalog.registry)));
+            return std::nullopt;
+        }
+        return wanted;
     }
 
     /// @brief Decodes the formulas of the output fields ("pin.field": "formula").
     /// @param[in] outputs       the output formulas by target.
     /// @param[in] location      where they are.
-    /// @param[in,out] type      receives the output definitions.
-    /// @param[in] scopes        the names the formulas may use and the output fields with their types.
-    void decodeOutputs(const data::Object & outputs, const core::Location & location, NodeType & type, const NodeScopes & scopes)
+    /// @param[in,out] draft     receives the output definitions; provides the names the formulas may use.
+    void decodeOutputs(const data::Object & outputs, const core::Location & location, NodeTypeDraft & draft)
     {
         for (const data::Member & member : outputs)
         {
             const core::Location here = location.child(member.key);
-            const auto target = scopes.outputs.symbols.find(member.key);
-            if (target == scopes.outputs.symbols.end())
-            {
-                report(here, std::format("'{}' is not a field of an output pin", member.key));
-                continue;
-            }
-            if (std::ranges::contains(type.outputs, member.key, &Definition::target))
-            {
-                report(here, std::format("'{}' is defined twice", member.key));
-                continue;
-            }
-            const auto formula = stringValue(member.value, here, *_diagnostics);
-            if (!formula.has_value())
-            {
-                continue;
-            }
-            auto checked = compile(*formula, here, scopes.formulas);
-            if (!checked.has_value())
-            {
-                continue;
-            }
-            if (!expr::isAssignable(checked->type(), target->second.type))
-            {
-                report(here,
-                       std::format("'{}' needs {}, the formula gives {}",
-                                   member.key,
-                                   expr::describe(target->second.type, _catalog.registry),
-                                   expr::describe(checked->type(), _catalog.registry)));
-                continue;
-            }
-            type.outputs.push_back({ .target = member.key, .formula = std::move(*checked), .type = target->second.type });
+            decodeOutput(member, here, draft);
         }
+    }
+
+    /// @brief Decodes the formula of one output field.
+    /// @param[in] member        the output field name and its formula.
+    /// @param[in] location      where it is.
+    /// @param[in,out] draft     receives the output definition; provides the names the formula may use.
+    void decodeOutput(const data::Member & member, const core::Location & location, NodeTypeDraft & draft)
+    {
+        const auto target = draft.scopes.outputs.symbols.find(member.key);
+        if (target == draft.scopes.outputs.symbols.end())
+        {
+            report(location, std::format("'{}' is not a field of an output pin", member.key));
+            return;
+        }
+        if (std::ranges::contains(draft.type.outputs, member.key, &Definition::target))
+        {
+            report(location, std::format("'{}' is defined twice", member.key));
+            return;
+        }
+        const auto formula = stringValue(member.value, location, *_diagnostics);
+        if (!formula.has_value())
+        {
+            return;
+        }
+        auto checked = compile(*formula, location, draft.scopes.formulas);
+        if (!checked.has_value())
+        {
+            return;
+        }
+        const expr::Type & wanted = target->second.type;
+        if (!expr::isAssignable(checked->type(), wanted))
+        {
+            report(location,
+                   std::format("'{}' needs {}, the formula gives {}",
+                               member.key,
+                               expr::describe(wanted, _catalog.registry),
+                               expr::describe(checked->type(), _catalog.registry)));
+            return;
+        }
+        draft.type.outputs.push_back({ .target = member.key, .formula = std::move(*checked), .type = wanted });
     }
 
     /// @brief Reports every output field without a formula.
@@ -647,58 +847,81 @@ private:
     /// @brief Decodes a check: a boolean condition, a severity and a message template.
     /// @param[in] value       the check definition.
     /// @param[in] location    where it is.
-    /// @param[in,out] type    receives the check.
-    /// @param[in] scope       the names the condition and the message may use.
-    void decodeCheck(const data::Value & value, const core::Location & location, NodeType & type, const expr::Scope & scope)
+    /// @param[in,out] draft   receives the check; provides the names the condition and the message may use.
+    void decodeCheck(const data::Value & value, const core::Location & location, NodeTypeDraft & draft)
     {
         ObjectReader reader{ value, location, _diagnostics };
-        const auto condition_text = reader.string("condition", true);
-        const auto severity_text = reader.string("severity", false).value_or("error");
-        const auto message_text = reader.string("message", true);
+        const auto condition_text = reader.string("condition", Presence::REQUIRED);
+        const auto severity_text = reader.string("severity", Presence::OPTIONAL);
+        const auto message_text = reader.string("message", Presence::REQUIRED);
         reader.finish();
         if (!condition_text.has_value() || !message_text.has_value())
         {
             return;
         }
-        Check check;
-        if (severity_text == "error")
+        const auto severity = checkSeverity(reader, severity_text);
+        if (!severity.has_value())
         {
-            check.severity = core::Severity::ERROR;
-        }
-        else if (severity_text == "warning")
-        {
-            check.severity = core::Severity::WARNING;
-        }
-        else if (severity_text == "info")
-        {
-            check.severity = core::Severity::INFO;
-        }
-        else
-        {
-            reader.report(reader.at("severity"), std::format("severity must be 'error', 'warning' or 'info', got '{}'", severity_text));
             return;
         }
-        auto condition = compile(*condition_text, reader.at("condition"), scope);
+        const expr::Scope & scope = draft.scopes.formulas;
+        auto condition = compileCondition(reader, *condition_text, scope);
         if (!condition.has_value())
         {
             return;
+        }
+        auto message = decodeMessage(*message_text, reader.at("message"), scope);
+        if (!message.has_value())
+        {
+            return;
+        }
+        draft.type.checks.push_back({ .condition = std::move(*condition), .severity = *severity, .message = std::move(*message) });
+    }
+
+    /// @brief Reads the severity of a check.
+    /// @param[in,out] reader  the check object; receives the error.
+    /// @param[in] text        the written severity, if any.
+    /// @return the severity (DEFAULT_CHECK_SEVERITY if none is written), or std::nullopt if it is unknown.
+    [[nodiscard]] static std::optional<core::Severity> checkSeverity(ObjectReader & reader, const std::optional<std::string> & text)
+    {
+        if (!text.has_value())
+        {
+            return DEFAULT_CHECK_SEVERITY;
+        }
+        const auto name_of = [](core::Severity severity)
+        {
+            return core::toString(severity);
+        };
+        const auto severity = core::findFirst(CHECK_SEVERITIES, *text, name_of);
+        if (!severity.has_value())
+        {
+            reader.report(reader.at("severity"), std::format("severity must be 'error', 'warning' or 'info', got '{}'", *text));
+            return std::nullopt;
+        }
+        return *severity;
+    }
+
+    /// @brief Compiles the condition of a check, which must be a scalar boolean.
+    /// @param[in,out] reader  the check object; receives the error.
+    /// @param[in] text        the condition formula.
+    /// @param[in] scope       the names the condition may use.
+    /// @return the checked condition, or std::nullopt after reporting the error.
+    [[nodiscard]] std::optional<expr::CheckedExpression>
+        compileCondition(ObjectReader & reader, const std::string & text, const expr::Scope & scope)
+    {
+        auto condition = compile(text, reader.at("condition"), scope);
+        if (!condition.has_value())
+        {
+            return std::nullopt;
         }
         if (condition->type() != expr::booleanType())
         {
             reader.report(
                 reader.at("condition"),
                 std::format("a condition must be a scalar boolean, got {}", expr::describe(condition->type(), _catalog.registry)));
-            return;
+            return std::nullopt;
         }
-        check.condition = std::move(*condition);
-
-        auto message = decodeMessage(*message_text, reader.at("message"), scope);
-        if (!message.has_value())
-        {
-            return;
-        }
-        check.message = std::move(*message);
-        type.checks.push_back(std::move(check));
+        return condition;
     }
 
     /// @brief Splits "text {formula} text" into parts; "{{" and "}}" stand for literal braces.
@@ -710,53 +933,64 @@ private:
     [[nodiscard]] std::optional<std::vector<MessagePart>>
         decodeMessage(std::string_view text, const core::Location & location, const expr::Scope & scope)
     {
-        std::vector<MessagePart> parts;
-        std::string literal;
+        constexpr std::string_view BRACES = "{}";
+        constexpr std::size_t ESCAPED_BRACE_LENGTH = 2;
+        MessageBuilder message;
         std::size_t position = 0;
         while (position < text.size())
         {
-            const char character = text.at(position);
-            if ((character == '{' || character == '}') && position + 1 < text.size() && text.at(position + 1) == character)
+            const std::size_t brace = text.find_first_of(BRACES, position);
+            // Without a further brace, substr takes the rest of the text.
+            message.addText(text.substr(position, brace - position));
+            if (brace == std::string_view::npos)
             {
-                literal += character;
-                position += 2;
+                break;
+            }
+            if (isEscapedBrace(text, brace))
+            {
+                message.addText(text.substr(brace, 1));
+                position = brace + ESCAPED_BRACE_LENGTH;
                 continue;
             }
-            if (character == '}')
+            const auto close = closingBrace(text, brace, location);
+            if (!close.has_value())
             {
-                report(location.at(position + 1), "unmatched '}' (write '}}' for a literal brace)");
                 return std::nullopt;
             }
-            if (character != '{')
-            {
-                literal += character;
-                ++position;
-                continue;
-            }
-            const std::size_t close = text.find('}', position);
-            if (close == std::string_view::npos)
-            {
-                report(location.at(position + 1), "unmatched '{' (write '{{' for a literal brace)");
-                return std::nullopt;
-            }
-            if (!literal.empty())
-            {
-                parts.emplace_back(std::move(literal));
-                literal.clear();
-            }
-            auto formula = compile(std::string{ text.substr(position + 1, close - position - 1) }, location, scope);
+            // The formula is the text between the braces.
+            const std::string formula_text{ text.substr(brace + 1, *close - brace - 1) };
+            auto formula = compile(formula_text, location, scope);
             if (!formula.has_value())
             {
                 return std::nullopt;
             }
-            parts.emplace_back(std::move(*formula));
-            position = close + 1;
+            message.addFormula(std::move(*formula));
+            position = *close + 1;
         }
-        if (!literal.empty())
+        return std::move(message).parts();
+    }
+
+    /// @brief Finds the brace that closes a formula embedded in a message.
+    /// @param[in] text      the message text.
+    /// @param[in] brace     the position of a single (not doubled) brace in @p text.
+    /// @param[in] location  where the message is; receives the error.
+    /// @return the position of the closing '}', or std::nullopt if @p brace is a '}' or no '}' follows.
+    [[nodiscard]] std::optional<std::size_t> closingBrace(std::string_view text, std::size_t brace, const core::Location & location)
+    {
+        // Columns are counted from 1.
+        const std::size_t column = brace + 1;
+        if (text.at(brace) == '}')
         {
-            parts.emplace_back(std::move(literal));
+            report(location.at(column), "unmatched '}' (write '}}' for a literal brace)");
+            return std::nullopt;
         }
-        return parts;
+        const std::size_t close = text.find('}', brace);
+        if (close == std::string_view::npos)
+        {
+            report(location.at(column), "unmatched '{' (write '{{' for a literal brace)");
+            return std::nullopt;
+        }
+        return close;
     }
 
     Catalog _catalog;                                                        ///< The catalog being extended.

@@ -11,6 +11,13 @@ namespace gfc::model::detail {
 /// @brief The diagnostics of one decoding run, shared by all readers of that run.
 using SharedDiagnostics = std::shared_ptr<core::Diagnostics>;
 
+/// @brief Whether a member must be present (LNG-016).
+enum class Presence : std::uint8_t
+{
+    OPTIONAL, ///< A missing member is fine.
+    REQUIRED, ///< A missing member is an error.
+};
+
 /// @brief Reads the members of an object while collecting diagnostics.
 ///
 /// Unknown members are reported by `finish`, so typos in definition files do not go unnoticed.
@@ -40,30 +47,40 @@ public:
     /// @brief Tells whether the value is an object.
     /// @return true if the value is an object.
     [[nodiscard]] bool valid() const noexcept
-    { return _valid; }
+    {
+        return _valid;
+    }
 
     /// @brief Gives the location of the object.
     /// @return the location of the object.
     [[nodiscard]] const core::Location & location() const noexcept
-    { return _location; }
+    {
+        return _location;
+    }
 
     /// @brief Starts reading a nested object; errors go to the same diagnostics.
     /// @param[in] value     the nested value, e.g. an element of an array member.
     /// @param[in] location  where the nested value is.
     /// @return a reader for @p value.
     [[nodiscard]] ObjectReader child(const data::Value & value, core::Location location) const
-    { return ObjectReader{ value, std::move(location), _diagnostics }; }
+    {
+        return ObjectReader{ value, std::move(location), _diagnostics };
+    }
 
     /// @brief Gives access to the diagnostics of the decoding run.
     /// @return the diagnostics, for reading plain values with stringValue().
     [[nodiscard]] core::Diagnostics & diagnostics() const noexcept
-    { return *_diagnostics; }
+    {
+        return *_diagnostics;
+    }
 
     /// @brief Gives the location of a member.
     /// @param[in] key  the member name.
     /// @return the location of member @p key.
     [[nodiscard]] core::Location at(std::string_view key) const
-    { return _location.child(key); }
+    {
+        return _location.child(key);
+    }
 
     /// @brief Reads an optional member and marks it as known.
     /// @param[in] key  the member name.
@@ -94,11 +111,11 @@ public:
 
     /// @brief Reads a string member; reports an error if it has another type.
     /// @param[in] key          the member name.
-    /// @param[in] is_required  whether a missing member is an error.
+    /// @param[in] presence  whether a missing member is an error.
     /// @return the text, or std::nullopt if the member is absent or not a string.
-    [[nodiscard]] std::optional<std::string> string(std::string_view key, bool is_required)
+    [[nodiscard]] std::optional<std::string> string(std::string_view key, Presence presence)
     {
-        return typed<std::string>(key, is_required, "a string")
+        return typed<std::string>(key, presence, "a string")
             .transform(
                 [](const std::string & text)
                 {
@@ -108,17 +125,21 @@ public:
 
     /// @brief Reads an array member; reports an error if it has another type.
     /// @param[in] key          the member name.
-    /// @param[in] is_required  whether a missing member is an error.
+    /// @param[in] presence  whether a missing member is an error.
     /// @return the elements, or std::nullopt if the member is absent or not an array.
-    [[nodiscard]] core::OptionalRef<data::Array> array(std::string_view key, bool is_required)
-    { return typed<data::Array>(key, is_required, "an array"); }
+    [[nodiscard]] core::OptionalRef<data::Array> array(std::string_view key, Presence presence)
+    {
+        return typed<data::Array>(key, presence, "an array");
+    }
 
     /// @brief Reads an object member; reports an error if it has another type.
     /// @param[in] key          the member name.
-    /// @param[in] is_required  whether a missing member is an error.
+    /// @param[in] presence  whether a missing member is an error.
     /// @return the members, or std::nullopt if the member is absent or not an object.
-    [[nodiscard]] core::OptionalRef<data::Object> object(std::string_view key, bool is_required)
-    { return typed<data::Object>(key, is_required, "an object"); }
+    [[nodiscard]] core::OptionalRef<data::Object> object(std::string_view key, Presence presence)
+    {
+        return typed<data::Object>(key, presence, "an object");
+    }
 
     /// @brief Reports every member that was never asked for.
     void finish()
@@ -138,19 +159,22 @@ public:
     /// @param[in] location  where the error is.
     /// @param[in] message   what is wrong.
     void report(core::Location location, std::string message)
-    { _diagnostics->push_back(core::error(std::move(location), std::move(message))); }
+    {
+        _diagnostics->push_back(core::error(std::move(location), std::move(message)));
+    }
 
 private:
     /// @brief Reads a member of a given type.
     /// @tparam T  the expected alternative of data::Value.
-    /// @param[in] key          the member name.
-    /// @param[in] is_required  whether a missing member is an error.
-    /// @param[in] expected     the expected type for the error message, e.g. "a string".
+    /// @param[in] key       the member name.
+    /// @param[in] presence  whether a missing member is an error.
+    /// @param[in] expected  the expected type for the error message, e.g. "a string".
     /// @return the content, or std::nullopt if the member is absent or of another type.
     template<typename T>
-    [[nodiscard]] core::OptionalRef<T> typed(std::string_view key, bool is_required, std::string_view expected)
+        requires core::HasAlternative<decltype(data::Value::content), T>
+    [[nodiscard]] core::OptionalRef<T> typed(std::string_view key, Presence presence, std::string_view expected)
     {
-        const auto value = is_required ? required(key) : optional(key);
+        const auto value = presence == Presence::REQUIRED ? required(key) : optional(key);
         if (!value.has_value())
         {
             return std::nullopt;
@@ -163,11 +187,13 @@ private:
         return content;
     }
 
-    std::span<const data::Member> _members; ///< The members of the object (empty if the value is no object).
-    bool _valid{ false };                   ///< Whether the value is an object.
-    core::Location _location;               ///< Where the object is.
-    SharedDiagnostics _diagnostics;         ///< Receives all errors of the decoding run.
-    std::vector<std::string> _known;        ///< Names of all members asked for so far.
+    /// The members of the object (empty if the value is no object); a view into the document, which outlives
+    /// the reader (D-18), so subtrees are never copied.
+    std::span<const data::Member> _members;
+    bool _valid{ false };            ///< Whether the value is an object.
+    core::Location _location;        ///< Where the object is.
+    SharedDiagnostics _diagnostics;  ///< Receives all errors of the decoding run.
+    std::vector<std::string> _known; ///< Names of all members asked for so far.
 };
 
 /// @brief Reads a string from a plain value; reports an error if it is not a string.

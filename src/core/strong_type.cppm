@@ -12,7 +12,9 @@ export namespace gfc::core {
 /// @code
 /// using NodeId = StrongType<std::uint64_t, struct NodeIdTag>;
 /// @endcode
-template<typename T, typename Tag>
+/// @tparam T    the wrapped type, a regular value type.
+/// @tparam Tag  any type that makes the strong type distinct, usually an incomplete struct declared in place.
+template<std::regular T, typename Tag>
 class StrongType
 {
 public:
@@ -28,12 +30,16 @@ public:
     /// @brief Reads the wrapped value.
     /// @return the wrapped value.
     [[nodiscard]] constexpr const T & get() const & noexcept
-    { return _value; }
+    {
+        return _value;
+    }
 
     /// @brief Moves the wrapped value out of an expiring strong type.
     /// @return the wrapped value, moved out of an rvalue.
     [[nodiscard]] constexpr T && get() && noexcept
-    { return std::move(_value); }
+    {
+        return std::move(_value);
+    }
 
     /// @brief Compares the wrapped values.
     /// @return true if the wrapped values are equal.

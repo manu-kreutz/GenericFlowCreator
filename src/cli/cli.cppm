@@ -61,11 +61,24 @@ struct Evaluate
 /// What the user asked the CLI to do.
 using Command = std::variant<ShowHelp, ShowVersion, Validate, Evaluate>;
 
-/// Output streams of the CLI (parameter object, LNG-005).
-struct Streams
+/// What a run of the CLI printed and how it ended. A value, so running the CLI needs no stream references
+/// (LNG-011) and tests read the output directly.
+struct Report
 {
-    std::reference_wrapper<std::ostream> out; ///< regular output
-    std::reference_wrapper<std::ostream> err; ///< error messages
+    ExitCode exit_code{}; ///< The exit code.
+    std::string out;      ///< Regular output.
+    std::string err;      ///< Error messages.
+
+    /// @brief Compares all members.
+    /// @return true if both objects are equal member by member.
+    [[nodiscard]] bool operator==(const Report &) const = default;
+};
+
+/// What the validate and evaluate commands do after loading (LNG-016).
+enum class CheckMode : std::uint8_t
+{
+    VALIDATE, ///< Only check the documents.
+    EVALUATE, ///< Check the documents, then evaluate every flow.
 };
 
 /// A command line that could not be understood.
@@ -85,6 +98,49 @@ inline constexpr std::string_view USAGE{ "Usage: gfc-cli COMMAND [PATH...]\n"
                                          "Libraries are loaded first, then every flow is checked against all loaded libraries.\n"
                                          "Exit codes: 0 = valid, 1 = errors found, 2 = usage error.\n" };
 
+/// @brief Parses an information request: help or version, without further arguments.
+/// @param[in] args  command line arguments without the program name; the first is -h, --help, -v or --version.
+/// @return ShowHelp or ShowVersion, or a usage error if more arguments follow.
+[[nodiscard]] std::expected<Command, UsageError> parseInformationRequest(std::span<const std::string_view> args)
+{
+    if (args.size() > 1)
+    {
+        return std::unexpected{ UsageError{ "too many arguments" } };
+    }
+    const std::string_view option = args.front();
+    if (option == "-h" || option == "--help")
+    {
+        return ShowHelp{};
+    }
+    return ShowVersion{};
+}
+
+/// @brief Parses a command that takes paths: validate or evaluate.
+/// @param[in] args  command line arguments without the program name; the first is the command.
+/// @return Validate or Evaluate with the paths, or a usage error for an option or a missing path.
+[[nodiscard]] std::expected<Command, UsageError> parsePathCommand(std::span<const std::string_view> args)
+{
+    const std::string_view command = args.front();
+    std::vector<std::filesystem::path> paths;
+    for (const std::string_view argument : args | std::views::drop(1))
+    {
+        if (argument.starts_with('-'))
+        {
+            return std::unexpected{ UsageError{ std::format("unknown option '{}'", argument) } };
+        }
+        paths.emplace_back(argument);
+    }
+    if (paths.empty())
+    {
+        return std::unexpected{ UsageError{ std::format("'{}' needs at least one path", command) } };
+    }
+    if (command == "validate")
+    {
+        return Validate{ std::move(paths) };
+    }
+    return Evaluate{ std::move(paths) };
+}
+
 /// @brief Parses the command line arguments (without the program name).
 /// @param[in] args  command line arguments without the program name.
 /// @return the requested command or a description of the usage error.
@@ -94,43 +150,15 @@ inline constexpr std::string_view USAGE{ "Usage: gfc-cli COMMAND [PATH...]\n"
     {
         return std::unexpected{ UsageError{ "no command given" } };
     }
-
     const std::string_view command = args.front();
     if (command == "-h" || command == "--help" || command == "-v" || command == "--version")
     {
-        if (args.size() > 1)
-        {
-            return std::unexpected{ UsageError{ "too many arguments" } };
-        }
-        if (command == "-h" || command == "--help")
-        {
-            return ShowHelp{};
-        }
-        return ShowVersion{};
+        return parseInformationRequest(args);
     }
-
     if (command == "validate" || command == "evaluate")
     {
-        std::vector<std::filesystem::path> paths;
-        for (const std::string_view argument : args | std::views::drop(1))
-        {
-            if (argument.starts_with('-'))
-            {
-                return std::unexpected{ UsageError{ std::format("unknown option '{}'", argument) } };
-            }
-            paths.emplace_back(argument);
-        }
-        if (paths.empty())
-        {
-            return std::unexpected{ UsageError{ std::format("'{}' needs at least one path", command) } };
-        }
-        if (command == "validate")
-        {
-            return Validate{ std::move(paths) };
-        }
-        return Evaluate{ std::move(paths) };
+        return parsePathCommand(args);
     }
-
     if (command.starts_with('-'))
     {
         return std::unexpected{ UsageError{ std::format("unknown option '{}'", command) } };
@@ -152,11 +180,12 @@ struct EvaluationSummary
 {
     const auto is_root = [&](std::size_t index)
     {
-        return std::ranges::none_of(flow.links,
-                                    [&](const model::Link & link)
-                                    {
-                                        return link.from.node == flow.nodes.at(index).id;
-                                    });
+        const std::string & id = flow.nodes.at(index).id;
+        const auto leaves_node = [&id](const model::Link & link)
+        {
+            return link.from.node == id;
+        };
+        return std::ranges::none_of(flow.links, leaves_node);
     };
     return std::views::iota(std::size_t{ 0 }, flow.nodes.size()) | std::views::filter(is_root) | std::ranges::to<std::vector>();
 }
@@ -169,15 +198,15 @@ struct EvaluationSummary
 {
     const auto position = [&](const model::Link & link)
     {
-        return static_cast<std::size_t>(std::distance(flow.nodes.begin(), std::ranges::find(flow.nodes, link.from.node, &model::Node::id)));
+        const auto source = std::ranges::find(flow.nodes, link.from.node, &model::Node::id);
+        return static_cast<std::size_t>(std::distance(flow.nodes.begin(), source));
     };
-    return flow.links
-           | std::views::filter(
-               [&](const model::Link & link)
-               {
-                   return link.to.node == flow.nodes.at(index).id;
-               })
-           | std::views::transform(position) | std::ranges::to<std::vector>();
+    const std::string & id = flow.nodes.at(index).id;
+    const auto enters_node = [&id](const model::Link & link)
+    {
+        return link.to.node == id;
+    };
+    return flow.links | std::views::filter(enters_node) | std::views::transform(position) | std::ranges::to<std::vector>();
 }
 
 /// @brief Prints the values, failed checks and errors of one node.
@@ -192,14 +221,14 @@ EvaluationSummary
     EvaluationSummary summary;
     for (const engine::NamedValue & value : result.values)
     {
-        std::println(out, "{}  {} = {}", indent, value.name, engine::formatValue(value.type, value.value, catalog));
+        const std::string text = engine::formatValue(value.type, value.value, catalog);
+        std::println(out, "{}  {} = {}", indent, value.name, text);
     }
-    for (const engine::CheckOutcome & check : result.checks
-                                                  | std::views::filter(
-                                                      [](const engine::CheckOutcome & outcome)
-                                                      {
-                                                          return !outcome.passed;
-                                                      }))
+    const auto failed = [](const engine::CheckOutcome & outcome)
+    {
+        return !outcome.passed;
+    };
+    for (const engine::CheckOutcome & check : result.checks | std::views::filter(failed))
     {
         std::println(out, "{}  {}: {}", indent, core::toString(check.severity), check.message);
         summary.errors += check.severity == core::Severity::ERROR ? 1 : 0;
@@ -223,22 +252,23 @@ EvaluationSummary
 EvaluationSummary
     printEvaluation(std::ostream & out, const model::Catalog & catalog, const model::Flow & flow, const engine::Evaluation & evaluation)
 {
+    constexpr std::size_t INDENT_WIDTH = 4;
+    static constexpr std::size_t ROOT_DEPTH = 0;
     EvaluationSummary summary;
     // Explicit stack of (node index, depth) instead of recursion; reversed so the first root is printed first.
-    auto stack = rootNodes(flow) | std::views::reverse
-                 | std::views::transform(
-                     [](std::size_t index)
-                     {
-                         return std::pair{ index, std::size_t{ 0 } };
-                     })
-                 | std::ranges::to<std::vector>();
+    const auto at_root_depth = [](std::size_t index)
+    {
+        return std::pair{ index, ROOT_DEPTH };
+    };
+    auto stack = rootNodes(flow) | std::views::reverse | std::views::transform(at_root_depth) | std::ranges::to<std::vector>();
     std::vector<bool> printed(flow.nodes.size(), false);
     while (!stack.empty())
     {
         const auto [index, depth] = stack.back();
         stack.pop_back();
         const model::Node & node = flow.nodes.at(index);
-        const std::string indent(depth * 4, ' ');
+        const std::size_t indent_width = depth * INDENT_WIDTH;
+        const std::string indent(indent_width, ' ');
         const std::string_view label = node.label.empty() ? std::string_view{ node.id } : std::string_view{ node.label };
         if (printed.at(index))
         {
@@ -258,78 +288,124 @@ EvaluationSummary
     return summary;
 }
 
-/// @brief Runs the CLI.
-/// @param[in] args     command line arguments without the program name.
-/// @param[in] streams  where output and error messages are written to.
-/// @param[in] formats  the supported file formats.
-/// @return the exit code of the CLI.
-[[nodiscard]] ExitCode run(std::span<const std::string_view> args, const Streams & streams, const data::FormatSet & formats)
+/// @brief Prints diagnostics, one per line.
+/// @param[in] diagnostics  the diagnostics.
+/// @param[in,out] err      where they are written to.
+void printDiagnostics(const core::Diagnostics & diagnostics, std::ostream & err)
 {
-    const auto command = parseArguments(args);
-
-    if (!command.has_value())
+    for (const core::Diagnostic & diagnostic : diagnostics)
     {
-        std::print(streams.err.get(), "gfc-cli: {}\n\n{}", command.error().message, USAGE);
-        return ExitCode::USAGE_ERROR;
+        std::println(err, "{}", core::format(diagnostic));
     }
+}
 
-    if (std::holds_alternative<ShowHelp>(*command))
-    {
-        std::print(streams.out.get(), "{}", USAGE);
-        return ExitCode::SUCCESS;
-    }
-    if (std::holds_alternative<ShowVersion>(*command))
-    {
-        std::println(streams.out.get(), "gfc-cli {}", core::build_info::VERSION);
-        return ExitCode::SUCCESS;
-    }
-
-    const bool evaluate = std::holds_alternative<Evaluate>(*command);
-    const std::vector<std::filesystem::path> & paths = evaluate ? std::get<Evaluate>(*command).paths : std::get<Validate>(*command).paths;
-    const app::Workspace workspace = app::load(paths, formats);
-
-    for (const core::Diagnostic & diagnostic : workspace.diagnostics)
-    {
-        std::println(streams.err.get(), "{}", core::format(diagnostic));
-    }
-    const std::size_t error_count =
-        static_cast<std::size_t>(std::ranges::count(workspace.diagnostics, core::Severity::ERROR, &core::Diagnostic::severity));
-    std::println(streams.out.get(),
+/// @brief Prints a one-line summary of the loaded documents.
+/// @param[in] workspace  the loaded documents.
+/// @param[in,out] out    where the summary is written to.
+/// @return the number of errors found while loading.
+std::size_t printValidationSummary(const app::Workspace & workspace, std::ostream & out)
+{
+    const auto counted = std::ranges::count(workspace.diagnostics, core::Severity::ERROR, &core::Diagnostic::severity);
+    const auto error_count = static_cast<std::size_t>(counted);
+    std::println(out,
                  "{} library file(s), {} flow file(s) checked, {} error(s)",
                  workspace.library_count,
                  workspace.flow_count,
                  error_count);
-    bool failed = error_count > 0;
-
-    if (evaluate)
-    {
-        for (const auto & [path, flow] : workspace.flows)
-        {
-            std::println(streams.out.get(), "\n{}", path.string());
-            const auto evaluation = engine::evaluate(workspace.catalog, flow);
-            if (!evaluation.has_value()) // GCOVR_EXCL_BR_LINE: decodeFlow rejects cycles and unknown nodes
-            {
-                std::println(streams.err.get(),
-                             "{}: error: {}",
-                             path.string(),
-                             evaluation.error()); // GCOVR_EXCL_LINE: decodeFlow rejects cycles
-                failed = true;                    // GCOVR_EXCL_LINE
-                continue;                         // GCOVR_EXCL_LINE
-            }
-            const EvaluationSummary summary = printEvaluation(streams.out.get(), workspace.catalog, flow, *evaluation);
-            std::println(streams.out.get(), "{} node(s), {} error(s), {} warning(s)", flow.nodes.size(), summary.errors, summary.warnings);
-            failed = failed || summary.errors > 0;
-        }
-    }
-    return failed ? ExitCode::VALIDATION_FAILED : ExitCode::SUCCESS;
+    return error_count;
 }
 
-/// @brief Entry point of gfc-cli: runs the CLI and turns any escaping exception into an error exit code.
+/// What evaluating the loaded flows found.
+struct FlowsOutcome
+{
+    bool failed{};                   ///< Whether any flow has errors.
+    std::vector<std::string> errors; ///< Messages of flows that could not be evaluated at all.
+};
+
+/// @brief Evaluates every loaded flow and prints its result tree.
+/// @param[in] workspace  the loaded documents.
+/// @param[in,out] out    where the results are written to.
+/// @return whether a flow has errors, and the messages of flows that could not be evaluated.
+FlowsOutcome printEvaluations(const app::Workspace & workspace, std::ostream & out)
+{
+    FlowsOutcome outcome;
+    for (const auto & [path, flow] : workspace.flows)
+    {
+        std::println(out, "\n{}", path.string());
+        const auto evaluation = engine::evaluate(workspace.catalog, flow);
+        if (!evaluation.has_value()) // GCOVR_EXCL_BR_LINE: decodeFlow rejects cycles and unknown nodes
+        {
+            outcome.errors.push_back(std::format("{}: error: {}", path.string(), evaluation.error())); // GCOVR_EXCL_LINE
+            outcome.failed = true;                                                                     // GCOVR_EXCL_LINE
+            continue;                                                                                  // GCOVR_EXCL_LINE
+        }
+        const EvaluationSummary summary = printEvaluation(out, workspace.catalog, flow, *evaluation);
+        std::println(out, "{} node(s), {} error(s), {} warning(s)", flow.nodes.size(), summary.errors, summary.warnings);
+        outcome.failed = outcome.failed || summary.errors > 0;
+    }
+    return outcome;
+}
+
+/// @brief Loads documents, reports their errors and, in evaluate mode, evaluates every flow.
+/// @param[in] paths    files and directories.
+/// @param[in] mode     whether the flows are evaluated, too.
+/// @param[in] formats  the supported file formats.
+/// @return the output and the exit code: VALIDATION_FAILED if any document or flow has errors.
+[[nodiscard]] Report check(std::span<const std::filesystem::path> paths, CheckMode mode, const data::FormatSet & formats)
+{
+    const app::Workspace workspace = app::load(paths, formats);
+    std::ostringstream out;
+    std::ostringstream err;
+    printDiagnostics(workspace.diagnostics, err);
+    const std::size_t error_count = printValidationSummary(workspace, out);
+    const FlowsOutcome flows = mode == CheckMode::EVALUATE ? printEvaluations(workspace, out) : FlowsOutcome{};
+    for (const std::string & error : flows.errors)
+    {
+        std::println(err, "{}", error); // GCOVR_EXCL_LINE: decodeFlow rejects cycles and unknown nodes
+    }
+    const bool failed = error_count > 0 || flows.failed;
+    return {
+        .exit_code = failed ? ExitCode::VALIDATION_FAILED : ExitCode::SUCCESS,
+        .out = std::move(out).str(),
+        .err = std::move(err).str(),
+    };
+}
+
+/// @brief Runs the CLI.
+/// @param[in] args     command line arguments without the program name.
+/// @param[in] formats  the supported file formats.
+/// @return what the CLI printed and its exit code.
+[[nodiscard]] Report run(std::span<const std::string_view> args, const data::FormatSet & formats)
+{
+    const auto command = parseArguments(args);
+    if (!command.has_value())
+    {
+        std::string message = std::format("gfc-cli: {}\n\n{}", command.error().message, USAGE);
+        return { .exit_code = ExitCode::USAGE_ERROR, .out = {}, .err = std::move(message) };
+    }
+    if (std::holds_alternative<ShowHelp>(*command))
+    {
+        return { .exit_code = ExitCode::SUCCESS, .out = std::string{ USAGE }, .err = {} };
+    }
+    if (std::holds_alternative<ShowVersion>(*command))
+    {
+        std::string version = std::format("gfc-cli {}\n", core::build_info::VERSION);
+        return { .exit_code = ExitCode::SUCCESS, .out = std::move(version), .err = {} };
+    }
+    if (const auto validate = core::alternative<Validate>(*command))
+    {
+        return check(validate->paths, CheckMode::VALIDATE, formats);
+    }
+    const auto & evaluate = std::get<Evaluate>(*command);
+    return check(evaluate.paths, CheckMode::EVALUATE, formats);
+}
+
+/// @brief Entry point of gfc-cli: runs the CLI, prints its report to the standard streams and turns any
+/// escaping exception into an error exit code.
 /// @param[in] argv     the arguments as passed to `main` (including the program name).
-/// @param[in] streams  where output and error messages are written to.
 /// @param[in] formats  the supported file formats.
 /// @return the process exit code.
-[[nodiscard]] int runMain(std::span<char * const> argv, const Streams & streams, const data::FormatSet & formats) noexcept
+[[nodiscard]] int runMain(std::span<char * const> argv, const data::FormatSet & formats) noexcept
 {
     try
     {
@@ -337,7 +413,12 @@ EvaluationSummary
         args.reserve(argv.size());
         std::ranges::copy(argv | std::views::drop(1), std::back_inserter(args));
 
-        return std::to_underlying(run(args, streams, formats));
+        const Report report = run(args, formats);
+        // Errors first: diagnostics come before the summary that counts them.
+        std::print(std::cerr, "{}", report.err);
+        std::print(std::cout, "{}", report.out);
+        std::cout.flush();
+        return std::to_underlying(report.exit_code);
     }
     catch (const std::exception & exception)
     {

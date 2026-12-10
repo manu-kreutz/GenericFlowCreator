@@ -36,6 +36,12 @@ CheckOptions:
     value:    'lhs;rhs;left;right;source;""'
   - key:      bugprone-unused-return-value.AllowCastToVoid
     value:    true
+  # Self-evident factors stay literal: halving or centring (0.5), doubling (2.0), whole (1.0) and percent (100.0).
+  # Every other meaningful literal gets a descriptive constexpr name.
+  - key:      cppcoreguidelines-avoid-magic-numbers.IgnoredFloatingPointValues
+    value:    '0.5;1.0;2.0;100.0'
+  - key:      readability-magic-numbers.IgnoredFloatingPointValues
+    value:    '0.5;1.0;2.0;100.0'
   - key:      readability-braces-around-statements.ShortStatementLines
     value:    '2'
   - key:      readability-function-cognitive-complexity.Threshold

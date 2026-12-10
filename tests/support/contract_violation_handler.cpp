@@ -13,4 +13,6 @@ void handle_contract_violation(const std::contracts::contract_violation & violat
 /// @param[in] violation  the violated contract.
 /// @throws gfc::test::ContractViolation always, with the text of the violated condition.
 void handle_contract_violation(const std::contracts::contract_violation & violation)
-{ throw gfc::test::ContractViolation{ violation.comment() }; }
+{
+    throw gfc::test::ContractViolation{ violation.comment() };
+}

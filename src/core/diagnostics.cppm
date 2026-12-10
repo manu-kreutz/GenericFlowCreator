@@ -4,7 +4,7 @@ import std;
 
 export namespace gfc::core {
 
-/// Severity of a diagnostic.
+/// Severity of a diagnostic, declared in rank order: a later severity is more serious (LNG-016).
 enum class Severity : std::uint8_t
 {
     INFO,
@@ -42,17 +42,20 @@ struct Location
     /// @return this location extended by one JSON pointer segment (with `~` and `/` escaped).
     [[nodiscard]] Location child(std::string_view key) const
     {
+        // RFC 6901, section 3: '~' is written as "~0" and '/' as "~1" inside a reference token.
+        constexpr std::string_view ESCAPED_TILDE = "~0";
+        constexpr std::string_view ESCAPED_SLASH = "~1";
         std::string escaped;
         escaped.reserve(key.size());
         for (const char character : key)
         {
             if (character == '~')
             {
-                escaped += "~0";
+                escaped += ESCAPED_TILDE;
             }
             else if (character == '/')
             {
-                escaped += "~1";
+                escaped += ESCAPED_SLASH;
             }
             else
             {
@@ -66,13 +69,17 @@ struct Location
     /// @param[in] index  array index.
     /// @return this location extended by the array index @p index.
     [[nodiscard]] Location child(std::size_t index) const
-    { return child(std::to_string(index)); }
+    {
+        return child(std::to_string(index));
+    }
 
     /// @brief Points into the formula at this location.
     /// @param[in] formula_column  1-based column inside the formula at this location.
     /// @return this location with the column set.
     [[nodiscard]] Location at(std::size_t formula_column) const
-    { return { .source = source, .pointer = pointer, .column = formula_column }; }
+    {
+        return { .source = source, .pointer = pointer, .column = formula_column };
+    }
 
     /// @brief Compares all members.
     /// @return true if both objects are equal member by member.
@@ -99,7 +106,9 @@ using Diagnostics = std::vector<Diagnostic>;
 /// @param[in] message   the description.
 /// @return the diagnostic.
 [[nodiscard]] Diagnostic error(Location location, std::string message)
-{ return { .severity = Severity::ERROR, .message = std::move(message), .location = std::move(location) }; }
+{
+    return { .severity = Severity::ERROR, .message = std::move(message), .location = std::move(location) };
+}
 
 /// @brief Checks a list of diagnostics for errors.
 /// @param[in] diagnostics  the diagnostics to check.

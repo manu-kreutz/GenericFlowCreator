@@ -14,11 +14,15 @@ struct PlainText
     /// @brief Names the format.
     /// @return "text".
     [[nodiscard]] static std::string_view name() noexcept
-    { return "text"; }
+    {
+        return "text";
+    }
     /// @brief Lists the file extensions of the format.
     /// @return {".txt"}.
     [[nodiscard]] static std::vector<std::string> extensions()
-    { return { ".txt" }; }
+    {
+        return { ".txt" };
+    }
     /// @brief Reads a document: the whole text becomes one string value.
     /// @param[in] text    the document text.
     /// @param[in] source  file name used in diagnostics.
@@ -35,7 +39,9 @@ struct PlainText
     /// @param[in] value  a string value.
     /// @return the string.
     [[nodiscard]] static std::string write(const Value & value)
-    { return *value.asString(); }
+    {
+        return *value.asString();
+    }
 };
 
 static_assert(gfc::data::FormatImplementation<PlainText>);

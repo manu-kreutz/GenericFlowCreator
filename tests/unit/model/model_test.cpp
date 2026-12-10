@@ -280,8 +280,8 @@ TEST(PinRef, ParsesAndFormats)
     {
         EXPECT_FALSE(gfc::model::parsePinRef(bad).has_value()) << bad;
     }
-    EXPECT_EQ(gfc::model::toString(PinRef{ .node = "n", .pin = "p", .index = 3 }, true), "n.p[3]");
-    EXPECT_EQ(gfc::model::toString(PinRef{ .node = "n", .pin = "p", .index = 0 }, false), "n.p");
+    EXPECT_EQ(gfc::model::toString(PinRef{ .node = "n", .pin = "p", .index = 3 }, gfc::model::PinKind::GROUP), "n.p[3]");
+    EXPECT_EQ(gfc::model::toString(PinRef{ .node = "n", .pin = "p", .index = 0 }, gfc::model::PinKind::SINGLE), "n.p");
 }
 
 TEST(Edit, EnforcesConnectionRules)

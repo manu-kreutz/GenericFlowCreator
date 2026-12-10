@@ -1,6 +1,6 @@
 /// @file
 /// @brief Text helpers on string views: number parsing (the only place where `std::from_chars` pointers
-/// are used, LNG-010) and UTF-8 validation.
+/// are used, LNG-011) and UTF-8 validation.
 export module gfc.core:text;
 
 import std;
@@ -117,6 +117,7 @@ export namespace gfc::core {
 /// @brief A number read from the start of a text.
 /// @tparam T  the arithmetic type.
 template<typename T>
+    requires std::is_arithmetic_v<T>
 struct NumberPrefix
 {
     T value{};            ///< The number.
@@ -164,7 +165,9 @@ template<typename T>
 /// @return the length of the longest prefix of @p text whose characters all satisfy @p predicate.
 template<std::predicate<char> Predicate>
 [[nodiscard]] constexpr std::size_t prefixLength(std::string_view text, Predicate predicate)
-{ return static_cast<std::size_t>(std::ranges::distance(text | std::views::take_while(std::move(predicate)))); }
+{
+    return static_cast<std::size_t>(std::ranges::distance(text | std::views::take_while(std::move(predicate))));
+}
 
 /// @brief Counts the trailing characters of a text that satisfy a predicate.
 /// @tparam Predicate  a predicate over characters.
@@ -173,6 +176,8 @@ template<std::predicate<char> Predicate>
 /// @return the length of the longest suffix of @p text whose characters all satisfy @p predicate.
 template<std::predicate<char> Predicate>
 [[nodiscard]] constexpr std::size_t suffixLength(std::string_view text, Predicate predicate)
-{ return static_cast<std::size_t>(std::ranges::distance(text | std::views::reverse | std::views::take_while(std::move(predicate)))); }
+{
+    return static_cast<std::size_t>(std::ranges::distance(text | std::views::reverse | std::views::take_while(std::move(predicate))));
+}
 
 } // namespace gfc::core

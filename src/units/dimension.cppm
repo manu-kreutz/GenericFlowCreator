@@ -4,7 +4,7 @@ import std;
 
 export namespace gfc::units {
 
-/// The seven SI base dimensions (ISO 80000-1).
+/// The seven SI base dimensions (ISO 80000-1), in the order of the SI base units m, kg, s, A, K, mol, cd.
 enum class BaseDimension : std::uint8_t
 {
     LENGTH,
@@ -16,11 +16,25 @@ enum class BaseDimension : std::uint8_t
     LUMINOUS_INTENSITY,
 };
 
-/// Number of SI base dimensions.
-inline constexpr std::size_t BASE_DIMENSION_COUNT = 7;
+/// Number of SI base dimensions: one more than the last enumerator.
+inline constexpr std::size_t BASE_DIMENSION_COUNT = std::to_underlying(BaseDimension::LUMINOUS_INTENSITY) + 1;
 
 /// Largest absolute exponent a dimension may have; keeps results of user formulas bounded.
 inline constexpr int MAX_EXPONENT = 32;
+
+/// @brief Checks an exponent against the supported range.
+/// @param[in] exponent  the exponent.
+/// @return true if |@p exponent| ≤ MAX_EXPONENT.
+[[nodiscard]] constexpr bool isSupportedExponent(int exponent) noexcept
+{
+    return exponent >= -MAX_EXPONENT && exponent <= MAX_EXPONENT;
+}
+
+/// @brief Functions that compute a result exponent from the exponents of two dimensions.
+/// @tparam Operation  the function type.
+template<typename Operation>
+concept ExponentOperation =
+    std::regular_invocable<const Operation &, int, int> && std::same_as<std::invoke_result_t<const Operation &, int, int>, int>;
 
 /// Exponents of the SI base dimensions, e.g. voltage = L²·M·T⁻³·I⁻¹.
 ///
@@ -38,7 +52,9 @@ public:
     constexpr Dimension() noexcept = default;
 
     /// @brief Creates a dimension from its exponents.
-    /// @param[in] exponents  exponent of every base dimension; each within ±MAX_EXPONENT.
+    /// @param[in] exponents  exponent of every base dimension.
+    /// @pre every exponent is within ±MAX_EXPONENT; not checked, because GCC cannot evaluate contracts of
+    ///      constexpr functions imported from a module (D-16).
     constexpr explicit Dimension(const Exponents & exponents) noexcept :
         _exponents{ exponents }
     {}
@@ -57,12 +73,16 @@ public:
     /// @param[in] base  the base dimension.
     /// @return the exponent of @p base.
     [[nodiscard]] constexpr int exponent(BaseDimension base) const noexcept
-    { return _exponents.at(std::to_underlying(base)); }
+    {
+        return _exponents.at(std::to_underlying(base));
+    }
 
     /// @brief Gives access to all exponents.
     /// @return all exponents.
     [[nodiscard]] constexpr const Exponents & exponents() const noexcept
-    { return _exponents; }
+    {
+        return _exponents;
+    }
 
     /// @brief Checks whether the dimension is dimensionless.
     /// @return true if all exponents are 0.
@@ -104,7 +124,7 @@ public:
     /// @return this dimension raised to @p power, or `std::nullopt` if an exponent leaves the supported range.
     [[nodiscard]] constexpr std::optional<Dimension> raisedTo(int power) const noexcept
     {
-        if (power < -MAX_EXPONENT || power > MAX_EXPONENT)
+        if (!isSupportedExponent(power))
         {
             return std::nullopt;
         }
@@ -150,14 +170,14 @@ private:
     /// @param[in] other      the second dimension.
     /// @param[in] operation  computes a result exponent from a pair of exponents.
     /// @return the combined dimension, or std::nullopt if an exponent leaves ±MAX_EXPONENT.
-    template<typename Operation>
+    template<ExponentOperation Operation>
     [[nodiscard]] constexpr std::optional<Dimension> combine(const Dimension & other, Operation operation) const noexcept
     {
         Exponents result{};
         for (auto && [combined, own, theirs] : std::views::zip(result, _exponents, other._exponents))
         {
             const int value = operation(own, theirs);
-            if (value < -MAX_EXPONENT || value > MAX_EXPONENT)
+            if (!isSupportedExponent(value))
             {
                 return std::nullopt;
             }
@@ -175,11 +195,17 @@ private:
 [[nodiscard]] std::string toString(const Dimension & dimension)
 {
     static constexpr std::array<std::string_view, BASE_DIMENSION_COUNT> SYMBOLS{ "m", "kg", "s", "A", "K", "mol", "cd" };
+    constexpr std::string_view DIMENSIONLESS = "1";
 
-    std::string text;
-    for (std::size_t index = 0; index < BASE_DIMENSION_COUNT; ++index)
+    // Exponents are stored as std::int8_t, a number type here; widened to int for formatting.
+    const auto widened = [](std::int8_t stored_exponent)
     {
-        const int exponent = dimension.exponent(static_cast<BaseDimension>(index));
+        return int{ stored_exponent };
+    };
+    std::string text;
+    const auto exponents = dimension.exponents() | std::views::transform(widened);
+    for (const auto [symbol, exponent] : std::views::zip(SYMBOLS, exponents))
+    {
         if (exponent == 0)
         {
             continue;
@@ -188,13 +214,13 @@ private:
         {
             text += '*';
         }
-        text += SYMBOLS.at(index);
+        text += symbol;
         if (exponent != 1)
         {
             text += std::format("^{}", exponent);
         }
     }
-    return text.empty() ? std::string{ "1" } : text;
+    return text.empty() ? std::string{ DIMENSIONLESS } : text;
 }
 
 } // namespace gfc::units

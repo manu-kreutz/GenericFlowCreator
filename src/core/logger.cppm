@@ -122,7 +122,9 @@ public:
     /// @brief Tells where the log is written.
     /// @return the path of the file this logger writes to.
     [[nodiscard]] const std::filesystem::path & filePath() const noexcept
-    { return _file_path; }
+    {
+        return _file_path;
+    }
 
     /// @brief Writes a message.
     /// @param[in] level     severity of the message.
@@ -133,34 +135,48 @@ public:
     template<typename... Args>
     void log(Level level, const std::source_location & location, std::format_string<Args...> format, Args &&... args)
     {
-        _logger->log(spdlog::source_loc{ location.file_name(), static_cast<int>(location.line()), location.function_name() },
-                     detail::toSpdlog(level),
-                     format,
-                     std::forward<Args>(args)...);
+        const spdlog::source_loc call_site{ location.file_name(), static_cast<int>(location.line()), location.function_name() };
+        _logger->log(call_site, detail::toSpdlog(level), format, std::forward<Args>(args)...);
     }
 
     /// @brief Writes all buffered messages to the file.
     void flush()
-    { _logger->flush(); }
+    {
+        _logger->flush();
+    }
 
 private:
+    /// Environment variable that overrides where the log is written (a directory ending in '/' or a file).
+    static constexpr std::string_view LOG_PATH_VARIABLE = "GFC_LOG_PATH";
+    /// Line layout: date and time with milliseconds, level, source file and line, message (spdlog pattern syntax).
+    static constexpr std::string_view LINE_PATTERN = "[%Y-%m-%d %T.%e] [%l] [%s:%#] %v";
+
     Logger() :
-        _file_path{
-            resolveLogFilePath(
-                core::getEnvVariable(core::EnvVarName{ "GFC_LOG_PATH" }).value_or(std::string{ core::build_info::DEFAULT_LOG_DIRECTORY }),
-                std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now())),
-        }
+        _file_path{ configuredFilePath() }
     {
         // Errors are reported by the file sink below when the file cannot be opened.
         std::error_code ignored;
         std::filesystem::create_directories(_file_path.parent_path(), ignored);
 
-        auto file_sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(_file_path.string(), true);
-        file_sink->set_pattern("[%Y-%m-%d %T.%e] [%l] [%s:%#] %v");
+        constexpr bool TRUNCATE_EXISTING = true; // every run starts a fresh file (the name carries the start time)
+        auto file_sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(_file_path.string(), TRUNCATE_EXISTING);
+        file_sink->set_pattern(std::string{ LINE_PATTERN });
 
-        _logger = std::make_shared<spdlog::logger>(std::string{ core::build_info::PROJECT_NAME }, std::move(file_sink));
+        std::string name{ core::build_info::PROJECT_NAME };
+        _logger = std::make_shared<spdlog::logger>(std::move(name), std::move(file_sink));
         _logger->set_level(spdlog::level::trace);
         _logger->flush_on(spdlog::level::warn);
+    }
+
+    /// @brief Determines the log file from GFC_LOG_PATH, or the default log directory, and the start time.
+    /// @return the path of the log file.
+    [[nodiscard]] static std::filesystem::path configuredFilePath()
+    {
+        const core::EnvVarName variable{ std::string{ LOG_PATH_VARIABLE } };
+        const std::string fallback{ core::build_info::DEFAULT_LOG_DIRECTORY };
+        const std::string configured = core::getEnvVariable(variable).value_or(fallback);
+        const auto start_time = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+        return resolveLogFilePath(configured, start_time);
     }
 
     std::filesystem::path _file_path;        ///< The log file.
@@ -173,7 +189,9 @@ private:
 /// @tparam Args  the types of @p args.
 template<typename... Args>
 void trace(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... args)
-{ Logger::instance().log(Level::TRACE, format.location, format.format, std::forward<Args>(args)...); }
+{
+    Logger::instance().log(Level::TRACE, format.location, format.format, std::forward<Args>(args)...);
+}
 
 /// @brief Logs a debug message; the call site is recorded automatically.
 /// @param[in] format  compile-time checked format string.
@@ -181,7 +199,9 @@ void trace(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... 
 /// @tparam Args  the types of @p args.
 template<typename... Args>
 void debug(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... args)
-{ Logger::instance().log(Level::DEBUG, format.location, format.format, std::forward<Args>(args)...); }
+{
+    Logger::instance().log(Level::DEBUG, format.location, format.format, std::forward<Args>(args)...);
+}
 
 /// @brief Logs an info message; the call site is recorded automatically.
 /// @param[in] format  compile-time checked format string.
@@ -189,7 +209,9 @@ void debug(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... 
 /// @tparam Args  the types of @p args.
 template<typename... Args>
 void info(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... args)
-{ Logger::instance().log(Level::INFO, format.location, format.format, std::forward<Args>(args)...); }
+{
+    Logger::instance().log(Level::INFO, format.location, format.format, std::forward<Args>(args)...);
+}
 
 /// @brief Logs a warning message; the call site is recorded automatically.
 /// @param[in] format  compile-time checked format string.
@@ -197,7 +219,9 @@ void info(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... a
 /// @tparam Args  the types of @p args.
 template<typename... Args>
 void warn(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... args)
-{ Logger::instance().log(Level::WARN, format.location, format.format, std::forward<Args>(args)...); }
+{
+    Logger::instance().log(Level::WARN, format.location, format.format, std::forward<Args>(args)...);
+}
 
 /// @brief Logs an error message; the call site is recorded automatically.
 /// @param[in] format  compile-time checked format string.
@@ -205,7 +229,9 @@ void warn(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... a
 /// @tparam Args  the types of @p args.
 template<typename... Args>
 void error(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... args)
-{ Logger::instance().log(Level::ERROR, format.location, format.format, std::forward<Args>(args)...); }
+{
+    Logger::instance().log(Level::ERROR, format.location, format.format, std::forward<Args>(args)...);
+}
 
 /// @brief Logs a critical message; the call site is recorded automatically.
 /// @param[in] format  compile-time checked format string.
@@ -213,6 +239,8 @@ void error(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... 
 /// @tparam Args  the types of @p args.
 template<typename... Args>
 void critical(FormatWithLocation<std::type_identity_t<Args>...> format, Args &&... args)
-{ Logger::instance().log(Level::CRITICAL, format.location, format.format, std::forward<Args>(args)...); }
+{
+    Logger::instance().log(Level::CRITICAL, format.location, format.format, std::forward<Args>(args)...);
+}
 
 } // namespace gfc::log
