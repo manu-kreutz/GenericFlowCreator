@@ -40,14 +40,18 @@ public:
     /// @throws std::runtime_error if GLFW cannot be initialised.
     Library()
     {
-        glfwSetErrorCallback(
-            [](int code, const char * description)
-            {
-                log::error("GLFW error {}: {}", code, description != nullptr ? description : "?");
-            });
-        const auto requested = core::getEnvVariable(core::EnvVarName{ "GFC_GUI_PLATFORM" });
-        if (requested != "wayland" && glfwPlatformSupported(GLFW_PLATFORM_X11) == GLFW_TRUE
-            && core::getEnvVariable(core::EnvVarName{ "DISPLAY" }).has_value())
+        // GLFW passes the description as a C string; the callback is a C function pointer (no captures).
+        const auto report_error = [](int code, const char * description)
+        {
+            log::error("GLFW error {}: {}", code, description != nullptr ? description : "?");
+        };
+        glfwSetErrorCallback(report_error);
+        const core::EnvVarName platform_variable{ "GFC_GUI_PLATFORM" };
+        const core::EnvVarName display_variable{ "DISPLAY" };
+        const auto requested = core::getEnvVariable(platform_variable);
+        const bool x11_available =
+            glfwPlatformSupported(GLFW_PLATFORM_X11) == GLFW_TRUE && core::getEnvVariable(display_variable).has_value();
+        if (requested != "wayland" && x11_available)
         {
             glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
         }
@@ -216,7 +220,8 @@ public:
     /// @param[in] title  the UTF-8 title.
     void setTitle(std::string_view title)
     {
-        glfwSetWindowTitle(_window.get(), std::string{ title }.c_str());
+        const std::string terminated{ title }; // GLFW needs a null-terminated string
+        glfwSetWindowTitle(_window.get(), terminated.c_str());
     }
 
     // --- Platform specifics for the renderer and the UI backend ----------------------------------
@@ -501,20 +506,16 @@ private:
     static void onDrop(GLFWwindow * window, int count, const char ** paths)
     {
         const std::span<const char *> dropped{ paths, static_cast<std::size_t>(std::max(count, 0)) };
-        of(window)._events.emplace_back(FilesDropped{
-            .paths = dropped
-                     | std::views::filter(
-                         [](const char * path)
-                         {
-                             return path != nullptr;
-                         })
-                     | std::views::transform(
-                         [](const char * path)
-                         {
-                             return std::filesystem::path{ path };
-                         })
-                     | std::ranges::to<std::vector>(),
-        });
+        const auto is_given = [](const char * path)
+        {
+            return path != nullptr;
+        };
+        const auto to_path = [](const char * path)
+        {
+            return std::filesystem::path{ path };
+        };
+        auto files = dropped | std::views::filter(is_given) | std::views::transform(to_path) | std::ranges::to<std::vector>();
+        of(window)._events.emplace_back(FilesDropped{ .paths = std::move(files) });
     }
 
     /// @brief GLFW callback: the cursor moved.
