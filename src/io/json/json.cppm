@@ -61,15 +61,19 @@ struct TooDeep : std::runtime_error
     std::unreachable();
 }
 
-/// @brief Converts a GFC document tree into an nlohmann document (defined below; ToJson recurses through it).
-/// @param[in] value  the document tree.
-/// @return the equivalent nlohmann document.
-[[nodiscard]] nlohmann::ordered_json toJson(const data::Value & value);
-
 /// Converts the alternatives of a document tree into nlohmann values: one overload per alternative of
 /// data::Value::content, called through std::visit.
 struct ToJson
 {
+    /// @brief Converts a whole document tree by visiting its alternative.
+    /// @param[in] value  the document tree.
+    /// @return the equivalent nlohmann document; object members keep their order.
+    // NOLINTNEXTLINE(misc-no-recursion): recursion depth is bounded by the depth of the parsed or built tree
+    [[nodiscard]] nlohmann::ordered_json convert(const data::Value & value) const
+    {
+        return std::visit(*this, value.content);
+    }
+
     /// @brief Converts null.
     /// @return the JSON null.
     [[nodiscard]] nlohmann::ordered_json operator()(data::Null /*null*/) const
@@ -118,7 +122,7 @@ struct ToJson
         nlohmann::ordered_json array = nlohmann::ordered_json::array();
         for (const data::Value & element : elements)
         {
-            array.push_back(toJson(element));
+            array.push_back(convert(element));
         }
         return array;
     }
@@ -132,7 +136,7 @@ struct ToJson
         nlohmann::ordered_json object = nlohmann::ordered_json::object();
         for (const data::Member & member : members)
         {
-            object.emplace(member.key, toJson(member.value));
+            object.emplace(member.key, convert(member.value));
         }
         return object;
     }
@@ -141,10 +145,10 @@ struct ToJson
 /// @brief Converts a GFC document tree into an nlohmann document for writing.
 /// @param[in] value  the document tree.
 /// @return the equivalent nlohmann document; object members keep their order.
-// NOLINTNEXTLINE(misc-no-recursion): recursion depth is bounded by the depth of the parsed or built tree
 [[nodiscard]] nlohmann::ordered_json toJson(const data::Value & value)
 {
-    return std::visit(ToJson{}, value.content);
+    const ToJson converter;
+    return converter.convert(value);
 }
 
 } // namespace gfc::io::json::detail
