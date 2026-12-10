@@ -13,14 +13,6 @@ namespace {
 
 using gfc::cli::ExitCode;
 
-/// The observable result of one CLI run.
-struct RunResult
-{
-    ExitCode exit_code; ///< The exit code.
-    std::string out;    ///< Everything written to standard output.
-    std::string err;    ///< Everything written to standard error.
-};
-
 /// @brief Gives the formats the CLI is tested with.
 /// @return the JSON format only.
 [[nodiscard]] const gfc::data::FormatSet & formats()
@@ -29,15 +21,13 @@ struct RunResult
     return s_FORMATS;
 }
 
-/// @brief Runs the CLI with captured output streams.
+/// @brief Runs the CLI.
 /// @param[in] args  the arguments, without the program name.
-/// @return the exit code and the captured output.
-[[nodiscard]] RunResult run(std::initializer_list<std::string_view> args)
+/// @return the exit code and the output.
+[[nodiscard]] gfc::cli::Report run(std::initializer_list<std::string_view> args)
 {
-    std::ostringstream out;
-    std::ostringstream err;
-    const ExitCode exit_code = gfc::cli::run(std::span{ args.begin(), args.size() }, { .out = out, .err = err }, formats());
-    return { .exit_code = exit_code, .out = out.str(), .err = err.str() };
+    const std::span arguments{ args.begin(), args.size() };
+    return gfc::cli::run(arguments, formats());
 }
 
 /// @brief Parses command line arguments.
@@ -173,15 +163,33 @@ protected:
     }
 };
 
+/// @brief Runs the entry point of gfc-cli with standard output sent to a buffer.
+/// @param[in] argv        the arguments, including the program name.
+/// @param[in,out] buffer  receives standard output.
+/// @param[in] exceptions  the states of standard output that throw while the entry point runs.
+/// @return the exit code.
+[[nodiscard]] int runMainInto(std::span<char * const> argv, std::streambuf & buffer, std::ios_base::iostate exceptions)
+{
+    // std::basic_ios::rdbuf exchanges stream buffers by pointer; the original is restored at once below.
+    std::streambuf * const original_buffer = std::cout.rdbuf(&buffer);
+    const std::ios_base::iostate original_exceptions = std::cout.exceptions();
+    std::cout.exceptions(exceptions);
+    const int exit_code = gfc::cli::runMain(argv, formats());
+    std::cout.exceptions(std::ios_base::goodbit);
+    std::cout.rdbuf(original_buffer);
+    std::cout.clear();
+    std::cout.exceptions(original_exceptions);
+    return exit_code;
+}
+
 TEST(CliRunMain, PassesArgumentsWithoutProgramName)
 {
     std::array<char, 8> program{ "gfc-cli" };
     std::array<char, 10> option{ "--version" };
     const std::array<char *, 2> argv{ program.data(), option.data() };
 
-    std::ostringstream out;
-    std::ostringstream err;
-    EXPECT_EQ(gfc::cli::runMain(argv, { .out = out, .err = err }, formats()), 0);
+    std::stringbuf out;
+    EXPECT_EQ(runMainInto(argv, out, std::ios_base::goodbit), 0);
     EXPECT_TRUE(out.str().starts_with("gfc-cli "));
 }
 
@@ -192,11 +200,7 @@ TEST(CliRunMain, ConvertsExceptionsIntoFailure)
     const std::array<char *, 2> argv{ program.data(), option.data() };
 
     FailingStreamBuffer failing_buffer;
-    std::ostream out{ &failing_buffer };
-    out.exceptions(std::ios_base::badbit);
-    std::ostringstream err;
-
-    EXPECT_EQ(gfc::cli::runMain(argv, { .out = out, .err = err }, formats()), EXIT_FAILURE);
+    EXPECT_EQ(runMainInto(argv, failing_buffer, std::ios_base::badbit), EXIT_FAILURE);
 }
 
 } // namespace

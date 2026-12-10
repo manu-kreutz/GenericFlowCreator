@@ -10,5 +10,6 @@ import gfc.io.json;
 int main(int argc, char * argv[])
 {
     const gfc::data::FormatSet formats{ { gfc::io::json::format() } };
-    return gfc::cli::runMain(std::span{ argv, static_cast<std::size_t>(argc) }, { .out = std::cout, .err = std::cerr }, formats);
+    const std::span arguments{ argv, static_cast<std::size_t>(argc) };
+    return gfc::cli::runMain(arguments, formats);
 }
