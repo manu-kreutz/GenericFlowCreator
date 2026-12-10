@@ -190,13 +190,28 @@ enum class TokenType : std::uint8_t
     END,        ///< The end of the formula.
 };
 
-/// @brief A token of a formula; its text views the formula, which must outlive it.
+/// @brief A token of a formula.
 struct Token
 {
-    TokenType type{};      ///< What kind of token this is.
-    std::string_view text; ///< The characters of the token.
-    std::size_t column{};  ///< 1-based column of the first character.
+    TokenType type{};     ///< What kind of token this is.
+    std::string text;     ///< The characters of the token.
+    std::size_t column{}; ///< 1-based column of the first character.
 };
+
+/// @brief Creates a formula error result.
+/// @param[in] message  what is wrong.
+/// @param[in] column   1-based column of the problem.
+/// @return the error, ready to be returned as an unexpected result.
+[[nodiscard]] std::unexpected<FormulaError> formulaError(std::string message, std::size_t column)
+{
+    return std::unexpected{ FormulaError{ .message = std::move(message), .column = column } };
+}
+
+/// Words that are operators, so they cannot name a value or a function.
+inline constexpr std::array<std::string_view, 3> KEYWORDS{ "and", "or", "not" };
+
+/// The percent sign: a unit symbol on its own, never part of a name.
+inline constexpr std::string_view PERCENT = "%";
 
 /// @brief First byte value outside ASCII; bytes from here on belong to UTF-8 sequences.
 inline constexpr unsigned char FIRST_NON_ASCII = 0x80U;
@@ -258,56 +273,75 @@ inline constexpr unsigned char FIRST_NON_ASCII = 0x80U;
     return length;
 }
 
+/// @brief The type and length of a token.
+struct TokenShape
+{
+    TokenType type{};     ///< What kind of token it is.
+    std::size_t length{}; ///< Number of characters.
+};
+
+/// @brief Recognises the token at the start of a text.
+/// @param[in] rest  the remaining formula text, not empty and not starting with whitespace.
+/// @return the type and length of the token, or std::nullopt if no token starts with this character.
+[[nodiscard]] std::optional<TokenShape> shapeOf(std::string_view rest)
+{
+    static constexpr std::array<std::string_view, 6> TWO_CHAR_SYMBOLS{ "<=", ">=", "==", "!=", "&&", "||" };
+    static constexpr std::string_view ONE_CHAR_SYMBOLS{ "+-*/^()[],.<>" };
+    constexpr std::size_t SINGLE = 1;
+    constexpr std::size_t PAIR = 2;
+
+    const char character = rest.front();
+    const bool starts_fraction = character == '.' && rest.size() > 1 && isDigit(rest.at(1)); // ".5"
+    if (isDigit(character) || starts_fraction)
+    {
+        return TokenShape{ .type = TokenType::NUMBER, .length = numberLength(rest) };
+    }
+    if (rest.starts_with(PERCENT))
+    {
+        return TokenShape{ .type = TokenType::IDENTIFIER, .length = PERCENT.size() };
+    }
+    if (isIdentifierStart(character))
+    {
+        return TokenShape{ .type = TokenType::IDENTIFIER, .length = core::prefixLength(rest, isIdentifierPart) };
+    }
+    if (std::ranges::contains(TWO_CHAR_SYMBOLS, rest.substr(0, PAIR)))
+    {
+        return TokenShape{ .type = TokenType::SYMBOL, .length = PAIR };
+    }
+    if (ONE_CHAR_SYMBOLS.contains(character))
+    {
+        return TokenShape{ .type = TokenType::SYMBOL, .length = SINGLE };
+    }
+    return std::nullopt;
+}
+
 /// @brief Splits a formula into tokens.
 /// @param[in] text  the formula.
 /// @return the tokens, ending with an END token, or the first invalid character.
 [[nodiscard]] std::expected<std::vector<Token>, FormulaError> tokenize(std::string_view text)
 {
-    static constexpr std::array<std::string_view, 6> TWO_CHAR_SYMBOLS{ "<=", ">=", "==", "!=", "&&", "||" };
-    static constexpr std::string_view ONE_CHAR_SYMBOLS{ "+-*/^()[],.<>" };
-
     std::vector<Token> tokens;
     std::size_t position = 0;
     while (position < text.size())
     {
         const std::string_view rest = text.substr(position);
-        const char character = rest.front();
         const std::size_t column = position + 1;
-        const auto emit = [&](TokenType type, std::size_t length)
-        {
-            tokens.push_back({ .type = type, .text = rest.substr(0, length), .column = column });
-            position += length;
-        };
-        if (isWhitespace(character))
+        if (isWhitespace(rest.front()))
         {
             ++position;
+            continue;
         }
-        else if (isDigit(character) || (character == '.' && rest.size() > 1 && isDigit(rest.at(1))))
+        const std::optional<TokenShape> shape = shapeOf(rest);
+        if (!shape.has_value())
         {
-            emit(TokenType::NUMBER, numberLength(rest));
+            return formulaError(std::format("unexpected character '{}'", rest.front()), column);
         }
-        else if (character == '%')
-        {
-            emit(TokenType::IDENTIFIER, 1);
-        }
-        else if (isIdentifierStart(character))
-        {
-            emit(TokenType::IDENTIFIER, core::prefixLength(rest, isIdentifierPart));
-        }
-        else if (std::ranges::contains(TWO_CHAR_SYMBOLS, rest.substr(0, 2)))
-        {
-            emit(TokenType::SYMBOL, 2);
-        }
-        else if (ONE_CHAR_SYMBOLS.contains(character))
-        {
-            emit(TokenType::SYMBOL, 1);
-        }
-        else
-        {
-            return std::unexpected{ FormulaError{ .message = std::format("unexpected character '{}'", character), .column = column } };
-        }
+        std::string token_text{ rest.substr(0, shape->length) };
+        tokens.push_back({ .type = shape->type, .text = std::move(token_text), .column = column });
+        position += shape->length;
     }
-    tokens.push_back({ .type = TokenType::END, .text = {}, .column = text.size() + 1 });
+    const std::size_t end_column = text.size() + 1;
+    tokens.push_back({ .type = TokenType::END, .text = {}, .column = end_column });
     return tokens;
 }
 
@@ -346,6 +380,9 @@ public:
 private:
     /// @brief The index of the parsed node, or the first syntax error.
     using Result = std::expected<NodeIndex, FormulaError>;
+
+    /// @brief How an operator is written and which operator it is.
+    using OperatorEntry = std::pair<std::string_view, BinaryOperator>;
 
     /// @brief Looks at the current token without consuming it.
     /// @return the current token.
@@ -389,9 +426,9 @@ private:
     {
         if (token.type == TokenType::END)
         {
-            return std::unexpected{ FormulaError{ .message = "unexpected end of formula", .column = token.column } };
+            return formulaError("unexpected end of formula", token.column);
         }
-        return std::unexpected{ FormulaError{ .message = std::format("unexpected '{}'", token.text), .column = token.column } };
+        return formulaError(std::format("unexpected '{}'", token.text), token.column);
     }
 
     /// @brief Consumes a required symbol.
@@ -424,39 +461,36 @@ private:
     {
         if (depth > MAX_NESTING)
         {
-            return std::unexpected{ FormulaError{
-                .message = std::format("formula nests deeper than {} levels", MAX_NESTING),
-                .column = at.column,
-            } };
+            return formulaError(std::format("formula nests deeper than {} levels", MAX_NESTING), at.column);
         }
         return {};
     }
 
     /// @brief Parses a left-associative chain of binary operators, e.g. "a + b - c".
-    /// @tparam Next  the member function type of the next-higher precedence level.
+    /// @tparam Next  a member function of Parser that parses the next-higher precedence level.
     /// @param[in] depth      the current nesting depth.
     /// @param[in] next       parses an operand (the next-higher precedence level).
     /// @param[in] operators  the operator texts of this level and their operators.
     /// @return the index of the root node of the chain, or the first syntax error.
     template<typename Next>
-    [[nodiscard]] Result
-        parseLeftAssociative(std::size_t depth, Next next, std::span<const std::pair<std::string_view, BinaryOperator>> operators)
+        requires std::is_invocable_r_v<Result, Next, Parser &, std::size_t>
+    [[nodiscard]] Result parseLeftAssociative(std::size_t depth, Next next, std::span<const OperatorEntry> operators)
     {
-        auto lhs = (this->*next)(depth);
+        const auto is_current_operator = [&](const OperatorEntry & entry)
+        {
+            const bool spelled = peek().type == TokenType::SYMBOL || peek().type == TokenType::IDENTIFIER;
+            return spelled && peek().text == entry.first;
+        };
+        auto lhs = std::invoke(next, *this, depth);
         while (lhs.has_value())
         {
-            const auto found = core::findFirstIf(operators,
-                                                 [&](const auto & entry)
-                                                 {
-                                                     return (peek().type == TokenType::SYMBOL || peek().type == TokenType::IDENTIFIER)
-                                                            && peek().text == entry.first;
-                                                 });
+            const auto found = core::findFirstIf(operators, is_current_operator);
             if (!found.has_value())
             {
                 break;
             }
             const std::size_t column = advance().column;
-            auto rhs = (this->*next)(depth);
+            auto rhs = std::invoke(next, *this, depth);
             if (!rhs.has_value())
             {
                 return rhs;
@@ -478,7 +512,7 @@ private:
         {
             return std::unexpected{ std::move(ok.error()) };
         }
-        static constexpr std::array<std::pair<std::string_view, BinaryOperator>, 2> OPERATORS{
+        static constexpr std::array<OperatorEntry, 2> OPERATORS{
             { { "or", BinaryOperator::OR }, { "||", BinaryOperator::OR } },
         };
         return parseLeftAssociative(depth, &Parser::parseAnd, OPERATORS);
@@ -489,7 +523,7 @@ private:
     /// @return the index of the parsed node, or the first syntax error.
     [[nodiscard]] Result parseAnd(std::size_t depth)
     {
-        static constexpr std::array<std::pair<std::string_view, BinaryOperator>, 2> OPERATORS{
+        static constexpr std::array<OperatorEntry, 2> OPERATORS{
             { { "and", BinaryOperator::AND }, { "&&", BinaryOperator::AND } },
         };
         return parseLeftAssociative(depth, &Parser::parseNot, OPERATORS);
@@ -526,7 +560,7 @@ private:
     /// @return the index of the parsed node, or the first syntax error.
     [[nodiscard]] Result parseComparison(std::size_t depth)
     {
-        static constexpr std::array<std::pair<std::string_view, BinaryOperator>, 6> OPERATORS{
+        static constexpr std::array<OperatorEntry, 6> OPERATORS{
             {
                 { "<", BinaryOperator::LESS },
                 { "<=", BinaryOperator::LESS_EQUAL },
@@ -541,8 +575,8 @@ private:
         {
             return lhs;
         }
-        const auto * const found = std::ranges::find(OPERATORS, peek().text, &std::pair<std::string_view, BinaryOperator>::first);
-        if (found == OPERATORS.end())
+        const core::OptionalRef<OperatorEntry> found = core::findFirst(OPERATORS, peek().text, &OperatorEntry::first);
+        if (!found.has_value())
         {
             return lhs;
         }
@@ -563,7 +597,7 @@ private:
     /// @return the index of the parsed node, or the first syntax error.
     [[nodiscard]] Result parseAdditive(std::size_t depth)
     {
-        static constexpr std::array<std::pair<std::string_view, BinaryOperator>, 2> OPERATORS{
+        static constexpr std::array<OperatorEntry, 2> OPERATORS{
             { { "+", BinaryOperator::ADD }, { "-", BinaryOperator::SUBTRACT } },
         };
         return parseLeftAssociative(depth, &Parser::parseMultiplicative, OPERATORS);
@@ -574,7 +608,7 @@ private:
     /// @return the index of the parsed node, or the first syntax error.
     [[nodiscard]] Result parseMultiplicative(std::size_t depth)
     {
-        static constexpr std::array<std::pair<std::string_view, BinaryOperator>, 2> OPERATORS{
+        static constexpr std::array<OperatorEntry, 2> OPERATORS{
             { { "*", BinaryOperator::MULTIPLY }, { "/", BinaryOperator::DIVIDE } },
         };
         return parseLeftAssociative(depth, &Parser::parseUnary, OPERATORS);
@@ -626,7 +660,7 @@ private:
         const std::optional<int> exponent = token.type == TokenType::NUMBER ? core::parseWholeNumber<int>(token.text) : std::nullopt;
         if (!exponent.has_value())
         {
-            return std::unexpected{ FormulaError{ .message = "integer exponent expected", .column = token.column } };
+            return formulaError("integer exponent expected", token.column);
         }
         advance();
         return add({
@@ -646,7 +680,7 @@ private:
             const std::size_t column = advance().column;
             if (peek().type != TokenType::IDENTIFIER)
             {
-                return std::unexpected{ FormulaError{ .message = "index label expected", .column = peek().column } };
+                return formulaError("index label expected", peek().column);
             }
             const std::string label{ advance().text };
             if (auto ok = expect("]"); !ok)
@@ -689,7 +723,8 @@ private:
             }
             return inner;
         }
-        if (token.type == TokenType::IDENTIFIER && token.text != "%" && token.text != "and" && token.text != "or" && token.text != "not")
+        const bool names_something = token.text != PERCENT && !std::ranges::contains(KEYWORDS, token.text);
+        if (token.type == TokenType::IDENTIFIER && names_something)
         {
             advance();
             if (isSymbol("("))
@@ -710,10 +745,7 @@ private:
         const std::optional<double> parsed = core::parseWholeNumber<double>(number_token.text);
         if (!parsed.has_value())
         {
-            return std::unexpected{ FormulaError{
-                .message = std::format("invalid number '{}'", number_token.text),
-                .column = number_token.column,
-            } };
+            return formulaError(std::format("invalid number '{}'", number_token.text), number_token.column);
         }
         const double number = *parsed;
         units::Quantity value{ .value = number, .dimension = {}, .kind = std::nullopt };
@@ -725,7 +757,7 @@ private:
                 value = { .value = number * unit->factor, .dimension = _registry.kind(unit->kind).dimension, .kind = unit->kind };
                 if (!std::isfinite(value.value))
                 {
-                    return std::unexpected{ FormulaError{ .message = "value out of range", .column = number_token.column } };
+                    return formulaError("value out of range", number_token.column);
                 }
             }
         }
@@ -770,46 +802,65 @@ private:
     [[nodiscard]] Result parseReference(const Token & name)
     {
         Reference reference{ .name = std::string{ name.text }, .pin = std::nullopt, .field = std::nullopt };
-
-        // Pin selector `[*]` or `[n]`; `[label]` is an element access handled by parsePostfix.
-        if (isSymbol("[")) // the END token always follows, so _position + 1 is valid
+        if (startsPinSelector())
         {
-            const Token & inside = _tokens.at(_position + 1);
-            if (inside.type == TokenType::NUMBER || (inside.type == TokenType::SYMBOL && inside.text == "*"))
+            auto selector = parsePinSelector();
+            if (!selector.has_value())
             {
-                advance(); // [
-                PinSelector selector;
-                if (inside.type == TokenType::NUMBER)
-                {
-                    const std::optional<std::size_t> index = core::parseWholeNumber<std::size_t>(inside.text);
-                    if (!index.has_value())
-                    {
-                        return std::unexpected{ FormulaError{ .message = "pin index expected", .column = inside.column } };
-                    }
-                    selector.index = index;
-                }
-                advance(); // number or *
-                if (auto ok = expect("]"); !ok)
-                {
-                    return std::unexpected{ std::move(ok.error()) };
-                }
-                if (!isSymbol("."))
-                {
-                    return std::unexpected{ FormulaError{ .message = "'.field' expected after pin selector", .column = peek().column } };
-                }
-                reference.pin = selector;
+                return std::unexpected{ std::move(selector.error()) };
             }
+            reference.pin = *selector;
         }
         if (isSymbol("."))
         {
             advance();
             if (peek().type != TokenType::IDENTIFIER)
             {
-                return std::unexpected{ FormulaError{ .message = "field name expected", .column = peek().column } };
+                return formulaError("field name expected", peek().column);
             }
             reference.field = std::string{ advance().text };
         }
         return add({ .content = std::move(reference), .column = name.column });
+    }
+
+    /// @brief Tells whether a pin selector `[*]` or `[n]` follows; `[label]` is an element access handled by
+    /// parsePostfix.
+    /// @return true if the current token is "[" followed by a number or "*".
+    [[nodiscard]] bool startsPinSelector() const
+    {
+        if (!isSymbol("["))
+        {
+            return false;
+        }
+        const Token & inside = _tokens.at(_position + 1); // the END token always follows "[", so this is valid
+        return inside.type == TokenType::NUMBER || (inside.type == TokenType::SYMBOL && inside.text == "*");
+    }
+
+    /// @brief Parses a pin selector `[*]` or `[n]`, which must be followed by `.field`.
+    /// @return the selector, or the first syntax error.
+    [[nodiscard]] std::expected<PinSelector, FormulaError> parsePinSelector()
+    {
+        advance(); // [
+        const Token & inside = advance();
+        PinSelector selector;
+        if (inside.type == TokenType::NUMBER)
+        {
+            const std::optional<std::size_t> index = core::parseWholeNumber<std::size_t>(inside.text);
+            if (!index.has_value())
+            {
+                return formulaError("pin index expected", inside.column);
+            }
+            selector.index = index;
+        }
+        if (auto ok = expect("]"); !ok)
+        {
+            return std::unexpected{ std::move(ok.error()) };
+        }
+        if (!isSymbol("."))
+        {
+            return formulaError("'.field' expected after pin selector", peek().column);
+        }
+        return selector;
     }
 
     /// @brief The tokens of the formula.
@@ -834,10 +885,8 @@ export namespace gfc::expr {
 {
     if (text.size() > MAX_FORMULA_LENGTH)
     {
-        return std::unexpected{ FormulaError{
-            .message = std::format("formula longer than {} characters", MAX_FORMULA_LENGTH),
-            .column = 1,
-        } };
+        constexpr std::size_t WHOLE_FORMULA = 1;
+        return detail::formulaError(std::format("formula longer than {} characters", MAX_FORMULA_LENGTH), WHOLE_FORMULA);
     }
     auto tokens = detail::tokenize(text);
     if (!tokens.has_value())
