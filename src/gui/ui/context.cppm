@@ -2,8 +2,8 @@ module;
 
 #include "gfc/contracts.hpp"
 
-/// The services of the running application that layers use: the window, the theme, closing, and the
-/// frame rate. A concrete value type, so layers can be tested with a context on a fake window.
+// The services of the running application that layers use: the window, the theme, closing, and the
+// frame rate. A concrete value type, so layers can be tested with a context on a fake window.
 export module gfc.ui:context;
 
 import std;

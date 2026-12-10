@@ -2,10 +2,10 @@ module;
 
 #include "gfc/contracts.hpp"
 
-/// Layers: the building blocks of the application, as in game engines (Hazel, Walnut). Each layer
-/// handles events, advances its state and draws its user interface once per frame. A layer is any type
-/// that satisfies the Layer concept; it derives from nothing. AnyLayer owns layers of different types as
-/// values, so the layer stack can add and remove them while the application runs.
+// Layers: the building blocks of the application, as in game engines (Hazel, Walnut). Each layer
+// handles events, advances its state and draws its user interface once per frame. A layer is any type
+// that satisfies the Layer concept; it derives from nothing. AnyLayer owns layers of different types as
+// values, so the layer stack can add and remove them while the application runs.
 export module gfc.ui:layer;
 
 import std;

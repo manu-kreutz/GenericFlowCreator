@@ -2,7 +2,7 @@ module;
 
 #include "gfc/contracts.hpp"
 
-/// Points, sizes and rectangles in pixels or canvas units: the vocabulary of every GUI module.
+// Points, sizes and rectangles in pixels or canvas units: the vocabulary of every GUI module.
 export module gfc.ui:geometry;
 
 import std;

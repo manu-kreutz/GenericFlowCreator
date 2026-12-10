@@ -2,7 +2,7 @@ module;
 
 #include "gfc/contracts.hpp"
 
-/// Geometry of the drawn flow: link curves and what lies under a point or inside a rectangle.
+// Geometry of the drawn flow: link curves and what lies under a point or inside a rectangle.
 export module gfc.editor:hit_test;
 
 import std;

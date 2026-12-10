@@ -1,7 +1,7 @@
-/// Application-level events that a platform backend reports to the layers.
-///
-/// Pointer and keyboard input inside panels is read by the UI toolkit itself (immediate mode); these
-/// events cover what concerns the application as a whole, such as the window and dropped files.
+// Application-level events that a platform backend reports to the layers.
+//
+// Pointer and keyboard input inside panels is read by the UI toolkit itself (immediate mode); these
+// events cover what concerns the application as a whole, such as the window and dropped files.
 export module gfc.ui:event;
 
 import std;

@@ -430,9 +430,9 @@ public:
     {}
 
     GlfwVulkanBackend(const GlfwVulkanBackend &) = delete ("the backend owns the ImGui context");
-    GlfwVulkanBackend(GlfwVulkanBackend &&) = delete ("ImGui refers to the backend's font data, so it never moves");
+    GlfwVulkanBackend(GlfwVulkanBackend &&) = delete ("ImGui refers to the backend's font data and needs a fixed address");
     GlfwVulkanBackend & operator=(const GlfwVulkanBackend &) = delete ("the backend owns the ImGui context");
-    GlfwVulkanBackend & operator=(GlfwVulkanBackend &&) = delete ("ImGui refers to the backend's font data, so it never moves");
+    GlfwVulkanBackend & operator=(GlfwVulkanBackend &&) = delete ("ImGui refers to the backend's font data and needs a fixed address");
 
     /// @brief Waits for the GPU, then shuts ImGui down (members in reverse order).
     ~GlfwVulkanBackend()

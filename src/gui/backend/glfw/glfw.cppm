@@ -101,9 +101,9 @@ public:
     }
 
     Platform(const Platform &) = delete ("the platform owns the window");
-    Platform(Platform &&) = delete ("callbacks refer to the platform, so it never moves");
+    Platform(Platform &&) = delete ("callbacks refer to the platform and need a fixed address");
     Platform & operator=(const Platform &) = delete ("the platform owns the window");
-    Platform & operator=(Platform &&) = delete ("callbacks refer to the platform, so it never moves");
+    Platform & operator=(Platform &&) = delete ("callbacks refer to the platform and need a fixed address");
     /// @brief Destroys the window.
     ~Platform() = default;
 

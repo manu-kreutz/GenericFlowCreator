@@ -2,9 +2,9 @@ module;
 
 #include "gfc/contracts.hpp"
 
-/// A backend-neutral list of 2D drawing commands (ARC-004). GFC's own widgets, such as the node editor,
-/// paint into a DrawList; a UI backend (e.g. Dear ImGui) replays it. Replacing the UI library therefore
-/// does not touch any painting code.
+// A backend-neutral list of 2D drawing commands (ARC-004). GFC's own widgets, such as the node editor,
+// paint into a DrawList; a UI backend (e.g. Dear ImGui) replays it. Replacing the UI library therefore
+// does not touch any painting code.
 export module gfc.ui:draw;
 
 import std;

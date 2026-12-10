@@ -1,5 +1,5 @@
-/// What the editor shows for every node: title, pins, values, failed checks and the resulting size.
-/// Built from the model and the evaluation; independent of any UI library.
+// What the editor shows for every node: title, pins, values, failed checks and the resulting size.
+// Built from the model and the evaluation; independent of any UI library.
 export module gfc.editor:node_view;
 
 import std;

@@ -2,9 +2,9 @@ module;
 
 #include "gfc/contracts.hpp"
 
-/// An editing session: the open document plus everything the user can do with it, as commands. It is
-/// independent of the UI library, so menus, shortcuts and buttons of any front-end call the same tested
-/// logic.
+// An editing session: the open document plus everything the user can do with it, as commands. It is
+// independent of the UI library, so menus, shortcuts and buttons of any front-end call the same tested
+// logic.
 export module gfc.editor:session;
 
 import std;

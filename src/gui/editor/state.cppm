@@ -1,4 +1,4 @@
-/// The editable view state of the editor: where the user looks, where the nodes are and what is selected.
+// The editable view state of the editor: where the user looks, where the nodes are and what is selected.
 export module gfc.editor:state;
 
 import std;

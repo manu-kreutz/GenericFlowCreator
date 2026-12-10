@@ -2,7 +2,7 @@ module;
 
 #include "gfc/contracts.hpp"
 
-/// The view onto the infinite node canvas: pan and zoom (GUI-003).
+// The view onto the infinite node canvas: pan and zoom (GUI-003).
 export module gfc.editor:canvas;
 
 import std;

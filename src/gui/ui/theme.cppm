@@ -1,4 +1,4 @@
-/// The colour themes of the GUI: the dark and light palettes of the README hero images.
+// The colour themes of the GUI: the dark and light palettes of the README hero images.
 export module gfc.ui:theme;
 
 import std;
