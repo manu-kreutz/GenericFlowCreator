@@ -131,6 +131,17 @@ public:
         frame.commands.endRendering();
         transition(frame.commands, vk::ImageLayout::eColorAttachmentOptimal, vk::ImageLayout::ePresentSrcKHR);
         frame.commands.end();
+        submitFrame();
+        present();
+        _recording = false;
+        _frame_index = (_frame_index + 1) % FRAMES_IN_FLIGHT; // the frame slots are used round-robin
+    }
+
+    /// @brief Submits the recorded commands of the current frame slot: they wait for the acquired image and
+    /// signal that rendering finished.
+    void submitFrame()
+    {
+        const auto & frame = _frames.at(_frame_index);
         const vk::SemaphoreSubmitInfo wait{
             .semaphore = *frame.image_available,
             .stageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
@@ -150,6 +161,12 @@ public:
                 .pSignalSemaphoreInfos = &signal,
             },
             *frame.in_flight);
+    }
+
+    /// @brief Presents the rendered image once rendering finished; marks the swapchain for recreation if
+    /// it no longer fits the window.
+    void present()
+    {
         const vk::Semaphore finished = *_render_finished.at(_image_index);
         const vk::SwapchainKHR swapchain = *_swapchain;
         try
@@ -167,8 +184,6 @@ public:
         {
             _swapchain_stale = true;
         }
-        _recording = false;
-        _frame_index = (_frame_index + 1) % FRAMES_IN_FLIGHT; // the frame slots are used round-robin
     }
 
     /// @brief Waits until the GPU has finished all submitted work.
@@ -286,11 +301,11 @@ private:
         if (spec.validation)
         {
             const auto available = context.enumerateInstanceLayerProperties();
-            if (std::ranges::any_of(available,
-                                    [](const vk::LayerProperties & layer)
-                                    {
-                                        return std::string_view{ layer.layerName.data() } == VALIDATION_LAYER;
-                                    }))
+            const auto is_validation_layer = [](const vk::LayerProperties & layer)
+            {
+                return std::string_view{ layer.layerName.data() } == VALIDATION_LAYER;
+            };
+            if (std::ranges::any_of(available, is_validation_layer))
             {
                 layers.push_back(VALIDATION_LAYER);
                 log::info("Vulkan validation layer enabled");
@@ -340,11 +355,11 @@ private:
     /// @return true if it offers VK_KHR_swapchain.
     [[nodiscard]] static bool supportsSwapchain(const vk::raii::PhysicalDevice & device)
     {
-        return std::ranges::any_of(device.enumerateDeviceExtensionProperties(),
-                                   [](const vk::ExtensionProperties & extension)
-                                   {
-                                       return std::string_view{ extension.extensionName.data() } == vk::KHRSwapchainExtensionName;
-                                   });
+        const auto is_swapchain = [](const vk::ExtensionProperties & extension)
+        {
+            return std::string_view{ extension.extensionName.data() } == vk::KHRSwapchainExtensionName;
+        };
+        return std::ranges::any_of(device.enumerateDeviceExtensionProperties(), is_swapchain);
     }
 
     /// @brief Tells whether a GPU has everything the renderer needs.
@@ -442,13 +457,12 @@ private:
     [[nodiscard]] vk::SurfaceFormatKHR chooseFormat() const
     {
         const auto formats = _physical_device.getSurfaceFormatsKHR(*_surface);
-        const auto preferred =
-            std::ranges::find_if(formats,
-                                 [](const vk::SurfaceFormatKHR & format)
-                                 {
-                                     return (format.format == vk::Format::eB8G8R8A8Unorm || format.format == vk::Format::eR8G8B8A8Unorm)
-                                            && format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear;
-                                 });
+        const auto is_preferred = [](const vk::SurfaceFormatKHR & format)
+        {
+            const bool eight_bit_rgba = format.format == vk::Format::eB8G8R8A8Unorm || format.format == vk::Format::eR8G8B8A8Unorm;
+            return eight_bit_rgba && format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear;
+        };
+        const auto preferred = std::ranges::find_if(formats, is_preferred);
         return preferred != formats.end() ? *preferred : formats.at(0);
     }
 
