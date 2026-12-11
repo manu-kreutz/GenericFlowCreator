@@ -54,6 +54,7 @@ public:
         Document document;
         document._workspace = app::load(paths, formats);
         document._sources.assign(paths.begin(), paths.end());
+        document._saved = document._workspace.flows | std::views::values | std::ranges::to<std::vector>();
         if (!document._workspace.flows.empty())
         {
             document.activate(0);
@@ -90,7 +91,7 @@ public:
     }
 
     /// @brief Activates a flow: evaluates it and resets selection and undo history. The current flow, with
-    /// its changes, is kept in the workspace.
+    /// its changes, is kept in the workspace and stays unsaved until it is saved.
     /// @param[in] index  the index into workspace().flows.
     void activate(std::size_t index) GFC_PRE(index < workspace().flows.size())
     {
@@ -101,7 +102,6 @@ public:
         _active = index;
         const model::Flow & flow = _workspace.flows.at(index).second;
         _history.emplace(flow);
-        _saved = flow;
         _evaluation = engine::evaluate(_workspace.catalog, flow);
         _state.positions = readPositions(flow.layout);
         _state.selection.clear();
@@ -192,12 +192,15 @@ public:
         return { .views = _views, .positions = positions, .links = flow().links };
     }
 
-    /// @brief Stores the current positions in the flow's layout as one undo step.
+    /// @brief Stores the current positions in the flow's layout as one undo step. The layout keeps whole
+    /// canvas units, so the shown positions snap to the stored ones: what is shown is what is saved, and
+    /// undo and redo return to exactly the shown positions.
     /// @return true if the layout changed.
     bool commitPositions() GFC_PRE(hasFlow())
     {
         model::Flow next = flow();
         next.layout = writePositions(next.layout, _state.positions);
+        _state.positions = readPositions(next.layout);
         return _history->push(std::move(next));
     }
 
@@ -241,7 +244,7 @@ public:
     /// @return true if there are unsaved changes.
     [[nodiscard]] bool dirty() const noexcept
     {
-        return _history.has_value() && _history->current() != _saved;
+        return _history.has_value() && _history->current() != _saved.at(_active);
     }
 
     /// @brief Writes the active flow to its file.
@@ -252,7 +255,7 @@ public:
         auto written = app::saveFlow(path(), _workspace.catalog, flow(), formats);
         if (written.has_value())
         {
-            _saved = flow();
+            _saved.at(_active) = flow();
         }
         return written;
     }
@@ -332,7 +335,7 @@ private:
     std::vector<std::filesystem::path> _sources;  ///< The paths the document was opened from.
     std::size_t _active{};                        ///< Index of the active flow.
     std::optional<History<model::Flow>> _history; ///< States of the active flow.
-    model::Flow _saved;                           ///< The active flow as last read or written.
+    std::vector<model::Flow> _saved;              ///< Every flow as last read or written, by workspace index.
     std::expected<engine::Evaluation, std::string> _evaluation{ std::unexpected{ std::string{ "no flow loaded" } } }; ///< Its evaluation.
     std::vector<NodeView> _views; ///< Node views of the active flow.
     EditorState _state;           ///< Canvas, positions and selection.
