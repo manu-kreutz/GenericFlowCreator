@@ -25,6 +25,7 @@ target_sources(
            backend.cppm
            chrome.cppm
            color.cppm
+           command.cppm
            context.cppm
            draw.cppm
            event.cppm

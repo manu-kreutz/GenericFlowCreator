@@ -82,6 +82,28 @@ TEST(Chrome, KnowsWhichRegionsResize)
     EXPECT_EQ(gfc::ui::edgesOf(ChromeRegion::TOP_LEFT), (gfc::ui::Edges{ .left = true, .right = false, .top = true, .bottom = false }));
 }
 
+TEST(Chrome, MovesTheEdgesOfItsBordersAndCorners)
+{
+    using gfc::ui::Edges;
+    const std::array<std::pair<ChromeRegion, Edges>, 10> expected{ {
+        { ChromeRegion::CLIENT, Edges{} },
+        { ChromeRegion::CAPTION, Edges{} },
+        { ChromeRegion::LEFT, Edges{ .left = true, .right = false, .top = false, .bottom = false } },
+        { ChromeRegion::RIGHT, Edges{ .left = false, .right = true, .top = false, .bottom = false } },
+        { ChromeRegion::TOP, Edges{ .left = false, .right = false, .top = true, .bottom = false } },
+        { ChromeRegion::BOTTOM, Edges{ .left = false, .right = false, .top = false, .bottom = true } },
+        { ChromeRegion::TOP_LEFT, Edges{ .left = true, .right = false, .top = true, .bottom = false } },
+        { ChromeRegion::TOP_RIGHT, Edges{ .left = false, .right = true, .top = true, .bottom = false } },
+        { ChromeRegion::BOTTOM_LEFT, Edges{ .left = true, .right = false, .top = false, .bottom = true } },
+        { ChromeRegion::BOTTOM_RIGHT, Edges{ .left = false, .right = true, .top = false, .bottom = true } },
+    } };
+
+    for (const auto & [region, edges] : expected)
+    {
+        EXPECT_EQ(gfc::ui::edgesOf(region), edges) << static_cast<int>(region);
+    }
+}
+
 TEST(Chrome, MovesAndResizesTheWindowButNotBelowTheMinimum)
 {
     const Rect start = Rect::fromCorners({ .x = 100.0F, .y = 100.0F }, { .x = 500.0F, .y = 400.0F });
@@ -123,12 +145,26 @@ TEST(Color, ParsesHexColours)
     EXPECT_EQ(gfc::ui::parseColor("0d1117"), std::nullopt);
     EXPECT_EQ(gfc::ui::parseColor("#0d11zz"), std::nullopt);
     EXPECT_EQ(gfc::ui::parseColor("#123"), std::nullopt);
+    EXPECT_EQ(gfc::ui::parseColor("#0a0B0c"), (Color{ .r = 0x0a, .g = 0x0b, .b = 0x0c, .a = 255 }));
+    EXPECT_EQ(gfc::ui::parseColor("#0d110z"), std::nullopt); // a bad second digit
+    EXPECT_EQ(gfc::ui::parseColor("#0d11G0"), std::nullopt); // past 'F'
+    EXPECT_EQ(gfc::ui::parseColor("#0d11/0"), std::nullopt); // before '0'
 }
 
 TEST(Theme, HasTwoDistinctPalettes)
 {
     EXPECT_NE(gfc::ui::palette(gfc::ui::ThemeKind::DARK), gfc::ui::palette(gfc::ui::ThemeKind::LIGHT));
-    EXPECT_FALSE(gfc::ui::toString(gfc::ui::ThemeKind::DARK).empty());
+    EXPECT_EQ(gfc::ui::toString(gfc::ui::ThemeKind::DARK), "Dark");
+    EXPECT_EQ(gfc::ui::toString(gfc::ui::ThemeKind::LIGHT), "Light");
+}
+
+TEST(Geometry, KnowsWhenAnExtentHasNothingToDraw)
+{
+    using gfc::ui::Extent;
+    EXPECT_FALSE((Extent{ .width = 800, .height = 600 }.empty()));
+    EXPECT_TRUE((Extent{ .width = 0, .height = 600 }.empty())); // e.g. a minimised window
+    EXPECT_TRUE((Extent{ .width = 800, .height = 0 }.empty()));
+    EXPECT_TRUE((Extent{ .width = -1, .height = -1 }.empty()));
 }
 
 TEST(Geometry, ComputesVectorsAndRectangles)
@@ -147,6 +183,7 @@ TEST(Geometry, ComputesVectorsAndRectangles)
     EXPECT_EQ(rect.min, Vec2{});
     EXPECT_TRUE(gfc::ui::isFinite(rect));
     EXPECT_FALSE(gfc::ui::isFinite(Rect::fromCorners({}, { .x = 0.0F, .y = std::numeric_limits<float>::infinity() })));
+    EXPECT_FALSE(gfc::ui::isFinite(Rect{ .min = { .x = std::numeric_limits<float>::quiet_NaN(), .y = 0.0F }, .max = {} }));
     EXPECT_TRUE(rect.contains({ .x = 10.0F, .y = 10.0F }));
     // A point just outside each side, and a rectangle beyond each side.
     for (const Vec2 outside :
