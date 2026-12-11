@@ -62,8 +62,16 @@ TEST(Chrome, LeavesTitleBarControlsAndMaximisedBordersToTheClient)
                                         .maximized = true };
     EXPECT_EQ(gfc::ui::hitTest(maximized_bottom, {}), ChromeRegion::CLIENT);
 
-    const ChromeQuery negative{ .window_size = { .x = -1.0F, .y = 1.0F }, .cursor = {}, .over_interactive = false, .maximized = false };
-    EXPECT_CONTRACT_VIOLATION(static_cast<void>(gfc::ui::hitTest(negative, ChromeMetrics{})));
+    const ChromeQuery negative_width{ .window_size = { .x = -1.0F, .y = 1.0F },
+                                      .cursor = {},
+                                      .over_interactive = false,
+                                      .maximized = false };
+    EXPECT_CONTRACT_VIOLATION(static_cast<void>(gfc::ui::hitTest(negative_width, ChromeMetrics{})));
+    const ChromeQuery negative_height{ .window_size = { .x = 1.0F, .y = -1.0F },
+                                       .cursor = {},
+                                       .over_interactive = false,
+                                       .maximized = false };
+    EXPECT_CONTRACT_VIOLATION(static_cast<void>(gfc::ui::hitTest(negative_height, ChromeMetrics{})));
 }
 
 TEST(Chrome, KnowsWhichRegionsResize)
@@ -91,6 +99,7 @@ TEST(Chrome, MovesAndResizesTheWindowButNotBelowTheMinimum)
     EXPECT_EQ(gfc::ui::dragWindow(start, ChromeRegion::TOP_LEFT, far, min_size).size(), min_size);
     EXPECT_EQ(gfc::ui::dragWindow(start, ChromeRegion::BOTTOM_RIGHT, far * -1.0F, min_size).size(), min_size);
     EXPECT_CONTRACT_VIOLATION(static_cast<void>(gfc::ui::dragWindow(start, ChromeRegion::LEFT, delta, { .x = 1000.0F, .y = 0.0F })));
+    EXPECT_CONTRACT_VIOLATION(static_cast<void>(gfc::ui::dragWindow(start, ChromeRegion::TOP, delta, { .x = 0.0F, .y = 1000.0F })));
 }
 
 // --- Colours, geometry, drawing -------------------------------------------------------------------
@@ -132,16 +141,27 @@ TEST(Geometry, ComputesVectorsAndRectangles)
     EXPECT_FALSE(gfc::ui::isFinite(Vec2{ .x = std::numeric_limits<float>::infinity(), .y = 0.0F }));
     EXPECT_CONTRACT_VIOLATION(static_cast<void>(vector / 0.0F));
 
+    EXPECT_FALSE(gfc::ui::isFinite(Vec2{ .x = 0.0F, .y = std::numeric_limits<float>::quiet_NaN() }));
+
     const Rect rect = Rect::fromCorners({ .x = 10.0F, .y = 10.0F }, { .x = 0.0F, .y = 0.0F }); // corners in any order
     EXPECT_EQ(rect.min, Vec2{});
+    EXPECT_TRUE(gfc::ui::isFinite(rect));
+    EXPECT_FALSE(gfc::ui::isFinite(Rect::fromCorners({}, { .x = 0.0F, .y = std::numeric_limits<float>::infinity() })));
     EXPECT_TRUE(rect.contains({ .x = 10.0F, .y = 10.0F }));
-    EXPECT_FALSE(rect.contains({ .x = 10.1F, .y = 5.0F }));
+    // A point just outside each side, and a rectangle beyond each side.
+    for (const Vec2 outside :
+         { Vec2{ .x = -0.1F, .y = 5.0F }, Vec2{ .x = 10.1F, .y = 5.0F }, Vec2{ .x = 5.0F, .y = -0.1F }, Vec2{ .x = 5.0F, .y = 10.1F } })
+    {
+        EXPECT_FALSE(rect.contains(outside)) << outside.x << ", " << outside.y;
+        EXPECT_FALSE(rect.overlaps(Rect::fromSize(outside + ((outside - rect.center()) * 0.5F), { .x = 0.5F, .y = 0.5F })))
+            << outside.x << ", " << outside.y;
+    }
     EXPECT_TRUE(rect.overlaps(Rect::fromCorners({ .x = 5.0F, .y = 5.0F }, { .x = 20.0F, .y = 20.0F })));
-    EXPECT_FALSE(rect.overlaps(Rect::fromCorners({ .x = 11.0F, .y = 0.0F }, { .x = 20.0F, .y = 20.0F })));
     EXPECT_EQ(rect.expanded(1.0F), Rect::fromCorners({ .x = -1.0F, .y = -1.0F }, { .x = 11.0F, .y = 11.0F }));
     EXPECT_EQ(gfc::ui::unite(rect, Rect::fromCorners({ .x = 20.0F, .y = 20.0F }, { .x = 30.0F, .y = 30.0F })),
               Rect::fromCorners({}, { .x = 30.0F, .y = 30.0F }));
     EXPECT_CONTRACT_VIOLATION(static_cast<void>(Rect::fromSize({}, { .x = -1.0F, .y = 0.0F })));
+    EXPECT_CONTRACT_VIOLATION(static_cast<void>(Rect::fromSize({}, { .x = 0.0F, .y = -1.0F })));
 }
 
 TEST(DrawList, RecordsCommandsAndBalancedClips)

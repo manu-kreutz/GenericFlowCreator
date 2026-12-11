@@ -335,11 +335,29 @@ TEST(Canvas, RejectsNonFiniteInput)
 {
     Canvas canvas;
     constexpr float NOT_A_NUMBER = std::numeric_limits<float>::quiet_NaN();
+    constexpr float INFINITE = std::numeric_limits<float>::infinity();
+    const Vec2 bad{ .x = 0.0F, .y = NOT_A_NUMBER };
+    const Rect unit = Rect::fromSize({}, { .x = 1.0F, .y = 1.0F });
 
     EXPECT_CONTRACT_VIOLATION(canvas.pan({ .x = NOT_A_NUMBER, .y = 0.0F }));
+    EXPECT_CONTRACT_VIOLATION(canvas.zoomAt(bad, 2.0F));
+    EXPECT_CONTRACT_VIOLATION(canvas.zoomAt({}, INFINITE));
     EXPECT_CONTRACT_VIOLATION(canvas.zoomAt({}, 0.0F));
-    EXPECT_CONTRACT_VIOLATION(canvas.fit(Rect::fromSize({}, { .x = 1.0F, .y = 1.0F }), {}, -1.0F));
+    EXPECT_CONTRACT_VIOLATION(canvas.fit(Rect::fromCorners({}, { .x = INFINITE, .y = 0.0F }), { .x = 1.0F, .y = 1.0F }, 0.0F));
+    EXPECT_CONTRACT_VIOLATION(canvas.fit(unit, bad, 0.0F));
+    EXPECT_CONTRACT_VIOLATION(canvas.fit(unit, {}, -1.0F));
+    EXPECT_CONTRACT_VIOLATION(canvas.centerOn(bad, {}));
+    EXPECT_CONTRACT_VIOLATION(canvas.centerOn({}, bad));
     EXPECT_TRUE(canvas.valid());
+}
+
+TEST(Canvas, RejectsPanningBeyondTheFloatRange)
+{
+    Canvas canvas;
+    const Vec2 huge{ .x = std::numeric_limits<float>::max(), .y = 0.0F };
+    canvas.pan(huge);
+
+    EXPECT_CONTRACT_VIOLATION(canvas.pan(huge)); // the offset would become infinite
 }
 
 // --- History --------------------------------------------------------------------------------------
@@ -803,6 +821,46 @@ TEST(NodeViews, MarkLinkedPins)
     ASSERT_TRUE(supply.has_value());
     EXPECT_TRUE(supply->linked);
     EXPECT_EQ(supply->direction, gfc::model::Direction::OUTPUT);
+}
+
+TEST(NodeViews, ShowAnUnknownNodeTypeAsAnError)
+{
+    const Document document = openWithViews({ example() });
+    const gfc::editor::NodeViewBuilder builder{ document.workspace().catalog, fixedWidth, {} };
+    gfc::model::Flow flow = flowOf({ "mystery" });
+
+    const NodeView mystery = builder.build(document.workspace().catalog, flow, flow.nodes.front(), std::nullopt);
+
+    EXPECT_EQ(mystery.status, NodeStatus::ERROR);
+    EXPECT_TRUE(mystery.pins.empty());
+    ASSERT_EQ(mystery.badges.size(), 1U);
+    EXPECT_EQ(mystery.badges.front().severity, gfc::core::Severity::ERROR);
+    EXPECT_EQ(mystery.badges.front().message, "unknown node type 'test.node'");
+}
+
+TEST(NodeViews, ShowOnlyParametersBeforeEvaluation)
+{
+    const Document document = openWithViews({ example() });
+    const gfc::editor::NodeViewBuilder builder{ document.workspace().catalog, fixedWidth, {} };
+    const gfc::model::Node & food = *document.flow().findNode("food");
+
+    const NodeView unevaluated = builder.build(document.workspace().catalog, document.flow(), food, std::nullopt);
+    const NodeView evaluated = document.views()[*document.scene().find("food")];
+
+    EXPECT_EQ(unevaluated.status, NodeStatus::UNEVALUATED);
+    EXPECT_TRUE(unevaluated.badges.empty());
+    EXPECT_TRUE(std::ranges::all_of(unevaluated.rows,
+                                    [](const gfc::editor::RowView & row)
+                                    {
+                                        return row.kind == gfc::editor::RowKind::PARAMETER;
+                                    }));
+    EXPECT_LT(unevaluated.rows.size(), evaluated.rows.size());
+    const auto refs = [](const NodeView & node_view)
+    {
+        return node_view.pins | std::views::transform(&PinView::ref) | std::ranges::to<std::vector>();
+    };
+    EXPECT_EQ(refs(unevaluated), refs(evaluated)); // the same pins; outputs move with the narrower node
+    EXPECT_FLOAT_EQ(unevaluated.pins.back().offset.x, unevaluated.size.x);
 }
 
 TEST(NodeViews, AreUnevaluatedWithoutAResult)
