@@ -19,6 +19,17 @@ cmake --workflow --preset gcc-debug
 | `gcc-tsan`      | ThreadSanitizer |
 | `gcc-fuzz`      | AFL++ instrumented fuzz targets |
 
+## Run
+
+```bash
+build/gcc-debug/src/cli/gfc-cli evaluate examples             # the command-line tool
+build/gcc-debug/src/gui/app/GenericFlowCreator examples/power # the node editor
+```
+
+The node editor opens the given files and folders; more can be opened with File > Open or dropped onto
+the window. Its settings and panel layout are kept in `~/.config/GenericFlowCreator/` (see
+`src/gui/README.md`). The `gcc-coverage` and `gcc-fuzz` builds contain no GUI executable.
+
 ## Further targets
 
 ```bash
