@@ -355,6 +355,7 @@ TEST(AnyLayer, KeepsTheLayerInPlaceWhenMoved)
     AnyLayer second = std::move(first);
     EXPECT_EQ(&second.get<UiOnlyLayer>(), address);
     EXPECT_FALSE(first.hasValue());            // NOLINT(bugprone-use-after-move,hicpp-invalid-access-moved): tested on purpose
+    EXPECT_FALSE(first.holds<UiOnlyLayer>());  // NOLINT(bugprone-use-after-move,hicpp-invalid-access-moved)
     EXPECT_CONTRACT_VIOLATION(first.detach()); // NOLINT(bugprone-use-after-move,hicpp-invalid-access-moved)
 }
 
@@ -412,6 +413,9 @@ TEST(LayerStack, RemovesLayersByIdAndNeverReusesIds)
     EXPECT_NE(next, layer);
     EXPECT_NE(next, overlay);
     EXPECT_CONTRACT_VIOLATION(static_cast<void>(stack.at(layer)));
+
+    ASSERT_TRUE(stack.remove(overlay).has_value());
+    EXPECT_EQ(stack.layerCount(), 1U) << "removing an overlay keeps the layers";
 }
 
 TEST(LayerStack, PopsFromTheTop)

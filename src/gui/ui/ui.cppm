@@ -7,6 +7,7 @@ export import :application;
 export import :backend;
 export import :chrome;
 export import :color;
+export import :command;
 export import :context;
 export import :draw;
 export import :event;
