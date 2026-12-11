@@ -1,6 +1,6 @@
 # GenericFlowCreator (GFC) – Requirements
 
-> **Status:** Draft v0.9 · **Scope:** Global requirements baseline for the entire project.
+> **Status:** Draft v0.10 · **Scope:** Global requirements baseline for the entire project.
 > All design decisions, implementations and tests shall trace back to the requirement IDs in this document.
 
 ## 0. Conventions
@@ -48,6 +48,7 @@
 | ARC-006 | At least two executables SHALL exist on top of `core`: the **GUI application** (§7) and the **CLI tool** (§6). |
 | ARC-008 | **Serialisation SHALL be separated from `core`.** `core` defines a format-agnostic interface for reading and writing node/pin/flow definitions (a concept plus a type-erased value type, see ARC-007). Each file format is implemented in its own module and CMake target – initially `gfc.io.json` (nlohmann/json). Further formats (e.g. YAML, TOML, a binary format) SHALL be addable, and the JSON implementation replaceable, without changing `core`, the CLI or the GUI logic. Format modules only translate between their syntax and the `core` model; validation against the type system (§5) happens in `core`, so it is identical for every format. |
 | ARC-007 | Polymorphism SHALL be achieved via **value semantics** – concepts, templates, `std::variant`, type erasure – instead of class inheritance hierarchies. Requirements on types are **concepts, not base classes** (LNG-014), also at plugin and back-end boundaries. Where a set of different types must be handled at run time, a **type-erased value wrapper constrained by a concept** holds them; any inheritance stays a private implementation detail of that wrapper (v0.9). |
+| ARC-009 | **Every executable SHALL have a clean, small entry point** (v0.10), so a reader finds the starting point at once. `main` only wraps the C arguments (LNG-011), makes the composition choices that belong to the executable (e.g. the file formats, ARC-008) and hands over to one named entry function of its front-end (e.g. `gfc::cli::runMain`, `gfc::gui::runMain`), returning its exit code. Argument parsing, configuration, backend wiring, the main loop and the reporting of fatal errors live in modules. Drivers supplied by a test or fuzz framework (GoogleTest's `main`, the fuzz replay driver) are exempt. |
 
 Target dependency graph (arrows point to dependencies):
 
