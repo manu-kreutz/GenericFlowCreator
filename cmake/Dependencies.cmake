@@ -89,7 +89,8 @@ if (GFC_BUILD_GUI)
     # GLFW_INCLUDE_NONE: glfw3.h must not include OpenGL headers; GFC renders with Vulkan.
     target_compile_definitions(glfw INTERFACE GLFW_INCLUDE_NONE)
 
-    # Dear ImGui has no CMake build: download it and build the core and the two backends GFC uses.
+    # Dear ImGui has no CMake build: download it and build the core, the two backends GFC uses and the
+    # std::string support of InputText (misc/cpp/imgui_stdlib).
     CPMAddPackage(
         NAME imgui
         GITHUB_REPOSITORY ocornut/imgui
@@ -104,11 +105,13 @@ if (GFC_BUILD_GUI)
         "${imgui_SOURCE_DIR}/imgui_widgets.cpp"
         "${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp"
         "${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp"
+        "${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp"
     )
     add_library(imgui::imgui ALIAS imgui)
     # SYSTEM: ImGui's headers do not trigger GFC's strict warnings (LNG-010).
     target_include_directories(
         imgui SYSTEM PUBLIC "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends"
+                            "${imgui_SOURCE_DIR}/misc/cpp"
     )
     # IMGUI_DISABLE_OBSOLETE_FUNCTIONS: only the current API, so upgrades fail loudly, not silently.
     target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)

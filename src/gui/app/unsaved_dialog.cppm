@@ -7,7 +7,8 @@ export module gfc.gui.app:unsaved_dialog;
 
 import std;
 import gfc.editor;
-import gfc.ui;
+
+import :workbench;
 
 export namespace gfc::gui {
 
@@ -15,11 +16,11 @@ export namespace gfc::gui {
 inline constexpr const char * UNSAVED_DIALOG_ID = "Unsaved changes";
 
 /// @brief Draws the "Unsaved changes" dialog while the session waits for an answer, and passes the
-/// answer on: Save, Discard or Cancel. Quits the application if the waiting action was a quit.
-/// @param[in,out] session  the editor session.
-/// @param[in,out] context  the application services.
-void unsavedDialog(editor::Session & session, ui::AppContext & context)
+/// answer on: Save, Discard or Cancel (also Esc).
+/// @param[in,out] bench  the workbench.
+void unsavedDialog(Workbench & bench)
 {
+    const editor::Session & session = bench.session();
     if (!session.pending().has_value())
     {
         return;
@@ -53,24 +54,10 @@ void unsavedDialog(editor::Session & session, ui::AppContext & context)
     }
     if (answer.has_value())
     {
-        if (session.answer(*answer))
-        {
-            context.requestClose();
-        }
+        bench.answer(*answer);
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
-}
-
-/// @brief Quits the application, or asks first if that would lose unsaved changes.
-/// @param[in,out] session  the editor session.
-/// @param[in,out] context  the application services.
-void quit(editor::Session & session, ui::AppContext & context)
-{
-    if (session.requestQuit())
-    {
-        context.requestClose();
-    }
 }
 
 } // namespace gfc::gui

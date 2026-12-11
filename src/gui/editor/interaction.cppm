@@ -61,14 +61,42 @@ struct InteractionResult
     bool selection_changed{};                  ///< The selection changed.
     bool open_context_menu{};                  ///< A right click without dragging: open a context menu.
     std::optional<std::string> context_node;   ///< The node under the right click, if any.
+    std::optional<model::PinRef> context_link; ///< The input pin of the link under the right click, if any.
+    ui::Vec2 context_position;                 ///< Where the right click was, in canvas coordinates.
+    std::optional<model::Link> link_request;   ///< A pin was dragged onto another pin: link them (if the model allows).
     std::optional<std::string> activated_node; ///< A node was double-clicked.
     std::optional<std::size_t> hovered_node;   ///< The node view under the pointer.
     std::optional<std::size_t> hovered_link;   ///< The link under the pointer.
     std::optional<model::PinRef> hovered_pin;  ///< The pin under the pointer.
 };
 
+/// A link being dragged out of a pin, for painting and for checking it before it is made.
+struct DraggedLink
+{
+    model::PinRef from;                  ///< The pin the drag started at.
+    ui::Vec2 pointer;                    ///< The pointer in canvas coordinates.
+    std::optional<model::PinRef> target; ///< The pin under the pointer, if any (never `from`).
+};
+
+/// @brief Orients a link between two pins from the output to the input, whichever end the user dragged
+/// from. Two pins of the same direction stay as dragged; the model refuses them with a reason.
+/// @param[in] scene  the drawn flow (for the pin directions).
+/// @param[in] start  the pin the drag started at.
+/// @param[in] end    the pin it ended at.
+/// @return the link.
+[[nodiscard]] model::Link orientedLink(const Scene & scene, const model::PinRef & start, const model::PinRef & end)
+{
+    const auto direction_of = [](const PinView & pin)
+    {
+        return pin.direction;
+    };
+    const bool started_at_input = scene.pin(start).transform(direction_of) == model::Direction::INPUT;
+    return started_at_input ? model::Link{ .from = end, .to = start } : model::Link{ .from = start, .to = end };
+}
+
 /// The pointer interaction of the editor view: a state machine over the gestures Idle, Panning,
-/// DraggingNodes and BoxSelecting. Each frame advances the current gesture with the frame's input.
+/// DraggingNodes, BoxSelecting and ConnectingPin. Each frame advances the current gesture with the frame's
+/// input.
 class Interaction
 {
 public:
@@ -109,6 +137,18 @@ public:
         return ui::Rect::fromCorners(box.start, box.current);
     }
 
+    /// @brief The link being dragged out of a pin.
+    /// @return the dragged link, or std::nullopt if no pin is being dragged.
+    [[nodiscard]] std::optional<DraggedLink> draggedLink() const
+    {
+        if (!std::holds_alternative<ConnectingPin>(_state))
+        {
+            return std::nullopt;
+        }
+        const auto & connecting = std::get<ConnectingPin>(_state);
+        return DraggedLink{ .from = connecting.from, .pointer = connecting.pointer, .target = connecting.target };
+    }
+
     /// @brief Tells whether a pointer gesture is in progress.
     /// @return true while panning, dragging or box-selecting.
     [[nodiscard]] bool active() const noexcept
@@ -130,11 +170,12 @@ private:
     /// Panning with the middle or right button.
     struct Panning
     {
-        Button button{};                 ///< The held button.
-        ui::Vec2 start;                  ///< Pointer position at the press (view).
-        ui::Vec2 last;                   ///< Pointer position of the previous frame (view).
-        bool moved{};                    ///< Whether the pointer moved beyond the drag threshold.
-        std::optional<std::string> node; ///< The node under a right-button press.
+        Button button{};                   ///< The held button.
+        ui::Vec2 start;                    ///< Pointer position at the press (view).
+        ui::Vec2 last;                     ///< Pointer position of the previous frame (view).
+        bool moved{};                      ///< Whether the pointer moved beyond the drag threshold.
+        std::optional<std::string> node;   ///< The node under a right-button press.
+        std::optional<model::PinRef> link; ///< The input pin of the link under a right-button press.
     };
 
     /// Dragging the selected nodes with the left button.
@@ -153,8 +194,16 @@ private:
         Selection base;   ///< The selection the box adds to.
     };
 
+    /// Dragging a link out of a pin with the left button.
+    struct ConnectingPin
+    {
+        model::PinRef from;                  ///< The pin the drag started at.
+        ui::Vec2 pointer;                    ///< The pointer (canvas).
+        std::optional<model::PinRef> target; ///< The pin under the pointer.
+    };
+
     /// The gesture in progress.
-    using Gesture = std::variant<Idle, Panning, DraggingNodes, BoxSelecting>;
+    using Gesture = std::variant<Idle, Panning, DraggingNodes, BoxSelecting, ConnectingPin>;
 
     /// How a click selects a node.
     enum class SelectMode : std::uint8_t
@@ -196,6 +245,11 @@ private:
             {
                 return Idle{};
             }
+            const ui::Vec2 point = state.canvas.toCanvas(input().position);
+            if (const auto pin = pinAt(scene(), point, PIN_HIT_RADIUS); pin.has_value())
+            {
+                return ConnectingPin{ .from = *pin, .pointer = point, .target = std::nullopt };
+            }
             const std::optional<std::string> node = nodeUnderPointer(state);
             if (!node.has_value())
             {
@@ -225,6 +279,31 @@ private:
             {
                 _result.open_context_menu = true;
                 _result.context_node = std::move(panning.node);
+                _result.context_link = std::move(panning.link);
+                _result.context_position = state.canvas.toCanvas(panning.start);
+            }
+            return Idle{};
+        }
+
+        /// @brief Continues dragging a link out of a pin; on release over another pin, asks to link them.
+        /// @param[in] connecting  the gesture.
+        /// @param[in,out] state  the editor state.
+        /// @return the continued gesture, or Idle on release.
+        Gesture advance(ConnectingPin connecting, EditorState & state)
+        {
+            connecting.pointer = state.canvas.toCanvas(input().position);
+            const auto other = [&connecting](const model::PinRef & pin)
+            {
+                return pin != connecting.from ? std::optional{ pin } : std::nullopt;
+            };
+            connecting.target = pinAt(scene(), connecting.pointer, PIN_HIT_RADIUS).and_then(other);
+            if (input().isDown(Button::LEFT))
+            {
+                return connecting;
+            }
+            if (connecting.target.has_value())
+            {
+                _result.link_request = orientedLink(scene(), connecting.from, *connecting.target);
             }
             return Idle{};
         }
@@ -333,18 +412,39 @@ private:
             return scene().views.at(*index).id;
         }
 
+        /// @brief The link under the pointer, unless a node covers it.
+        /// @param[in] state  the editor state.
+        /// @return the input pin of the link, or nothing.
+        [[nodiscard]] std::optional<model::PinRef> linkUnderPointer(const EditorState & state) const
+        {
+            if (nodeUnderPointer(state).has_value())
+            {
+                return std::nullopt;
+            }
+            const ui::Vec2 point = state.canvas.toCanvas(input().position);
+            // The tolerance is constant on screen: view pixels / zoom = canvas units.
+            const auto index = linkAt(scene(), point, LINK_HIT_TOLERANCE / state.canvas.zoom());
+            if (!index.has_value())
+            {
+                return std::nullopt;
+            }
+            return scene().links[*index].to;
+        }
+
         /// @brief Starts panning with the pressed middle or right button.
         /// @param[in] state  the editor state.
         /// @return the panning gesture; a right press remembers the node under it for a context menu.
         [[nodiscard]] Gesture startPanning(const EditorState & state) const
         {
             const Button button = input().wasPressed(Button::MIDDLE) ? Button::MIDDLE : Button::RIGHT;
+            const bool for_menu = button == Button::RIGHT;
             return Panning{
                 .button = button,
                 .start = input().position,
                 .last = input().position,
                 .moved = false,
-                .node = button == Button::RIGHT ? nodeUnderPointer(state) : std::nullopt,
+                .node = for_menu ? nodeUnderPointer(state) : std::nullopt,
+                .link = for_menu ? linkUnderPointer(state) : std::nullopt,
             };
         }
 

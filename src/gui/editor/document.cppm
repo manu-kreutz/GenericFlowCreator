@@ -15,6 +15,7 @@ import gfc.engine;
 import gfc.model;
 import gfc.ui;
 import :canvas;
+import :edits;
 import :history;
 import :hit_test;
 import :interaction;
@@ -36,6 +37,29 @@ struct Problem
     /// @return true if both problems are equal.
     [[nodiscard]] bool operator==(const Problem &) const = default;
 };
+
+/// @brief The name under which a flow is shown: its file name, or "Untitled" for a new flow without a file.
+/// @param[in] path  the flow's file; empty for a new flow.
+/// @return the name.
+[[nodiscard]] std::string displayName(const std::filesystem::path & path)
+{
+    return path.empty() ? std::string{ "Untitled" } : path.filename().string();
+}
+
+/// @brief Tells whether a file is one of the given paths or lies in one of them.
+/// @param[in] file   the file.
+/// @param[in] paths  files and directories.
+/// @return true if reloading @p paths reads @p file.
+[[nodiscard]] bool coveredBy(const std::filesystem::path & file, std::span<const std::filesystem::path> paths)
+{
+    const std::filesystem::path normal = file.lexically_normal();
+    const auto covers = [&normal](const std::filesystem::path & path)
+    {
+        const std::filesystem::path relative = normal.lexically_relative(path.lexically_normal());
+        return !relative.empty() && *relative.begin() != "..";
+    };
+    return std::ranges::any_of(paths, covers);
+}
 
 /// The documents loaded into the editor and the state of the active flow.
 class Document
@@ -108,6 +132,24 @@ public:
         _views_stale = true;
     }
 
+    /// @brief Starts a new, empty flow that uses every loaded library, and activates it. It has no file
+    /// until it is saved with saveAs, and no unsaved changes until it is edited.
+    void newFlow()
+    {
+        model::Flow flow;
+        flow.libraries = _workspace.catalog.libraries | std::views::transform(&model::Library::id) | std::ranges::to<std::vector>();
+        _workspace.flows.emplace_back(std::filesystem::path{}, flow);
+        _saved.push_back(std::move(flow));
+        activate(_workspace.flows.size() - 1);
+    }
+
+    /// @brief Tells whether the active flow has a file (a new flow has none until it is saved).
+    /// @return true if save() can write it.
+    [[nodiscard]] bool hasFile() const GFC_PRE(hasFlow())
+    {
+        return !path().empty();
+    }
+
     /// @brief The active flow.
     /// @return the current state of the active flow.
     [[nodiscard]] const model::Flow & flow() const GFC_PRE(hasFlow())
@@ -157,12 +199,6 @@ public:
         _views_stale = false;
     }
 
-    /// @brief Marks the node views as outdated (e.g. after the fonts changed).
-    void invalidateViews() noexcept
-    {
-        _views_stale = true;
-    }
-
     /// @brief The node views of the active flow.
     /// @return one view per node, in the order of the flow's nodes.
     [[nodiscard]] std::span<const NodeView> views() const noexcept
@@ -195,13 +231,56 @@ public:
     /// @brief Stores the current positions in the flow's layout as one undo step. The layout keeps whole
     /// canvas units, so the shown positions snap to the stored ones: what is shown is what is saved, and
     /// undo and redo return to exactly the shown positions.
+    /// Positions equal to the stored ones change nothing, so arranging an empty flow leaves it saved.
     /// @return true if the layout changed.
     bool commitPositions() GFC_PRE(hasFlow())
     {
+        if (_state.positions == readPositions(flow().layout))
+        {
+            return false;
+        }
         model::Flow next = flow();
         next.layout = writePositions(next.layout, _state.positions);
         _state.positions = readPositions(next.layout);
         return _history->push(std::move(next));
+    }
+
+    /// @brief Applies an edit to the active flow as one undo step: the flow is evaluated again and the node
+    /// views are rebuilt. Positions shown but not yet stored (from the automatic layout) are stored with the
+    /// edit, so existing nodes stay where they are; positions and selection of removed nodes are dropped.
+    /// @param[in] edit  the edit.
+    /// @return nothing, or why the edit was refused (the flow is then unchanged).
+    /// @tparam E  the edit type.
+    /// @pre a flow is active.
+    template<FlowEdit E>
+    std::expected<void, std::string> apply(const E & edit)
+    {
+        GFC_ASSERT(hasFlow()); // precondition; GFC_PRE is not checked in templates (gfc/contracts.hpp)
+        model::Flow start = flow();
+        start.layout = writePositions(start.layout, _state.positions);
+        model::EditResult next = edit.apply(_workspace.catalog, std::move(start));
+        if (!next.has_value())
+        {
+            return std::unexpected{ std::move(next).error() };
+        }
+        commit(std::move(*next));
+        return {};
+    }
+
+    /// @brief Tries an edit without applying it, e.g. to show whether a dragged link would be accepted.
+    /// @param[in] edit  the edit.
+    /// @return nothing, or why the edit would be refused.
+    /// @tparam E  the edit type.
+    /// @pre a flow is active.
+    template<FlowEdit E>
+    [[nodiscard]] std::expected<void, std::string> check(const E & edit) const
+    {
+        GFC_ASSERT(hasFlow()); // precondition; GFC_PRE is not checked in templates (gfc/contracts.hpp)
+        const auto accepted = [](const model::Flow &)
+        {
+            return;
+        };
+        return edit.apply(_workspace.catalog, flow()).transform(accepted);
     }
 
     /// @brief Arranges all nodes automatically, as one undo step.
@@ -265,6 +344,29 @@ public:
     [[nodiscard]] std::expected<void, core::Diagnostic> save(const data::FormatSet & formats) GFC_PRE(hasFlow())
     {
         return saveFlow(_active, formats);
+    }
+
+    /// @brief Writes the active flow to another file, which becomes its file. Reloading reads the new file
+    /// as well, also when it lies outside the paths the document was opened from.
+    /// @param[in] path     the new file; its extension selects the format.
+    /// @param[in] formats  the supported file formats.
+    /// @return nothing, or the reason it could not be written (the flow then keeps its file).
+    [[nodiscard]] std::expected<void, core::Diagnostic> saveAs(const std::filesystem::path & path, const data::FormatSet & formats)
+        GFC_PRE(hasFlow())
+    {
+        const model::Flow & current = flow();
+        auto written = app::saveFlow(path, _workspace.catalog, current, formats);
+        if (!written.has_value())
+        {
+            return written;
+        }
+        _workspace.flows.at(_active).first = path;
+        _saved.at(_active) = current;
+        if (!coveredBy(path, _sources))
+        {
+            _sources.push_back(path);
+        }
+        return written;
     }
 
     /// @brief Writes every flow with unsaved changes to its file. Stops at the first flow that cannot be
@@ -369,7 +471,14 @@ private:
     [[nodiscard]] std::expected<void, core::Diagnostic> saveFlow(std::size_t index, const data::FormatSet & formats)
     {
         const model::Flow & flow = currentFlow(index);
-        auto written = app::saveFlow(_workspace.flows.at(index).first, _workspace.catalog, flow, formats);
+        const std::filesystem::path & path = _workspace.flows.at(index).first;
+        if (path.empty())
+        {
+            return std::unexpected{ core::Diagnostic{ .severity = core::Severity::ERROR,
+                                                      .message = "the new flow has no file yet: save it with Save As",
+                                                      .location = {} } };
+        }
+        auto written = app::saveFlow(path, _workspace.catalog, flow, formats);
         if (written.has_value())
         {
             _saved.at(index) = flow;
@@ -377,11 +486,41 @@ private:
         return written;
     }
 
-    /// @brief Takes the positions from the current flow after undo or redo.
+    /// @brief Records an edited flow as the next undo step and shows it.
+    /// @param[in] next  the edited flow.
+    void commit(model::Flow next)
+    {
+        next.layout = writePositions(next.layout, positionsOfNodes(next, readPositions(next.layout)));
+        _history->push(std::move(next));
+        restoreFromFlow();
+    }
+
+    /// @brief Shows the current flow after an edit, undo or redo: evaluates it, takes the positions from its
+    /// layout and keeps only the selected nodes that still exist.
     void restoreFromFlow()
     {
+        _evaluation = engine::evaluate(_workspace.catalog, flow());
         _state.positions = readPositions(flow().layout);
+        const auto removed = [this](const std::string & id)
+        {
+            return !flow().findNode(id).has_value();
+        };
+        std::erase_if(_state.selection, removed);
         _views_stale = true;
+    }
+
+    /// @brief Keeps the positions of the nodes a flow has.
+    /// @param[in] flow       the flow.
+    /// @param[in] positions  positions, possibly of nodes that no longer exist.
+    /// @return the positions of the nodes of @p flow.
+    [[nodiscard]] static Positions positionsOfNodes(const model::Flow & flow, Positions positions)
+    {
+        const auto removed = [&flow](const auto & entry)
+        {
+            return !flow.findNode(entry.first).has_value();
+        };
+        std::erase_if(positions, removed);
+        return positions;
     }
 
     app::Workspace _workspace;                    ///< Loaded libraries and flows.

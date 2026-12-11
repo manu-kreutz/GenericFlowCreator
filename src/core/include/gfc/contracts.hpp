@@ -34,6 +34,11 @@
 /// }
 /// @endcode
 
+/// @warning GCC 16.2 also needs contract support in every translation unit that instantiates such a
+///          template: a module unit that never uses a contract itself fails to link
+///          (`__tu_has_violation` is undefined). Instantiate the template in a unit that uses contracts,
+///          e.g. behind a non-template function there (see gfc::gui::Workbench::run).
+
 #if defined(__cpp_contracts)
 /// @brief Precondition of a function: `pre(...)`.
 /// @param ...  the condition that must hold when the function is called.

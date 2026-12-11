@@ -17,6 +17,22 @@ import :state;
 
 export namespace gfc::editor {
 
+/// Whether a dragged link could be made where it is (GUI-004).
+enum class LinkVerdict : std::uint8_t
+{
+    OPEN,    ///< Not over a pin yet.
+    FITS,    ///< Over a pin it may be linked to.
+    REFUSED, ///< Over a pin it may not be linked to; the session tells why.
+};
+
+/// A link being dragged, as painted: from the pin it started at to the pointer or the target pin.
+struct LinkPreview
+{
+    ui::Vec2 from;       ///< Start, canvas coordinates (the pin centre).
+    ui::Vec2 to;         ///< End, canvas coordinates (the pointer, or the target pin's centre).
+    LinkVerdict verdict; ///< Whether it may be made.
+};
+
 /// Pointer feedback drawn on top of the scene.
 struct Overlay
 {
@@ -24,6 +40,7 @@ struct Overlay
     std::optional<std::size_t> hovered_link;  ///< Link under the pointer.
     std::optional<model::PinRef> hovered_pin; ///< Pin under the pointer.
     std::optional<ui::Rect> selection_box;    ///< Rubber band in canvas coordinates.
+    std::optional<LinkPreview> dragged_link;  ///< The link being dragged out of a pin.
 };
 
 /// Zoom below which rows, pin labels and badges are not drawn (they would be unreadable).
@@ -162,6 +179,10 @@ public:
         paintGrid(state.canvas, view_size);
         paintLinks(scene, state, overlay.hovered_link);
         paintNodes(scene, state, overlay, state.canvas.visible(view_size));
+        if (overlay.dragged_link.has_value())
+        {
+            paintLinkPreview(*overlay.dragged_link, state.canvas);
+        }
         if (overlay.selection_box.has_value())
         {
             paintSelectionBox(state.canvas.toView(*overlay.selection_box));
@@ -288,6 +309,39 @@ private:
             const LinkLook look = highlighted ? LinkLook::HIGHLIGHTED : LinkLook::NORMAL;
             list().bezier(state.canvas.toView(*curve), linkStroke(look, state.canvas.zoom()));
         }
+    }
+
+    /// @brief Paints a link being dragged: in the link colour while open, in the success colour over a pin it
+    /// fits and in the error colour over a pin it does not fit (GUI-004). The curve leaves the left end to the
+    /// right, like a link from an output, whichever end was dragged.
+    /// @param[in] preview  the dragged link.
+    /// @param[in] canvas   pan and zoom.
+    void paintLinkPreview(const LinkPreview & preview, const Canvas & canvas)
+    {
+        const bool forward = preview.from.x <= preview.to.x;
+        const ui::Vec2 left = forward ? preview.from : preview.to;
+        const ui::Vec2 right = forward ? preview.to : preview.from;
+        const ui::Bezier curve = canvas.toView(linkCurve(left, right));
+        const ui::Color color = previewColor(preview.verdict);
+        const float thickness = _style.link_thickness * canvas.zoom() * HIGHLIGHT_GROWTH;
+        list().bezier(curve, { .color = color, .thickness = thickness });
+    }
+
+    /// @brief The colour of a dragged link.
+    /// @param[in] verdict  whether it may be made.
+    /// @return the link, success or error colour.
+    [[nodiscard]] ui::Color previewColor(LinkVerdict verdict) const noexcept
+    {
+        switch (verdict) // GCOVR_EXCL_BR_LINE: exhaustive switch over an enum class, out-of-range values cannot occur
+        {
+        case LinkVerdict::OPEN:
+            return _palette.link;
+        case LinkVerdict::FITS:
+            return _palette.success;
+        case LinkVerdict::REFUSED:
+            return _palette.error;
+        }
+        std::unreachable();
     }
 
     /// @brief The stroke of a link.

@@ -193,6 +193,41 @@ def write(name: str, sections: dict[str, list[str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def settings_words() -> tuple[list[str], list[str], list[str]]:
+    """Collects the words of the GUI settings file: its member names (src/gui/settings/settings.cppm), the
+    key names of shortcuts (src/gui/ui/command.cppm) and the command ids (src/gui/editor, src/gui/app).
+
+    :returns: the member names, the key and modifier names, and the command ids.
+    """
+    settings = read("src/gui/settings/settings.cppm")
+    members = sorted(set(re.findall(r'\{ "([a-z_]+)", &detail::read', settings))
+                     | set(re.findall(r'\.key = "([a-z_]+)"', settings)))
+    command = read("src/gui/ui/command.cppm")
+    names_block = command[command.index("KEY_NAMES") :]
+    names_block = names_block[: names_block.index("};")]
+    keys = re.findall(r'"([^"]+)"', names_block) + ["Ctrl", "Shift", "Alt", "Ctrl+", "Shift+", "Alt+", "+", "++"]
+    sources = [p for p in (ROOT / "src" / "gui").rglob("*.cppm") if p.parent.name in ("editor", "app")]
+    ids = sorted({i for p in sources for i in re.findall(r'"((?:file|edit|view|help)\.[a-z_.]+)"', p.read_text(encoding="utf-8"))})
+    return members, keys, ids
+
+
+def settings_dictionary() -> str:
+    """Builds the dictionary of the GUI settings file.
+
+    :returns: the content of settings.dict.
+    """
+    members, keys, ids = settings_words()
+    return write("settings", {
+        "member names (right)": [f'"{m}"' for m in members] + [f'"{m}":' for m in members],
+        "member names (typos)": sorted({f'"{t}"' for m in members for t in typo_variants(m)}),
+        "themes (right and wrong)": sorted({t for theme in ("dark", "light") for t in case_variants(theme)} | {"purple"}),
+        "keys and modifiers (right)": keys,
+        "keys and modifiers (wrong)": sorted({t for k in ("Ctrl", "Shift", "Alt", "Delete", "PageUp") for t in typo_variants(k)}
+                                             | {"Meta", "Cmd", "Super", "Ctrl+Ctrl"}),
+        "command ids": ids,
+    })
+
+
 def dictionaries() -> dict[str, str]:
     """Builds every dictionary file.
 
@@ -233,6 +268,7 @@ def dictionaries() -> dict[str, str]:
             "names and values from the examples": names,
         }),
         "json.dict": write("json", {"JSON tokens (right and wrong)": JSON_TOKENS}),
+        "settings.dict": settings_dictionary(),
         "cli.dict": write("cli", {
             "commands and options (right)": cli_words(),
             "commands and options (typos)": sorted({t for w in cli_words() for t in typo_variants(w)}),

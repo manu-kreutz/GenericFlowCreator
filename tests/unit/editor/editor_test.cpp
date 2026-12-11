@@ -14,7 +14,6 @@ namespace {
 
 using gfc::editor::Button;
 using gfc::editor::Canvas;
-using gfc::editor::Command;
 using gfc::editor::Document;
 using gfc::editor::EditorState;
 using gfc::editor::History;
@@ -27,6 +26,7 @@ using gfc::editor::PointerInput;
 using gfc::editor::Positions;
 using gfc::editor::Scene;
 using gfc::editor::Session;
+using gfc::ui::CommandId;
 using gfc::ui::Rect;
 using gfc::ui::Vec2;
 
@@ -683,6 +683,75 @@ TEST_F(TwoNodes, CancelEndsTheGesture)
     EXPECT_FALSE(interaction.active());
 }
 
+TEST_F(TwoNodes, DraggingFromAnOutputPinAsksToLinkItToTheTargetPin)
+{
+    const gfc::model::PinRef a_out{ .node = "a", .pin = "out", .index = 0 };
+    const gfc::model::PinRef b_in{ .node = "b", .pin = "in", .index = 0 };
+
+    frame(press({ .x = 100.0F, .y = 25.0F }));
+    frame(hold({ .x = 150.0F, .y = 60.0F }));
+    ASSERT_TRUE(interaction.draggedLink().has_value());
+    EXPECT_EQ(interaction.draggedLink()->from, a_out);
+    EXPECT_EQ(interaction.draggedLink()->pointer, (Vec2{ .x = 150.0F, .y = 60.0F }));
+    EXPECT_EQ(interaction.draggedLink()->target, std::nullopt);
+    EXPECT_TRUE(state.selection.empty()); // pressing a pin selects nothing
+
+    frame(hold({ .x = 202.0F, .y = 27.0F }));
+    EXPECT_EQ(interaction.draggedLink()->target, b_in);
+
+    const InteractionResult released = frame(at({ .x = 202.0F, .y = 27.0F }));
+    EXPECT_EQ(released.link_request, (gfc::model::Link{ .from = a_out, .to = b_in }));
+    EXPECT_FALSE(interaction.active());
+    EXPECT_EQ(interaction.draggedLink(), std::nullopt);
+}
+
+TEST_F(TwoNodes, DraggingFromAnInputPinLinksFromTheOutput)
+{
+    frame(press({ .x = 200.0F, .y = 25.0F }));
+    frame(hold({ .x = 100.0F, .y = 25.0F }));
+    const InteractionResult released = frame(at({ .x = 100.0F, .y = 25.0F }));
+
+    const gfc::model::Link expected = link("a", "b");
+    EXPECT_EQ(released.link_request, expected);
+}
+
+TEST_F(TwoNodes, ReleasingAwayFromAnotherPinLinksNothing)
+{
+    frame(press({ .x = 100.0F, .y = 25.0F }));
+    frame(hold({ .x = 101.0F, .y = 25.0F })); // still over the start pin, which is no target
+    EXPECT_EQ(interaction.draggedLink()->target, std::nullopt);
+
+    frame(hold({ .x = 150.0F, .y = 120.0F }));
+    const InteractionResult released = frame(at({ .x = 150.0F, .y = 120.0F }));
+
+    EXPECT_EQ(released.link_request, std::nullopt);
+}
+
+TEST_F(TwoNodes, ARightClickOnALinkOffersItsInputPin)
+{
+    frame(press({ .x = 150.0F, .y = 25.0F }, Button::RIGHT));
+    const InteractionResult on_link = frame(at({ .x = 150.0F, .y = 25.0F }));
+
+    EXPECT_TRUE(on_link.open_context_menu);
+    EXPECT_EQ(on_link.context_node, std::nullopt);
+    EXPECT_EQ(on_link.context_link, (gfc::model::PinRef{ .node = "b", .pin = "in", .index = 0 }));
+    EXPECT_EQ(on_link.context_position, (Vec2{ .x = 150.0F, .y = 25.0F }));
+}
+
+TEST_F(TwoNodes, OrientsLinksFromTheOutputAndFindsPins)
+{
+    const gfc::model::PinRef a_out{ .node = "a", .pin = "out", .index = 0 };
+    const gfc::model::PinRef b_in{ .node = "b", .pin = "in", .index = 0 };
+    const gfc::model::PinRef missing{ .node = "a", .pin = "nope", .index = 0 };
+
+    EXPECT_EQ(gfc::editor::orientedLink(scene(), b_in, a_out), (gfc::model::Link{ .from = a_out, .to = b_in }));
+    EXPECT_EQ(gfc::editor::orientedLink(scene(), a_out, b_in), (gfc::model::Link{ .from = a_out, .to = b_in }));
+    ASSERT_TRUE(scene().pin(b_in).has_value());
+    EXPECT_EQ(scene().pin(b_in)->direction, gfc::model::Direction::INPUT);
+    EXPECT_FALSE(scene().pin(missing).has_value());
+    EXPECT_FALSE(scene().pin({ .node = "zz", .pin = "in", .index = 0 }).has_value());
+}
+
 // --- Layout ---------------------------------------------------------------------------------------
 
 TEST(Layout, PutsEveryNodeRightOfItsFeeders)
@@ -973,6 +1042,45 @@ TEST(Document, SavesTheLayoutAndReadsItBack)
     EXPECT_FALSE(reopened.dirty());
 }
 
+TEST(Document, ReportsAFlowThatCannotBeEvaluatedAtAll)
+{
+    const ExampleCopy copy;
+    const std::filesystem::path file = copy.root() / "festival.json";
+    std::string text{ std::istreambuf_iterator<char>{ std::ifstream{ file }.rdbuf() }, std::istreambuf_iterator<char>{} };
+    const std::string fed_by_main = R"("from": "stage.supply", "to": "main.outlets[0]")";
+    ASSERT_TRUE(text.contains(fed_by_main));
+    text.replace(text.find(fed_by_main),
+                 fed_by_main.size(),
+                 R"("from": "stage.supply", "to": "food.outlets[4]")"); // food feeds stage feeds food
+    std::ofstream{ file } << text;
+
+    const Document document = openWithViews({ copy.root() });
+
+    const std::vector<gfc::editor::Problem> problems = document.problems();
+    ASSERT_EQ(problems.size(), 1U);
+    EXPECT_EQ(problems.front().severity, gfc::core::Severity::ERROR);
+    EXPECT_EQ(problems.front().source, file.string());
+    EXPECT_EQ(problems.front().node, std::nullopt);
+}
+
+TEST(Document, KeepsAtMostTheDefaultNumberOfUndoSteps)
+{
+    Document document = openWithViews({ example() });
+    constexpr std::size_t STEPS = gfc::editor::History<gfc::model::Flow>::DEFAULT_LIMIT + 1;
+    for (std::size_t step = 0; step < STEPS; ++step)
+    {
+        moveNode(document, "gen", { .x = 1.0F, .y = 0.0F });
+    }
+
+    std::size_t undone = 0;
+    while (document.canUndo())
+    {
+        document.undo();
+        ++undone;
+    }
+    EXPECT_EQ(undone, STEPS - 1); // the oldest step is forgotten
+}
+
 TEST(Document, KeepsUnsavedChangesWhenSwitchingFlows)
 {
     const ExampleCopy copy;
@@ -1032,13 +1140,233 @@ TEST(Document, RejectsAnInvalidFlowIndex)
     EXPECT_CONTRACT_VIOLATION(document.undo());
 }
 
+// --- Edits ----------------------------------------------------------------------------------------
+
+/// @brief A node of a type with parameter texts.
+/// @param[in] id          the node id.
+/// @param[in] type        the node type id.
+/// @param[in] parameters  parameter names and value texts.
+/// @return the node.
+[[nodiscard]] gfc::model::Node
+    typedNode(std::string id, std::string type, std::initializer_list<std::pair<std::string, std::string>> parameters = {})
+{
+    gfc::model::Node result = node(std::move(id));
+    result.type = std::move(type);
+    for (const auto & [name, text] : parameters)
+    {
+        result.parameters.insert_or_assign(name, gfc::model::ParameterValue{ .value = {}, .text = text });
+    }
+    return result;
+}
+
+/// @brief A pin reference.
+/// @param[in] node   the node id.
+/// @param[in] pin    the pin name.
+/// @param[in] index  the index within a pin group.
+/// @return the reference.
+[[nodiscard]] gfc::model::PinRef pin(std::string node, std::string pin, std::size_t index = 0)
+{
+    return { .node = std::move(node), .pin = std::move(pin), .index = index };
+}
+
+/// @brief A coffee machine on phase 3 for the free fifth outlet of the food court: it balances the phases,
+/// so the imbalance warning of the example disappears when it is connected.
+/// @return the edit that places it.
+[[nodiscard]] gfc::editor::PlaceNode balancingConsumer()
+{
+    return { .node = typedNode("kettle", "consumer.single_phase", { { "P", "4 kW" }, { "phase", "3" } }),
+             .position = { .x = 900.0F, .y = 700.0F } };
+}
+
+/// @brief The link from the balancing consumer into the food court.
+/// @return the link.
+[[nodiscard]] gfc::model::Link balancingLink()
+{
+    return { .from = pin("kettle", "supply"), .to = pin("food", "outlets", 4) };
+}
+
+TEST(Edits, FindFreeIdsForNewNodes)
+{
+    gfc::model::Flow flow = flowOf({ "three_phase_1", "three_phase_3" });
+
+    EXPECT_EQ(gfc::editor::newNodeId(flow, "consumer.three_phase"), "three_phase_2");
+    EXPECT_EQ(gfc::editor::newNodeId(flow, "plain"), "plain_1");
+    EXPECT_EQ(gfc::editor::newNodeId(flow, "trailing."), "node_1");
+}
+
+TEST(Edits, ApplyTheModelRules)
+{
+    const Document document = openWithViews({ example() });
+    const gfc::model::Catalog & catalog = document.workspace().catalog;
+    const gfc::model::Flow & flow = document.flow();
+    const gfc::editor::PlaceNode known_type{ .node = typedNode("x", "consumer.three_phase"), .position = {} };
+    const gfc::editor::PlaceNode unknown_type{ .node = typedNode("x", "no.such_type"), .position = {} };
+    const gfc::editor::RemoveNodes with_unknown{ .ids = { "gen", "missing" } };
+    const gfc::editor::DisconnectPin linked{ .to = pin("food", "outlets", 0) };
+    const gfc::editor::DisconnectPin free{ .to = pin("food", "outlets", 5) };
+
+    EXPECT_TRUE(known_type.apply(catalog, flow).has_value());
+    EXPECT_FALSE(unknown_type.apply(catalog, flow).has_value());
+    EXPECT_FALSE(with_unknown.apply(catalog, flow).has_value());
+    EXPECT_TRUE(linked.apply(catalog, flow).has_value());
+    EXPECT_FALSE(free.apply(catalog, flow).has_value());
+}
+
+TEST(Document, PlacesANodeAsOneUndoStep)
+{
+    Document document = openWithViews({ example() });
+    const Positions before = document.state().positions;
+
+    ASSERT_TRUE(document.apply(balancingConsumer()).has_value());
+
+    EXPECT_TRUE(document.flow().findNode("kettle").has_value());
+    EXPECT_TRUE(document.result("kettle").has_value()); // evaluated again
+    EXPECT_TRUE(document.viewsStale());
+    document.refreshViews(fixedWidth, {});
+    EXPECT_EQ(document.state().positions.at("kettle"), (Vec2{ .x = 900.0F, .y = 700.0F }));
+    EXPECT_EQ(document.state().positions.at("gen"), rounded(before).at("gen")); // the others stay where they were
+
+    document.undo();
+    EXPECT_FALSE(document.flow().findNode("kettle").has_value());
+    EXPECT_FALSE(document.result("kettle").has_value());
+    EXPECT_FALSE(document.canUndo());
+}
+
+TEST(Document, LeavesTheFlowUnchangedWhenAnEditIsRefused)
+{
+    Document document = openWithViews({ example() });
+
+    const auto refused = document.apply(gfc::editor::PlaceNode{ .node = typedNode("gen", "consumer.three_phase"), .position = {} });
+
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_EQ(refused.error(), "node 'gen' already exists");
+    EXPECT_FALSE(document.canUndo());
+    EXPECT_FALSE(document.dirty());
+}
+
+TEST(Document, EvaluatesAgainAfterConnectingDisconnectingAndUndoing)
+{
+    Document document = openWithViews({ example() });
+    ASSERT_EQ(document.problems().size(), 1U); // the imbalance of the food court
+    ASSERT_TRUE(document.apply(balancingConsumer()).has_value());
+
+    ASSERT_TRUE(document.apply(gfc::editor::ConnectPins{ .link = balancingLink() }).has_value());
+    EXPECT_TRUE(document.problems().empty());
+
+    ASSERT_TRUE(document.apply(gfc::editor::DisconnectPin{ .to = balancingLink().to }).has_value());
+    EXPECT_EQ(document.problems().size(), 1U);
+
+    document.undo();
+    EXPECT_TRUE(document.problems().empty());
+}
+
+TEST(Document, RefusesPinsThatDoNotFit)
+{
+    Document document = openWithViews({ example() });
+
+    const auto refused =
+        document.apply(gfc::editor::ConnectPins{ .link = { .from = pin("food", "supply"), .to = pin("stage", "outlets", 2) } });
+
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_TRUE(refused.error().contains("connectors do not fit")) << refused.error();
+}
+
+TEST(Document, SetsParametersTheUserTyped)
+{
+    Document document = openWithViews({ example() });
+
+    ASSERT_TRUE(document.apply(gfc::editor::SetParameter{ .node = "coffee", .values = { .name = "P", .text = "1 kW" } }).has_value());
+    EXPECT_EQ(document.flow().findNode("coffee")->parameters.at("P").text, "1 kW");
+
+    EXPECT_FALSE(document.apply(gfc::editor::SetParameter{ .node = "coffee", .values = { .name = "P", .text = "2 apples" } }).has_value());
+    EXPECT_FALSE(document.apply(gfc::editor::SetParameter{ .node = "coffee", .values = { .name = "colour", .text = "1" } }).has_value());
+}
+
+TEST(Document, RemovesNodesWithTheirLinksPositionsAndSelection)
+{
+    Document document = openWithViews({ example() });
+    document.state().selection = { "food", "coffee" };
+
+    ASSERT_TRUE(document.apply(gfc::editor::RemoveNodes{ .ids = { "food", "coffee" } }).has_value());
+
+    const auto touches_food = [](const gfc::model::Link & any_link)
+    {
+        return any_link.from.node == "food" || any_link.to.node == "food";
+    };
+    EXPECT_FALSE(std::ranges::any_of(document.flow().links, touches_food));
+    EXPECT_FALSE(document.state().positions.contains("food"));
+    EXPECT_TRUE(document.state().selection.empty());
+
+    document.undo();
+    document.refreshViews(fixedWidth, {});
+    EXPECT_TRUE(document.state().positions.contains("food"));
+    EXPECT_EQ(document.flow().links.size(), 9U);
+}
+
 // --- Session --------------------------------------------------------------------------------------
 
-/// Every command, for loops over all of them.
-constexpr std::array ALL_COMMANDS{
-    Command::RELOAD,          Command::SAVE,         Command::UNDO,     Command::REDO,       Command::SELECT_ALL,
-    Command::CLEAR_SELECTION, Command::AUTO_ARRANGE, Command::FIT_VIEW, Command::RESET_ZOOM,
+/// Owns a session, as a front-end's workbench does, so the editor's commands can run on it.
+class Bench
+{
+public:
+    /// @brief Starts a session without documents.
+    /// @param[in] formats  the supported file formats.
+    explicit Bench(gfc::data::FormatSet formats) :
+        _session(std::move(formats))
+    {}
+
+    /// @brief The session.
+    /// @return the session.
+    [[nodiscard]] Session & session() noexcept
+    {
+        return _session;
+    }
+
+    /// @brief The session.
+    /// @return the session.
+    [[nodiscard]] const Session & session() const noexcept
+    {
+        return _session;
+    }
+
+private:
+    Session _session; ///< The session.
 };
+
+static_assert(gfc::editor::SessionOwner<Bench>);
+
+/// @brief The editor's commands, registered for a Bench.
+/// @return the registry.
+[[nodiscard]] const gfc::ui::CommandRegistry<Bench> & editorCommands()
+{
+    static const gfc::ui::CommandRegistry<Bench> registry = []
+    {
+        gfc::ui::CommandRegistry<Bench> commands;
+        const auto added = gfc::editor::addEditorCommands(commands);
+        EXPECT_TRUE(added.has_value());
+        return commands;
+    }();
+    return registry;
+}
+
+/// @brief Tells whether an editor command can run.
+/// @param[in] bench  the owner of the session.
+/// @param[in] id     the command id.
+/// @return true if it is enabled.
+[[nodiscard]] bool enabled(const Bench & bench, std::string_view id)
+{
+    const auto command = editorCommands().find(CommandId{ std::string{ id } });
+    return command.has_value() && command->enabled(bench);
+}
+
+/// @brief Runs an editor command.
+/// @param[in,out] bench  the owner of the session.
+/// @param[in]     id     the command id.
+/// @return true if it ran (it exists and was enabled).
+bool run(Bench & bench, std::string_view id)
+{
+    return editorCommands().run(CommandId{ std::string{ id } }, bench);
+}
 
 /// Size of the editor view in the session tests, in pixels.
 constexpr Vec2 VIEW_SIZE{ .x = 1000.0F, .y = 700.0F };
@@ -1049,14 +1377,21 @@ class OpenSession : public ::testing::Test
 {
 protected:
     ExampleCopy copy;
-    Session session{ formats() };
+    Bench bench{ formats() };
 
     /// @brief Opens the copy of the example and processes the first frame.
     void SetUp() override
     {
         const std::vector<std::filesystem::path> paths{ copy.root() };
-        session.open(paths);
+        session().open(paths);
         frame(at({ .x = -1.0F, .y = -1.0F }));
+    }
+
+    /// @brief The session under test.
+    /// @return the session.
+    [[nodiscard]] Session & session() noexcept
+    {
+        return bench.session();
     }
 
     /// @brief Processes one frame.
@@ -1064,7 +1399,22 @@ protected:
     /// @return what the frame changed.
     InteractionResult frame(const PointerInput & input)
     {
-        return session.update(input, VIEW_SIZE, fixedWidth);
+        return session().update(input, VIEW_SIZE, fixedWidth);
+    }
+
+    /// @brief Tells whether an editor command can run.
+    /// @param[in] id  the command id.
+    /// @return true if it is enabled.
+    [[nodiscard]] bool enabled(std::string_view id) const
+    {
+        return ::enabled(bench, id);
+    }
+
+    /// @brief Runs an editor command, expecting it to be enabled.
+    /// @param[in] id  the command id.
+    void run(std::string_view id)
+    {
+        EXPECT_TRUE(::run(bench, id)) << id;
     }
 
     /// @brief Drags the node "gen" 40 pixels down, which records one undo step.
@@ -1074,62 +1424,90 @@ protected:
         frame(press(start));
         frame(hold(start + Vec2{ .x = 0.0F, .y = 40.0F }));
         frame(at({}));
-        ASSERT_TRUE(session.document().dirty());
+        ASSERT_TRUE(session().document().dirty());
     }
 
     /// @brief The view position of the centre of a node.
     /// @param[in] id  the node id.
     /// @return the centre in view coordinates.
-    [[nodiscard]] Vec2 centreOf(std::string_view id) const
+    [[nodiscard]] Vec2 centreOf(std::string_view id)
     {
-        const Scene scene = session.document().scene();
-        return session.document().state().canvas.toView(scene.rect(*scene.find(id)).center());
+        const Scene scene = session().document().scene();
+        return session().document().state().canvas.toView(scene.rect(*scene.find(id)).center());
+    }
+
+    /// @brief The view position of a pin.
+    /// @param[in] ref  the pin.
+    /// @return its centre in view coordinates.
+    [[nodiscard]] Vec2 pinOf(const gfc::model::PinRef & ref)
+    {
+        const Scene scene = session().document().scene();
+        return session().document().state().canvas.toView(scene.pinCenter(ref).value());
+    }
+
+    /// @brief Drags the pointer from one pin to another and holds it there.
+    /// @param[in] from  the start pin.
+    /// @param[in] to    the target pin.
+    void dragLink(const gfc::model::PinRef & from, const gfc::model::PinRef & to)
+    {
+        frame(press(pinOf(from)));
+        frame(hold(pinOf(to)));
     }
 };
 
-TEST(Session, DescribesEveryCommand)
+TEST(EditorCommands, AreRegisteredWithMenusAndShortcuts)
 {
-    for (const Command command : ALL_COMMANDS)
-    {
-        EXPECT_FALSE(gfc::editor::describe(command).label.empty());
-        EXPECT_FALSE(gfc::editor::describe(command).shortcut.empty());
-    }
+    const gfc::ui::CommandRegistry<Bench> & registry = editorCommands();
+
+    EXPECT_EQ(std::ranges::distance(registry.commands()), 10);
+    EXPECT_EQ(registry.menus(), (std::vector<std::string>{ "File", "Edit", "View" }));
+    EXPECT_EQ(registry.shortcut(CommandId{ std::string{ gfc::editor::command_id::UNDO } }), gfc::editor::ctrl(gfc::ui::Key::Z));
+    const auto delete_command = registry.boundTo(gfc::editor::plain(gfc::ui::Key::DEL));
+    ASSERT_TRUE(delete_command.has_value());
+    EXPECT_EQ(delete_command->info().label, "Delete");
+
+    gfc::ui::CommandRegistry<Bench> twice = registry;
+    EXPECT_FALSE(gfc::editor::addEditorCommands(twice).has_value()); // the ids are taken
 }
 
 TEST(Session, OffersNoCommandWithoutADocument)
 {
-    Session session{ formats() };
+    Bench bench{ formats() };
+    Session & session = bench.session();
 
-    for (const Command command : ALL_COMMANDS)
+    for (const auto & command : editorCommands().commands())
     {
-        EXPECT_FALSE(session.canExecute(command)) << gfc::editor::describe(command).label;
+        EXPECT_FALSE(command.enabled(bench)) << command.info().label;
     }
     EXPECT_EQ(session.update(at({}), VIEW_SIZE, fixedWidth).hovered_node, std::nullopt);
     EXPECT_TRUE(session.paint(gfc::ui::DARK_PALETTE).commands().empty());
-    EXPECT_CONTRACT_VIOLATION(session.execute(Command::UNDO));
+    EXPECT_CONTRACT_VIOLATION(session.undo());
+    EXPECT_CONTRACT_VIOLATION(session.placeNode("consumer.three_phase", {}));
+    EXPECT_CONTRACT_VIOLATION(session.deleteSelection());
     session.focus("gen"); // ignored without a flow
 }
 
 TEST(Session, ReportsLoadErrors)
 {
-    Session session{ formats() };
+    Bench bench{ formats() };
+    Session & session = bench.session();
     const std::vector<std::filesystem::path> paths{ "/nonexistent/gfc/path.json" };
 
     session.open(paths);
 
     ASSERT_TRUE(session.notice().has_value());
     EXPECT_EQ(session.notice()->severity, gfc::core::Severity::ERROR);
-    EXPECT_TRUE(session.canExecute(Command::RELOAD));
+    EXPECT_TRUE(enabled(bench, gfc::editor::command_id::RELOAD));
 }
 
 TEST_F(OpenSession, ConfirmsTheLoadAndFitsAllNodesIntoTheView)
 {
-    ASSERT_TRUE(session.notice().has_value());
-    EXPECT_EQ(session.notice()->text, "Loaded 1 library file(s) and 1 flow file(s)");
+    ASSERT_TRUE(session().notice().has_value());
+    EXPECT_EQ(session().notice()->text, "Loaded 1 library file(s) and 1 flow file(s)");
 
-    const auto area = gfc::editor::bounds(session.document().views(), session.document().state().positions);
+    const auto area = gfc::editor::bounds(session().document().views(), session().document().state().positions);
     ASSERT_TRUE(area.has_value());
-    const Rect shown = session.document().state().canvas.toView(*area);
+    const Rect shown = session().document().state().canvas.toView(*area);
     EXPECT_GE(shown.min.x, 0.0F);
     EXPECT_GE(shown.min.y, 0.0F);
     EXPECT_LE(shown.max.x, VIEW_SIZE.x);
@@ -1138,7 +1516,7 @@ TEST_F(OpenSession, ConfirmsTheLoadAndFitsAllNodesIntoTheView)
 
 TEST_F(OpenSession, PaintsABalancedClippedDrawList)
 {
-    const gfc::ui::DrawList list = session.paint(gfc::ui::LIGHT_PALETTE);
+    const gfc::ui::DrawList list = session().paint(gfc::ui::LIGHT_PALETTE);
 
     ASSERT_GT(list.commands().size(), 2U);
     EXPECT_TRUE(std::holds_alternative<gfc::ui::PushClipCommand>(list.commands().front()));
@@ -1157,77 +1535,77 @@ TEST_F(OpenSession, PaintsAtEveryZoomAndWithAnOverlay)
     for (const float zoom : ZOOMS)
     {
         Canvas & canvas =
-            const_cast<Document &>(session.document()).state().canvas; // NOLINT(cppcoreguidelines-pro-type-const-cast): test-only zoom
+            const_cast<Document &>(session().document()).state().canvas; // NOLINT(cppcoreguidelines-pro-type-const-cast): test-only zoom
         canvas.zoomAt(VIEW_SIZE * 0.5F, zoom / canvas.zoom());
-        session.execute(Command::SELECT_ALL);
+        run(gfc::editor::command_id::SELECT_ALL);
         frame(at(centreOf("food")));
 
-        EXPECT_FALSE(session.paint(gfc::ui::DARK_PALETTE).commands().empty()) << zoom;
+        EXPECT_FALSE(session().paint(gfc::ui::DARK_PALETTE).commands().empty()) << zoom;
     }
 }
 
 TEST_F(OpenSession, SelectsAllAndClears)
 {
-    EXPECT_FALSE(session.canExecute(Command::CLEAR_SELECTION));
+    EXPECT_FALSE(enabled(gfc::editor::command_id::CLEAR_SELECTION));
 
-    session.execute(Command::SELECT_ALL);
-    EXPECT_EQ(session.document().state().selection.size(), session.document().flow().nodes.size());
+    run(gfc::editor::command_id::SELECT_ALL);
+    EXPECT_EQ(session().document().state().selection.size(), session().document().flow().nodes.size());
 
-    session.execute(Command::CLEAR_SELECTION);
-    EXPECT_TRUE(session.document().state().selection.empty());
+    run(gfc::editor::command_id::CLEAR_SELECTION);
+    EXPECT_TRUE(session().document().state().selection.empty());
 }
 
 TEST_F(OpenSession, ResetsTheZoomAroundTheViewCentre)
 {
-    const Vec2 centre = session.document().state().canvas.toCanvas(VIEW_SIZE * 0.5F);
+    const Vec2 centre = session().document().state().canvas.toCanvas(VIEW_SIZE * 0.5F);
 
-    session.execute(Command::RESET_ZOOM);
+    run(gfc::editor::command_id::RESET_ZOOM);
 
-    EXPECT_FLOAT_EQ(session.document().state().canvas.zoom(), 1.0F);
-    expectNear(session.document().state().canvas.toCanvas(VIEW_SIZE * 0.5F), centre);
+    EXPECT_FLOAT_EQ(session().document().state().canvas.zoom(), 1.0F);
+    expectNear(session().document().state().canvas.toCanvas(VIEW_SIZE * 0.5F), centre);
 }
 
 TEST_F(OpenSession, RecordsADragAsOneUndoStep)
 {
     const Vec2 start = centreOf("gen");
-    const Vec2 before = session.document().state().positions.at("gen");
+    const Vec2 before = session().document().state().positions.at("gen");
 
     frame(press(start));
     frame(hold(start + Vec2{ .x = 30.0F, .y = 0.0F }));
-    EXPECT_FALSE(session.canExecute(Command::SAVE)); // no command runs during a drag
+    EXPECT_FALSE(enabled(gfc::editor::command_id::SAVE)); // no command runs during a drag
     frame(at(start + Vec2{ .x = 30.0F, .y = 0.0F }));
 
-    ASSERT_TRUE(session.canExecute(Command::UNDO));
-    EXPECT_TRUE(session.canExecute(Command::SAVE));
-    EXPECT_GT(session.document().state().positions.at("gen").x, before.x);
+    ASSERT_TRUE(enabled(gfc::editor::command_id::UNDO));
+    EXPECT_TRUE(enabled(gfc::editor::command_id::SAVE));
+    EXPECT_GT(session().document().state().positions.at("gen").x, before.x);
 
-    session.execute(Command::UNDO);
-    EXPECT_TRUE(session.paint(gfc::ui::DARK_PALETTE).commands().empty()); // views are rebuilt in the next update
+    run(gfc::editor::command_id::UNDO);
+    EXPECT_TRUE(session().paint(gfc::ui::DARK_PALETTE).commands().empty()); // views are rebuilt in the next update
     frame(at({}));
-    EXPECT_FALSE(session.paint(gfc::ui::DARK_PALETTE).commands().empty());
-    EXPECT_EQ(session.document().state().positions.at("gen"), before);
+    EXPECT_FALSE(session().paint(gfc::ui::DARK_PALETTE).commands().empty());
+    EXPECT_EQ(session().document().state().positions.at("gen"), before);
 
-    session.execute(Command::REDO);
+    run(gfc::editor::command_id::REDO);
     frame(at({}));
-    EXPECT_GT(session.document().state().positions.at("gen").x, before.x);
+    EXPECT_GT(session().document().state().positions.at("gen").x, before.x);
 }
 
 TEST_F(OpenSession, SavesAndConfirms)
 {
-    session.execute(Command::AUTO_ARRANGE);
-    if (!session.canExecute(Command::SAVE)) // the example may already be arranged automatically
+    run(gfc::editor::command_id::AUTO_ARRANGE);
+    if (!enabled(gfc::editor::command_id::SAVE)) // the example may already be arranged automatically
     {
         frame(press(centreOf("gen")));
         frame(hold(centreOf("gen") + Vec2{ .x = 0.0F, .y = 40.0F }));
         frame(at({}));
     }
 
-    session.execute(Command::SAVE);
+    run(gfc::editor::command_id::SAVE);
 
-    ASSERT_TRUE(session.notice().has_value());
-    EXPECT_EQ(session.notice()->severity, gfc::core::Severity::INFO);
-    EXPECT_TRUE(session.notice()->text.starts_with("Saved "));
-    EXPECT_FALSE(session.canExecute(Command::SAVE));
+    ASSERT_TRUE(session().notice().has_value());
+    EXPECT_EQ(session().notice()->severity, gfc::core::Severity::INFO);
+    EXPECT_TRUE(session().notice()->text.starts_with("Saved "));
+    EXPECT_FALSE(enabled(gfc::editor::command_id::SAVE));
 }
 
 TEST_F(OpenSession, ReportsAFailedSave)
@@ -1237,32 +1615,32 @@ TEST_F(OpenSession, ReportsAFailedSave)
     frame(at({}));
     std::filesystem::remove_all(copy.root()); // the file's folder is gone
 
-    session.execute(Command::SAVE);
+    run(gfc::editor::command_id::SAVE);
 
-    ASSERT_TRUE(session.notice().has_value());
-    EXPECT_EQ(session.notice()->severity, gfc::core::Severity::ERROR);
-    EXPECT_TRUE(session.canExecute(Command::SAVE)); // still unsaved
+    ASSERT_TRUE(session().notice().has_value());
+    EXPECT_EQ(session().notice()->severity, gfc::core::Severity::ERROR);
+    EXPECT_TRUE(enabled(gfc::editor::command_id::SAVE)); // still unsaved
 }
 
 TEST_F(OpenSession, ReloadAsksBeforeDiscardingChanges)
 {
-    const Vec2 before = session.document().state().positions.at("gen");
+    const Vec2 before = session().document().state().positions.at("gen");
     dragGen();
 
-    session.execute(Command::RELOAD);
-    ASSERT_EQ(session.pending(), gfc::editor::GuardedAction{ gfc::editor::OpenPaths{ .paths = { copy.root() } } });
-    EXPECT_TRUE(session.document().hasUnsavedChanges()); // nothing reloaded yet
-    for (const Command command : ALL_COMMANDS)
+    run(gfc::editor::command_id::RELOAD);
+    ASSERT_EQ(session().pending(), gfc::editor::GuardedAction{ gfc::editor::OpenPaths{ .paths = { copy.root() } } });
+    EXPECT_TRUE(session().document().hasUnsavedChanges()); // nothing reloaded yet
+    for (const auto & command : editorCommands().commands())
     {
-        EXPECT_FALSE(session.canExecute(command)) << gfc::editor::describe(command).label; // until answered
+        EXPECT_FALSE(command.enabled(bench)) << command.info().label; // until answered
     }
 
-    EXPECT_FALSE(session.answer(gfc::editor::Answer::DISCARD));
+    EXPECT_FALSE(session().answer(gfc::editor::Answer::DISCARD));
     frame(at({}));
 
-    EXPECT_EQ(session.pending(), std::nullopt);
-    EXPECT_EQ(session.document().state().positions.at("gen"), before);
-    EXPECT_FALSE(session.canExecute(Command::UNDO));
+    EXPECT_EQ(session().pending(), std::nullopt);
+    EXPECT_EQ(session().document().state().positions.at("gen"), before);
+    EXPECT_FALSE(enabled(gfc::editor::command_id::UNDO));
 }
 
 TEST_F(OpenSession, CancelKeepsTheChanges)
@@ -1270,28 +1648,40 @@ TEST_F(OpenSession, CancelKeepsTheChanges)
     dragGen();
     const std::vector<std::filesystem::path> other{ example() };
 
-    session.requestOpen(other);
-    EXPECT_FALSE(session.answer(gfc::editor::Answer::CANCEL));
+    session().requestOpen(other);
+    EXPECT_FALSE(session().answer(gfc::editor::Answer::CANCEL));
 
-    EXPECT_EQ(session.pending(), std::nullopt);
-    EXPECT_TRUE(session.document().dirty());
-    EXPECT_EQ(session.document().sources().front(), copy.root());
+    EXPECT_EQ(session().pending(), std::nullopt);
+    EXPECT_TRUE(session().document().dirty());
+    EXPECT_EQ(session().document().sources().front(), copy.root());
 }
 
 TEST_F(OpenSession, SaveWritesTheChangesBeforeOpening)
 {
     dragGen();
-    const Vec2 moved = session.document().state().positions.at("gen");
+    const Vec2 moved = session().document().state().positions.at("gen");
     const std::vector<std::filesystem::path> same{ copy.root() };
 
-    session.requestOpen(same);
-    EXPECT_FALSE(session.answer(gfc::editor::Answer::SAVE));
+    session().requestOpen(same);
+    EXPECT_FALSE(session().answer(gfc::editor::Answer::SAVE));
     frame(at({}));
 
-    ASSERT_TRUE(session.notice().has_value());
-    EXPECT_EQ(session.notice()->text, "Loaded 1 library file(s) and 1 flow file(s)");
-    EXPECT_FALSE(session.document().hasUnsavedChanges());
-    EXPECT_EQ(session.document().state().positions.at("gen"), moved); // read back from the saved file
+    ASSERT_TRUE(session().notice().has_value());
+    EXPECT_EQ(session().notice()->text, "Loaded 1 library file(s) and 1 flow file(s)");
+    EXPECT_FALSE(session().document().hasUnsavedChanges());
+    EXPECT_EQ(session().document().state().positions.at("gen"), moved); // read back from the saved file
+}
+
+TEST_F(OpenSession, EveryCommandWaitsForTheAnswerToAQuestion)
+{
+    run(gfc::editor::command_id::SELECT_ALL);
+    dragGen();
+    ASSERT_FALSE(session().requestQuit());
+
+    for (const gfc::ui::Command<Bench> & command : editorCommands().commands())
+    {
+        EXPECT_FALSE(command.enabled(bench)) << command.info().id.get();
+    }
 }
 
 TEST_F(OpenSession, AFailedSaveCancelsTheQuit)
@@ -1299,55 +1689,55 @@ TEST_F(OpenSession, AFailedSaveCancelsTheQuit)
     dragGen();
     std::filesystem::remove_all(copy.root());
 
-    ASSERT_FALSE(session.requestQuit());
-    EXPECT_EQ(session.pending(), gfc::editor::GuardedAction{ gfc::editor::Quit{} });
+    ASSERT_FALSE(session().requestQuit());
+    EXPECT_EQ(session().pending(), gfc::editor::GuardedAction{ gfc::editor::Quit{} });
 
-    EXPECT_FALSE(session.answer(gfc::editor::Answer::SAVE));
-    ASSERT_TRUE(session.notice().has_value());
-    EXPECT_EQ(session.notice()->severity, gfc::core::Severity::ERROR);
-    EXPECT_TRUE(session.document().hasUnsavedChanges());
+    EXPECT_FALSE(session().answer(gfc::editor::Answer::SAVE));
+    ASSERT_TRUE(session().notice().has_value());
+    EXPECT_EQ(session().notice()->severity, gfc::core::Severity::ERROR);
+    EXPECT_TRUE(session().document().hasUnsavedChanges());
 }
 
 TEST_F(OpenSession, QuitsAtOnceWithoutChangesAndAfterDiscarding)
 {
-    EXPECT_TRUE(session.requestQuit());
-    EXPECT_EQ(session.pending(), std::nullopt);
+    EXPECT_TRUE(session().requestQuit());
+    EXPECT_EQ(session().pending(), std::nullopt);
 
     dragGen();
-    EXPECT_FALSE(session.requestQuit());
-    EXPECT_TRUE(session.answer(gfc::editor::Answer::DISCARD));
+    EXPECT_FALSE(session().requestQuit());
+    EXPECT_TRUE(session().answer(gfc::editor::Answer::DISCARD));
 }
 
 TEST_F(OpenSession, OpensAtOnceWithoutChanges)
 {
     const std::vector<std::filesystem::path> other{ example() };
 
-    session.requestOpen(other);
+    session().requestOpen(other);
 
-    EXPECT_EQ(session.pending(), std::nullopt);
-    EXPECT_EQ(session.document().sources().front(), example());
-    EXPECT_CONTRACT_VIOLATION(session.answer(gfc::editor::Answer::DISCARD));
+    EXPECT_EQ(session().pending(), std::nullopt);
+    EXPECT_EQ(session().document().sources().front(), example());
+    EXPECT_CONTRACT_VIOLATION(session().answer(gfc::editor::Answer::DISCARD));
 }
 
 TEST_F(OpenSession, FocusSelectsAndCentresANode)
 {
-    session.focus("light");
+    session().focus("light");
 
-    EXPECT_EQ(session.document().state().selection, (gfc::editor::Selection{ "light" }));
+    EXPECT_EQ(session().document().state().selection, (gfc::editor::Selection{ "light" }));
     expectNear(centreOf("light"), VIEW_SIZE * 0.5F);
 
-    session.focus("missing");
-    EXPECT_EQ(session.document().state().selection, (gfc::editor::Selection{ "light" }));
+    session().focus("missing");
+    EXPECT_EQ(session().document().state().selection, (gfc::editor::Selection{ "light" }));
 }
 
 TEST_F(OpenSession, FitsTheViewAgainOnRequest)
 {
-    session.execute(Command::RESET_ZOOM);
+    run(gfc::editor::command_id::RESET_ZOOM);
     Canvas & canvas =
-        const_cast<Document &>(session.document()).state().canvas; // NOLINT(cppcoreguidelines-pro-type-const-cast): test-only pan
+        const_cast<Document &>(session().document()).state().canvas; // NOLINT(cppcoreguidelines-pro-type-const-cast): test-only pan
     canvas.pan({ .x = 5000.0F, .y = 0.0F });
 
-    session.execute(Command::FIT_VIEW);
+    run(gfc::editor::command_id::FIT_VIEW);
     frame(at({}));
 
     EXPECT_GE(centreOf("gen").x, 0.0F);
@@ -1357,15 +1747,301 @@ TEST_F(OpenSession, FitsTheViewAgainOnRequest)
 TEST_F(OpenSession, SwitchesToAnotherFlow)
 {
     std::filesystem::copy_file(copy.root() / "festival.json", copy.root() / "second.json");
-    session.execute(Command::RELOAD);
-    ASSERT_EQ(session.document().workspace().flows.size(), 2U);
+    run(gfc::editor::command_id::RELOAD);
+    ASSERT_EQ(session().document().workspace().flows.size(), 2U);
 
-    session.activateFlow(1);
+    session().activateFlow(1);
     frame(at({}));
 
-    EXPECT_EQ(session.document().activeIndex(), 1U);
-    EXPECT_FALSE(session.paint(gfc::ui::DARK_PALETTE).commands().empty());
-    EXPECT_CONTRACT_VIOLATION(session.activateFlow(2));
+    EXPECT_EQ(session().document().activeIndex(), 1U);
+    EXPECT_FALSE(session().paint(gfc::ui::DARK_PALETTE).commands().empty());
+    EXPECT_CONTRACT_VIOLATION(session().activateFlow(2));
+}
+
+TEST_F(OpenSession, DeletesTheSelectionAsOneUndoStep)
+{
+    EXPECT_FALSE(enabled(gfc::editor::command_id::DELETE_SELECTION));
+    session().focus("light");
+
+    run(gfc::editor::command_id::DELETE_SELECTION);
+    frame(at({}));
+
+    EXPECT_FALSE(session().document().flow().findNode("light").has_value());
+    EXPECT_TRUE(session().document().state().selection.empty());
+    run(gfc::editor::command_id::UNDO);
+    EXPECT_TRUE(session().document().flow().findNode("light").has_value());
+}
+
+TEST_F(OpenSession, PlacesANodeAndSelectsIt)
+{
+    const Vec2 position{ .x = 10.0F, .y = 20.0F };
+
+    ASSERT_TRUE(session().placeNode("consumer.three_phase", position));
+    frame(at({}));
+
+    EXPECT_EQ(session().document().state().selection, (gfc::editor::Selection{ "three_phase_1" }));
+    EXPECT_EQ(session().document().state().positions.at("three_phase_1"), position);
+    EXPECT_FALSE(session().paint(gfc::ui::DARK_PALETTE).commands().empty());
+    EXPECT_TRUE(enabled(gfc::editor::command_id::UNDO));
+}
+
+TEST_F(OpenSession, ReportsAnEditThatIsRefused)
+{
+    const std::size_t nodes = session().document().flow().nodes.size();
+
+    EXPECT_FALSE(session().placeNode("no.such_type", {}));
+
+    ASSERT_TRUE(session().notice().has_value());
+    EXPECT_EQ(session().notice()->severity, gfc::core::Severity::WARNING);
+    EXPECT_EQ(session().document().flow().nodes.size(), nodes);
+    EXPECT_FALSE(enabled(gfc::editor::command_id::UNDO));
+}
+
+TEST_F(OpenSession, RemovesALink)
+{
+    const std::size_t links = session().document().flow().links.size();
+    const gfc::model::PinRef to = session().document().flow().links.front().to;
+
+    EXPECT_TRUE(session().removeLink(to));
+    EXPECT_EQ(session().document().flow().links.size(), links - 1);
+
+    EXPECT_FALSE(session().removeLink(to)); // no link ends there any more
+    ASSERT_TRUE(session().notice().has_value());
+    EXPECT_EQ(session().notice()->severity, gfc::core::Severity::WARNING);
+}
+
+TEST_F(OpenSession, LinksPinsDroppedOntoEachOtherAndEvaluatesAgain)
+{
+    ASSERT_TRUE(session().apply(balancingConsumer()));
+    frame(at({}));
+    const std::size_t links = session().document().flow().links.size();
+    ASSERT_FALSE(session().document().problems().empty()); // the food court's phases are unbalanced
+    const gfc::model::Link wanted = balancingLink();
+
+    dragLink(wanted.from, wanted.to);
+    ASSERT_TRUE(session().overlay().dragged_link.has_value());
+    EXPECT_EQ(session().overlay().dragged_link->verdict, gfc::editor::LinkVerdict::FITS);
+    EXPECT_EQ(session().linkHint(), std::nullopt);
+    EXPECT_FALSE(enabled(gfc::editor::command_id::UNDO)); // no command runs while a link is dragged
+    EXPECT_FALSE(session().paint(gfc::ui::DARK_PALETTE).commands().empty());
+    frame(at(pinOf(wanted.to)));
+
+    EXPECT_EQ(session().document().flow().links.size(), links + 1);
+    EXPECT_TRUE(session().document().problems().empty());
+    EXPECT_EQ(session().overlay().dragged_link, std::nullopt);
+}
+
+TEST_F(OpenSession, ShowsWhyADraggedLinkIsRefused)
+{
+    ASSERT_TRUE(session().apply(balancingConsumer()));
+    frame(at({}));
+    const std::size_t links = session().document().flow().links.size();
+    const gfc::model::PinRef from = balancingLink().from;
+    const gfc::model::PinRef food_supply = pin("food", "supply", 0);
+
+    frame(press(pinOf(from)));
+    frame(hold(pinOf(from) + Vec2{ .x = 60.0F, .y = 60.0F }));
+    ASSERT_TRUE(session().overlay().dragged_link.has_value());
+    EXPECT_EQ(session().overlay().dragged_link->verdict, gfc::editor::LinkVerdict::OPEN);
+
+    frame(hold(pinOf(food_supply)));
+    EXPECT_EQ(session().overlay().dragged_link->verdict, gfc::editor::LinkVerdict::REFUSED);
+    ASSERT_TRUE(session().linkHint().has_value());
+    const std::string hint = *session().linkHint();
+    EXPECT_FALSE(session().paint(gfc::ui::DARK_PALETTE).commands().empty());
+    frame(at(pinOf(food_supply)));
+
+    EXPECT_EQ(session().document().flow().links.size(), links);
+    ASSERT_TRUE(session().notice().has_value());
+    EXPECT_EQ(session().notice()->text, hint);
+    EXPECT_EQ(session().linkHint(), std::nullopt);
+}
+
+TEST_F(OpenSession, KnowsTheCentreOfTheView)
+{
+    run(gfc::editor::command_id::RESET_ZOOM);
+
+    expectNear(session().viewCenter(), session().document().state().canvas.toCanvas(VIEW_SIZE * 0.5F));
+}
+
+TEST(Document, NamesFlowsAndKnowsWhichFilesAReloadAway)
+{
+    const std::vector<std::filesystem::path> sources{ "/data/flows", "/data/single.json" };
+
+    EXPECT_EQ(gfc::editor::displayName({}), "Untitled");
+    EXPECT_EQ(gfc::editor::displayName("/data/flows/a.json"), "a.json");
+    EXPECT_TRUE(gfc::editor::coveredBy("/data/flows/sub/a.json", sources));
+    EXPECT_TRUE(gfc::editor::coveredBy("/data/single.json", sources));
+    EXPECT_FALSE(gfc::editor::coveredBy("/data/other.json", sources));
+    EXPECT_FALSE(gfc::editor::coveredBy("/data/flows/../other.json", sources));
+}
+
+TEST(Document, AnswersWithoutAFlow)
+{
+    const Document document;
+
+    EXPECT_EQ(document.result("gen"), std::nullopt);
+    EXPECT_FALSE(document.canUndo());
+    EXPECT_FALSE(document.hasUnsavedChanges());
+    EXPECT_TRUE(document.problems().empty());
+}
+
+TEST_F(OpenSession, StartsANewFlowThatNeedsAFile)
+{
+    session().newFlow();
+    frame(at({}));
+
+    EXPECT_FALSE(session().document().hasFile());
+    EXPECT_EQ(session().document().activeIndex(), 1U);
+    EXPECT_TRUE(session().document().flow().nodes.empty());
+    EXPECT_FALSE(session().document().hasUnsavedChanges()); // nothing to lose yet
+    EXPECT_FALSE(session().takeSaveAsRequest());
+    session().autoArrange(); // nothing to arrange
+    EXPECT_FALSE(session().document().hasUnsavedChanges());
+
+    ASSERT_TRUE(session().placeNode("distributor.sub_32a", {}));
+    session().save();
+    EXPECT_TRUE(session().takeSaveAsRequest());
+    EXPECT_FALSE(session().takeSaveAsRequest()); // once per request
+
+    ASSERT_FALSE(session().requestQuit());
+    EXPECT_FALSE(session().answer(gfc::editor::Answer::SAVE)); // the new flow cannot be saved without a file
+    ASSERT_TRUE(session().notice().has_value());
+    EXPECT_EQ(session().notice()->severity, gfc::core::Severity::ERROR);
+    EXPECT_TRUE(session().notice()->text.contains("Save As"));
+}
+
+TEST_F(OpenSession, SavesAFlowUnderAnotherFile)
+{
+    session().newFlow();
+    ASSERT_TRUE(session().placeNode("distributor.sub_32a", {}));
+    const std::filesystem::path inside = copy.root() / "stage.json";
+    const std::filesystem::path outside = copy.root().parent_path() / std::format("{}_outside.json", copy.root().filename().string());
+
+    session().saveAs(copy.root() / "missing" / "stage.json");
+    ASSERT_TRUE(session().notice().has_value());
+    EXPECT_EQ(session().notice()->severity, gfc::core::Severity::ERROR);
+    EXPECT_FALSE(session().document().hasFile());
+
+    session().saveAs(inside);
+    EXPECT_EQ(session().notice()->severity, gfc::core::Severity::INFO);
+    EXPECT_EQ(session().document().path(), inside);
+    EXPECT_FALSE(session().document().dirty());
+    EXPECT_EQ(session().document().sources().size(), 1U); // reloading the folder reads it already
+
+    session().saveAs(outside);
+    EXPECT_EQ(session().document().sources().back(), outside); // reloading reads it as well
+    std::filesystem::remove(outside);
+}
+
+TEST_F(OpenSession, ListsTheErrorsOfNodesThatCannotBeEvaluated)
+{
+    const gfc::editor::PlaceNode broken{ .node = typedNode("broken", "consumer.three_phase", { { "cos_phi", "0" } }), .position = {} };
+    ASSERT_TRUE(session().apply(broken)); // its current divides by cos_phi
+    frame(at({}));
+
+    const auto of_new_node = [](const gfc::editor::Problem & problem)
+    {
+        return problem.node == "broken";
+    };
+    EXPECT_TRUE(std::ranges::any_of(session().document().problems(), of_new_node));
+}
+
+TEST_F(OpenSession, SelectsKnownNodesOnly)
+{
+    session().select("light");
+    EXPECT_EQ(session().document().state().selection, (gfc::editor::Selection{ "light" }));
+
+    session().select("missing");
+    EXPECT_EQ(session().document().state().selection, (gfc::editor::Selection{ "light" }));
+
+    Bench empty{ formats() };
+    empty.session().select("light"); // ignored without a flow
+    EXPECT_TRUE(empty.session().document().state().selection.empty());
+}
+
+TEST_F(OpenSession, WaitsForTheViewSizeBeforeFitting)
+{
+    run(gfc::editor::command_id::RESET_ZOOM);
+    run(gfc::editor::command_id::FIT_VIEW);
+
+    session().update(at({}), {}, fixedWidth); // no size yet
+    EXPECT_FLOAT_EQ(session().document().state().canvas.zoom(), 1.0F);
+
+    frame(at({}));
+    EXPECT_NE(session().document().state().canvas.zoom(), 1.0F);
+}
+
+TEST_F(OpenSession, ChecksADraggedLinkOnlyWhenItsPinsChange)
+{
+    ASSERT_TRUE(session().apply(balancingConsumer()));
+    frame(at({}));
+    const gfc::model::Link wanted = balancingLink();
+
+    dragLink(wanted.from, wanted.to);
+    frame(hold(pinOf(wanted.to) + Vec2{ .x = 1.0F, .y = 0.0F })); // still over the same pin
+
+    EXPECT_EQ(session().overlay().dragged_link->verdict, gfc::editor::LinkVerdict::FITS);
+}
+
+TEST_F(OpenSession, RefusesEveryKindOfEditWithAReason)
+{
+    const gfc::editor::ConnectPins wrong_link{ .link = balancingLink() }; // the kettle does not exist
+    const gfc::editor::RemoveNodes missing_node{ .ids = { "nope" } };
+    const gfc::editor::SetParameter wrong_value{ .node = "light", .values = { .name = "P_phase", .text = "lots" } };
+    const gfc::editor::PlaceNode duplicate{ .node = typedNode("gen", "supply.generator"), .position = {} };
+
+    EXPECT_FALSE(session().apply(wrong_link));
+    EXPECT_FALSE(session().apply(missing_node));
+    EXPECT_FALSE(session().apply(wrong_value));
+    EXPECT_FALSE(session().apply(duplicate));
+    EXPECT_FALSE(session().document().check(wrong_link).has_value());
+    EXPECT_FALSE(enabled(gfc::editor::command_id::UNDO));
+}
+
+TEST_F(OpenSession, OffersNoCommandWhileALinkIsDragged)
+{
+    frame(press(pinOf(pin("food", "outlets", 4))));
+    frame(hold(pinOf(pin("food", "outlets", 4)) + Vec2{ .x = 50.0F, .y = 50.0F }));
+    session().focus("light");
+
+    for (const auto & command : editorCommands().commands())
+    {
+        EXPECT_FALSE(command.enabled(bench)) << command.info().label;
+    }
+}
+
+TEST(EditorCommands, RefuseWhatTheRegistryRefuses)
+{
+    gfc::ui::CommandRegistry<Bench> registry = editorCommands();
+    const CommandId undo{ std::string{ gfc::editor::command_id::UNDO } };
+    const CommandId unknown{ "nope" };
+    const gfc::ui::Command<Bench> copy = *registry.find(undo);
+    Bench bench{ formats() };
+
+    gfc::ui::CommandInfo other = copy.info();
+    other.id = CommandId{ "edit.other" };
+    const gfc::ui::Command<Bench> same_keys{ other, copy }; // the shortcut of Undo
+
+    EXPECT_FALSE(registry.add(copy).has_value());
+    EXPECT_FALSE(registry.add(same_keys).has_value());
+    EXPECT_FALSE(registry.bind(unknown, std::nullopt).has_value());
+    EXPECT_FALSE(registry.bind(CommandId{ std::string{ gfc::editor::command_id::REDO } }, gfc::editor::ctrl(gfc::ui::Key::Z)).has_value());
+    EXPECT_EQ(registry.shortcut(unknown), std::nullopt);
+    EXPECT_FALSE(registry.run(unknown, bench));
+    EXPECT_FALSE(registry.run(undo, bench));
+    EXPECT_TRUE(registry.sections("Help").empty());
+    EXPECT_EQ(registry.sections(gfc::editor::menu::EDIT).size(), 2U); // history, selection
+}
+
+TEST(EditorCommands, NeedAFlow)
+{
+    const Bench bench{ formats() };
+
+    for (const gfc::ui::Command<Bench> & command : editorCommands().commands())
+    {
+        EXPECT_FALSE(command.enabled(bench)) << command.info().id.get();
+    }
 }
 
 } // namespace

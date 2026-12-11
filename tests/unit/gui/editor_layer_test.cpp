@@ -1,12 +1,17 @@
+#include "contract_violation.hpp"
+
 #include <gtest/gtest.h>
 #include <imgui.h>
+#include <imgui_internal.h> // FindWindowByName: which panels are drawn
 
 import std;
 import gfc.core;
 import gfc.data;
 import gfc.editor;
 import gfc.gui.app;
+import gfc.gui.settings;
 import gfc.io.json;
+import gfc.model;
 import gfc.ui;
 
 namespace {
@@ -46,6 +51,7 @@ public:
         io.DisplaySize = DISPLAY_SIZE;
         io.DeltaTime = FRAME_STEP;
         io.IniFilename = nullptr;
+        io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard; // as in the application
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures; // font textures are requested, never uploaded
     }
 
@@ -267,6 +273,8 @@ TEST(EditorLayer, DrawsWindowButtonsThatControlTheWindow)
     click(layer, context, { DISPLAY_SIZE.x * 0.6F, half }); // the empty caption moves the window
     EXPECT_EQ(windowActions(context),
               std::vector<gfc::ui::WindowRequest>{ gfc::ui::BeginWindowDrag{ .region = gfc::ui::ChromeRegion::CAPTION } });
+    click(layer, context, { DISPLAY_SIZE.x * 0.6F, half }); // the second click of a double click maximises
+    EXPECT_EQ(windowActions(context), std::vector<gfc::ui::WindowRequest>{ gfc::ui::ToggleMaximizeWindow{} });
 
     click(layer, context, { DISPLAY_SIZE.x - half, half });
     EXPECT_TRUE(context.closeRequested());
@@ -292,15 +300,27 @@ TEST(EditorLayer, OpensAPathTypedIntoTheOpenDialog)
     EditorLayer layer{ formats(), {}, CAPTION_HEIGHT };
     HeadlessImGui::frame(layer, context);
 
-    click(layer, context, { 20.0F, CAPTION_HEIGHT * 0.5F });  // the File menu
-    click(layer, context, { 40.0F, CAPTION_HEIGHT + 15.0F }); // its first item, "Open..."
-    HeadlessImGui::frame(layer, context);                     // the dialog appears and focuses its field
+    pressKey(layer, context, ImGuiKey_O, true); // File > Open...
+    HeadlessImGui::frame(layer, context);       // the dialog appears and focuses its field
     ImGui::GetIO().AddInputCharactersUTF8(example().string().c_str());
     HeadlessImGui::frame(layer, context);
     pressKey(layer, context, ImGuiKey_Enter, false);
 
     EXPECT_TRUE(layer.session().document().hasFlow());
     EXPECT_FALSE(ImGui::GetIO().WantTextInput); // the dialog closed
+    EXPECT_EQ(layer.workbench().recent().front(), example());
+}
+
+TEST(EditorLayer, OpensTheFileMenu)
+{
+    const HeadlessImGui imgui;
+    AppContext context = customChromeContext();
+    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT };
+    HeadlessImGui::frame(layer, context);
+
+    click(layer, context, { 20.0F, CAPTION_HEIGHT * 0.5F }); // the File menu
+
+    EXPECT_TRUE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel));
 }
 
 /// @brief Tells whether a modal dialog is open.
@@ -363,28 +383,786 @@ TEST(EditorLayer, AsksBeforeQuittingOrOpeningWithUnsavedChanges)
     EXPECT_TRUE(std::holds_alternative<gfc::editor::OpenPaths>(*layer.session().pending()));
 }
 
-TEST(PanelLayout, CoversTheWorkAreaWithoutOverlap)
+/// @brief Tells whether a panel's window was drawn in the last frame.
+/// @param[in] info  the panel.
+/// @return true if its window is active.
+[[nodiscard]] bool panelDrawn(const gfc::gui::PanelInfo & info)
+{
+    const ImGuiWindow * window = ImGui::FindWindowByName(gfc::gui::windowName(info).c_str());
+    return window != nullptr && window->Active;
+}
+
+/// @brief Runs a few frames, so that docking and fitting settle.
+/// @param[in,out] layer    the editor layer.
+/// @param[in,out] context  the application services.
+void settle(EditorLayer & layer, AppContext & context)
+{
+    constexpr int FRAMES = 3;
+    for (int frame = 0; frame < FRAMES; ++frame)
+    {
+        HeadlessImGui::frame(layer, context);
+    }
+}
+
+/// A fresh temporary folder named after the running test, removed at the end of the test.
+class TemporaryFolder
+{
+public:
+    /// @brief Creates the folder (empty).
+    TemporaryFolder() :
+        _path(std::filesystem::temp_directory_path()
+              / std::format("gfc_gui_test_{}", ::testing::UnitTest::GetInstance()->current_test_info()->name()))
+    {
+        std::filesystem::remove_all(_path);
+        std::filesystem::create_directories(_path);
+    }
+
+    TemporaryFolder(const TemporaryFolder &) = delete ("owns the folder");
+    TemporaryFolder(TemporaryFolder &&) = delete ("owns the folder");
+    TemporaryFolder & operator=(const TemporaryFolder &) = delete ("owns the folder");
+    TemporaryFolder & operator=(TemporaryFolder &&) = delete ("owns the folder");
+
+    /// @brief Removes the folder.
+    ~TemporaryFolder()
+    {
+        std::error_code ignored;
+        std::filesystem::remove_all(_path, ignored);
+    }
+
+    /// @brief The folder.
+    /// @return its path.
+    [[nodiscard]] const std::filesystem::path & path() const noexcept
+    {
+        return _path;
+    }
+
+private:
+    std::filesystem::path _path; ///< The folder.
+};
+
+TEST(EditorLayer, DocksTheShownPanelsAndTogglesThem)
+{
+    const HeadlessImGui imgui;
+    AppContext context = customChromeContext();
+    EditorLayer layer{ formats(), { example() }, CAPTION_HEIGHT };
+    layer.onAttach(context);
+    settle(layer, context);
+    gfc::gui::Workbench & bench = layer.workbench();
+
+    for (const gfc::gui::PanelInfo & info : bench.panels())
+    {
+        EXPECT_EQ(panelDrawn(info), info.start == gfc::gui::PanelStart::SHOWN) << info.id;
+    }
+    const ImGuiWindow * canvas = ImGui::FindWindowByName(gfc::gui::windowName(gfc::gui::CanvasPanel::info()).c_str());
+    ASSERT_NE(canvas, nullptr);
+    EXPECT_NE(canvas->DockId, 0U); // docked into the dockspace
+
+    EXPECT_TRUE(bench.run("view.panel.problems"));
+    EXPECT_TRUE(bench.run("view.panel.shortcuts"));
+    settle(layer, context);
+    EXPECT_FALSE(panelDrawn(gfc::gui::ProblemsPanel::info()));
+    EXPECT_TRUE(panelDrawn(gfc::gui::ShortcutsPanel::info()));
+
+    EXPECT_TRUE(bench.run(gfc::gui::app_command_id::RESET_LAYOUT));
+    settle(layer, context);
+    EXPECT_TRUE(panelDrawn(gfc::gui::ProblemsPanel::info()));
+    EXPECT_FALSE(panelDrawn(gfc::gui::ShortcutsPanel::info()));
+}
+
+TEST(EditorLayer, InspectsTheSelectedNode)
+{
+    const HeadlessImGui imgui;
+    AppContext context = customChromeContext();
+    EditorLayer layer{ formats(), { example() }, CAPTION_HEIGHT };
+    layer.onAttach(context);
+    settle(layer, context);
+    gfc::gui::Workbench & bench = layer.workbench();
+
+    for (const std::string_view node : { "food", "stand_b", "gen" })
+    {
+        bench.session().focus(node);
+        settle(layer, context);
+        EXPECT_TRUE(panelDrawn(gfc::gui::InspectorPanel::info())) << node;
+    }
+    bench.run(gfc::editor::command_id::SELECT_ALL);
+    settle(layer, context);
+    EXPECT_TRUE(panelDrawn(gfc::gui::InspectorPanel::info()));
+}
+
+TEST(EditorLayer, OpensTheCanvasContextMenuOnARightClick)
+{
+    const HeadlessImGui imgui;
+    AppContext context = customChromeContext();
+    EditorLayer layer{ formats(), { example() }, CAPTION_HEIGHT };
+    layer.onAttach(context);
+    settle(layer, context);
+    const ImGuiWindow * canvas = ImGui::FindWindowByName(gfc::gui::windowName(gfc::gui::CanvasPanel::info()).c_str());
+    ASSERT_NE(canvas, nullptr);
+    // A point near the bottom-left corner of the view: fitting leaves a free margin around the flow.
+    const ImVec2 corner{ canvas->Pos.x + 10.0F, canvas->Pos.y + canvas->Size.y - 10.0F };
+
+    ImGui::GetIO().AddMousePosEvent(corner.x, corner.y);
+    HeadlessImGui::frame(layer, context);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+    HeadlessImGui::frame(layer, context);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+    settle(layer, context);
+
+    EXPECT_TRUE(dialogOpen());
+    pressKey(layer, context, ImGuiKey_Escape, false);
+    EXPECT_FALSE(dialogOpen());
+}
+
+/// @brief Right-clicks at a point of the editor view.
+/// @param[in,out] layer    the editor layer.
+/// @param[in,out] context  the application services.
+/// @param[in]     point    the point in view coordinates (relative to the view's top-left corner).
+void rightClickCanvas(EditorLayer & layer, AppContext & context, gfc::ui::Vec2 point)
+{
+    const ImGuiWindow * canvas = ImGui::FindWindowByName(gfc::gui::windowName(gfc::gui::CanvasPanel::info()).c_str());
+    ASSERT_NE(canvas, nullptr);
+    const ImVec2 origin = canvas->DC.CursorStartPos;
+    ImGui::GetIO().AddMousePosEvent(origin.x + point.x, origin.y + point.y);
+    HeadlessImGui::frame(layer, context);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+    HeadlessImGui::frame(layer, context);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+    settle(layer, context);
+}
+
+/// @brief Presses keys one after the other, each for one frame.
+/// @param[in,out] layer    the editor layer.
+/// @param[in,out] context  the application services.
+/// @param[in]     keys     the keys.
+void pressKeys(EditorLayer & layer, AppContext & context, std::initializer_list<ImGuiKey> keys)
+{
+    for (const ImGuiKey key : keys)
+    {
+        pressKey(layer, context, key, false);
+    }
+}
+
+/// @brief Gives a panel the keyboard focus, as a click on it would.
+/// @param[in,out] layer    the editor layer.
+/// @param[in,out] context  the application services.
+/// @param[in]     info     the panel.
+void focusPanel(EditorLayer & layer, AppContext & context, const gfc::gui::PanelInfo & info)
+{
+    ImGui::NewFrame();
+    ImGui::SetWindowFocus(gfc::gui::windowName(info).c_str());
+    layer.onUi(context);
+    ImGui::Render();
+    settle(layer, context);
+}
+
+/// @brief The view position of a point of the flow.
+/// @param[in] layer  the editor layer.
+/// @param[in] point  the point in canvas coordinates.
+/// @return the point in view coordinates.
+[[nodiscard]] gfc::ui::Vec2 inView(const EditorLayer & layer, gfc::ui::Vec2 point)
+{
+    return layer.session().document().state().canvas.toView(point);
+}
+
+/// @brief The middle of a link that no node covers.
+/// @param[in] layer  the editor layer.
+/// @return the input pin of the link and its middle in canvas coordinates.
+[[nodiscard]] std::pair<gfc::model::PinRef, gfc::ui::Vec2> freeLinkMiddle(const EditorLayer & layer)
+{
+    const gfc::editor::Scene scene = layer.session().document().scene();
+    for (const gfc::model::Link & link : layer.session().document().flow().links)
+    {
+        // The links are symmetric cubic curves, so their middle is the middle of their ends.
+        const gfc::ui::Vec2 middle = (*scene.pinCenter(link.from) + *scene.pinCenter(link.to)) * 0.5F;
+        const auto covers = [&](std::size_t index)
+        {
+            return scene.rect(index).contains(middle);
+        };
+        if (std::ranges::none_of(std::views::iota(std::size_t{ 0 }, scene.views.size()), covers))
+        {
+            return { link.to, middle };
+        }
+    }
+    ADD_FAILURE() << "every link is covered by a node";
+    return {};
+}
+
+/// @brief Moves the mouse to a point of the editor view and presses or releases the left button.
+/// @param[in,out] layer    the editor layer.
+/// @param[in,out] context  the application services.
+/// @param[in]     point    the point in view coordinates.
+/// @param[in]     down     whether the button is held.
+void leftButtonAt(EditorLayer & layer, AppContext & context, gfc::ui::Vec2 point, bool down)
+{
+    const ImGuiWindow * canvas = ImGui::FindWindowByName(gfc::gui::windowName(gfc::gui::CanvasPanel::info()).c_str());
+    ASSERT_NE(canvas, nullptr);
+    const ImVec2 origin = canvas->DC.CursorStartPos;
+    ImGui::GetIO().AddMousePosEvent(origin.x + point.x, origin.y + point.y);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+    HeadlessImGui::frame(layer, context);
+}
+
+/// @brief Opens the Open (Ctrl+O) or Save as (Ctrl+Shift+S) dialog and waits until its path field takes the keys.
+/// @param[in,out] layer    the editor layer.
+/// @param[in,out] context  the application services.
+/// @param[in]     save_as  whether to open the Save as dialog.
+void openPathDialog(EditorLayer & layer, AppContext & context, bool save_as)
+{
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, save_as);
+    pressKey(layer, context, save_as ? ImGuiKey_S : ImGuiKey_O, true);
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+    HeadlessImGui::frame(layer, context); // the field is focused one frame after the dialog appears
+}
+
+/// A layer on a copy of the example in a temporary folder, attached and settled, so tests can save.
+class ExampleLayer : public ::testing::Test
+{
+protected:
+    HeadlessImGui imgui;
+    TemporaryFolder folder;
+    AppContext context = customChromeContext();
+    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT };
+
+    /// @brief Copies the example and opens the copy.
+    void SetUp() override
+    {
+        std::filesystem::copy(example(), folder.path(), std::filesystem::copy_options::recursive);
+        const std::array paths{ folder.path() };
+        layer.onAttach(context);
+        layer.workbench().open(paths);
+        settle(layer, context);
+    }
+
+    /// @brief The workbench.
+    /// @return the layer's workbench.
+    [[nodiscard]] gfc::gui::Workbench & bench()
+    {
+        return layer.workbench();
+    }
+
+    /// @brief The active flow.
+    /// @return the flow.
+    [[nodiscard]] const gfc::model::Flow & flow() const
+    {
+        return layer.session().document().flow();
+    }
+};
+
+TEST_F(ExampleLayer, FitsTheFlowIntoTheDockedCanvas)
+{
+    const ImGuiWindow * canvas = ImGui::FindWindowByName(gfc::gui::windowName(gfc::gui::CanvasPanel::info()).c_str());
+    ASSERT_NE(canvas, nullptr);
+    const gfc::ui::Rect view = gfc::ui::Rect::fromSize({}, { .x = canvas->ContentSize.x, .y = canvas->ContentSize.y });
+    const gfc::editor::Scene scene = layer.session().document().scene();
+
+    for (std::size_t index = 0; index < scene.views.size(); ++index)
+    {
+        const gfc::ui::Rect rect = scene.rect(index);
+        EXPECT_TRUE(view.contains(inView(layer, rect.min)) && view.contains(inView(layer, rect.max))) << scene.views[index].id;
+    }
+}
+
+TEST_F(ExampleLayer, PlacesANodeFromTheContextMenu)
+{
+    const gfc::ui::Vec2 click{ .x = 10.0F, .y = 300.0F };
+
+    rightClickCanvas(layer, context, click);
+    ASSERT_TRUE(dialogOpen());
+    pressKeys(layer, context, { ImGuiKey_RightArrow, ImGuiKey_RightArrow, ImGuiKey_Enter }); // Add node > consumer > first
+
+    ASSERT_TRUE(flow().findNode("three_phase_1").has_value());
+    const gfc::ui::Vec2 placed = layer.session().document().state().positions.at("three_phase_1");
+    EXPECT_NEAR(inView(layer, placed).x, click.x, 1.0F);
+    EXPECT_NEAR(inView(layer, placed).y, click.y, 1.0F);
+}
+
+TEST_F(ExampleLayer, RemovesALinkFromTheContextMenu)
+{
+    const auto [into, middle] = freeLinkMiddle(layer);
+    const std::size_t links = flow().links.size();
+
+    rightClickCanvas(layer, context, inView(layer, middle));
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_UpArrow, ImGuiKey_Enter }); // Remove link
+
+    EXPECT_EQ(flow().links.size(), links - 1);
+    EXPECT_FALSE(std::ranges::contains(flow().links, into, &gfc::model::Link::to));
+}
+
+TEST_F(ExampleLayer, DeletesTheClickedNodeFromTheContextMenu)
+{
+    const gfc::editor::Scene scene = layer.session().document().scene();
+    const gfc::ui::Vec2 centre = scene.rect(*scene.find("light")).center();
+
+    rightClickCanvas(layer, context, inView(layer, centre));
+    EXPECT_EQ(layer.session().document().state().selection, (gfc::editor::Selection{ "light" }));
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_UpArrow, ImGuiKey_Enter }); // Remove link
+
+    EXPECT_FALSE(flow().findNode("light").has_value());
+}
+
+TEST_F(ExampleLayer, SelectsTheNodesInADraggedBox)
+{
+    const gfc::editor::Scene scene = layer.session().document().scene();
+    const gfc::ui::Rect light = scene.rect(*scene.find("light"));
+    const gfc::ui::Vec2 margin{ .x = 4.0F, .y = 4.0F };
+
+    leftButtonAt(layer, context, inView(layer, light.min - margin), true);
+    leftButtonAt(layer, context, inView(layer, light.center()), true);
+    leftButtonAt(layer, context, inView(layer, light.max + margin), true); // the box is drawn while dragging
+    leftButtonAt(layer, context, inView(layer, light.max + margin), false);
+
+    EXPECT_EQ(layer.session().document().state().selection, (gfc::editor::Selection{ "light" }));
+}
+
+TEST_F(ExampleLayer, OpensADoubleClickedNodeInTheInspector)
+{
+    bench().setPanelVisible("inspector", false);
+    settle(layer, context);
+    const gfc::editor::Scene scene = layer.session().document().scene();
+    const gfc::ui::Vec2 light = inView(layer, scene.rect(*scene.find("light")).center());
+
+    leftButtonAt(layer, context, light, true);
+    leftButtonAt(layer, context, light, false);
+    leftButtonAt(layer, context, light, true);
+    leftButtonAt(layer, context, light, false);
+    settle(layer, context);
+
+    EXPECT_EQ(layer.session().document().state().selection, (gfc::editor::Selection{ "light" }));
+    EXPECT_TRUE(bench().panelVisible("inspector"));
+    EXPECT_TRUE(panelDrawn(gfc::gui::InspectorPanel::info()));
+    ASSERT_NE(GImGui->NavWindow, nullptr);
+    EXPECT_EQ(std::string_view{ GImGui->NavWindow->Name }, gfc::gui::windowName(gfc::gui::InspectorPanel::info()));
+}
+
+TEST_F(ExampleLayer, ActsOnTheWholeSelectionWhenASelectedNodeIsRightClicked)
+{
+    bench().session().selectAll();
+    settle(layer, context);
+    const gfc::editor::Scene scene = layer.session().document().scene();
+
+    rightClickCanvas(layer, context, inView(layer, scene.rect(*scene.find("light")).center()));
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_UpArrow, ImGuiKey_Enter }); // Delete
+
+    EXPECT_TRUE(flow().nodes.empty());
+}
+
+TEST_F(ExampleLayer, TellsWhyADraggedLinkIsRefused)
+{
+    const gfc::editor::Scene scene = layer.session().document().scene();
+    const gfc::model::PinRef free_outlet{ .node = "food", .pin = "outlets", .index = 4 };
+    const gfc::model::PinRef generator{ .node = "gen", .pin = "outlets", .index = 1 };
+    const std::size_t links = flow().links.size();
+
+    leftButtonAt(layer, context, inView(layer, *scene.pinCenter(free_outlet)), true);
+    leftButtonAt(layer, context, inView(layer, *scene.pinCenter(generator)), true);
+    HeadlessImGui::frame(layer, context);
+    EXPECT_TRUE(layer.session().linkHint().has_value());
+    leftButtonAt(layer, context, inView(layer, *scene.pinCenter(generator)), false);
+
+    EXPECT_EQ(flow().links.size(), links);
+    ASSERT_TRUE(layer.session().notice().has_value());
+    EXPECT_EQ(layer.session().notice()->severity, gfc::core::Severity::WARNING);
+}
+
+TEST_F(ExampleLayer, OpensRecentFilesAndEveryMenu)
+{
+    click(layer, context, { 20.0F, CAPTION_HEIGHT * 0.5F });                          // File
+    pressKeys(layer, context, { ImGuiKey_End, ImGuiKey_RightArrow, ImGuiKey_Enter }); // Open recent > first
+    EXPECT_EQ(layer.session().document().sources().front(), folder.path());
+
+    click(layer, context, { 20.0F, CAPTION_HEIGHT * 0.5F });
+    pressKeys(layer, context, { ImGuiKey_RightArrow, ImGuiKey_RightArrow, ImGuiKey_Escape }); // Edit, View
+    EXPECT_FALSE(dialogOpen());
+}
+
+TEST_F(ExampleLayer, ChangesShortcutsInTheShortcutsPanel)
+{
+    bench().setPanelVisible("library", false); // the shortcuts panel shares its place
+    bench().setPanelVisible("shortcuts", true);
+    settle(layer, context);
+    const gfc::ui::CommandId new_flow{ std::string{ gfc::gui::app_command_id::NEW_FLOW } };
+
+    focusPanel(layer, context, gfc::gui::ShortcutsPanel::info());
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_Enter }); // from "Reset all" to the shortcut of "New flow"
+    EXPECT_EQ(bench().capturing(), new_flow);
+    pressKeys(layer, context, { ImGuiKey_F2 });
+    EXPECT_EQ(bench().commands().shortcut(new_flow), (gfc::ui::Shortcut{ .key = gfc::ui::Key::F2, .modifiers = {} }));
+
+    pressKeys(layer, context, { ImGuiKey_RightArrow, ImGuiKey_Enter }); // Clear
+    EXPECT_EQ(bench().commands().shortcut(new_flow), std::nullopt);
+
+    pressKeys(layer, context, { ImGuiKey_UpArrow, ImGuiKey_Enter }); // Reset all
+    EXPECT_EQ(bench().commands().shortcut(new_flow), gfc::editor::ctrl(gfc::ui::Key::N));
+}
+
+TEST_F(ExampleLayer, EditsParametersInTheInspector)
+{
+    bench().session().focus("light");
+    settle(layer, context);
+
+    focusPanel(layer, context, gfc::gui::InspectorPanel::info());
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_Enter }); // into the field of P_phase
+    ImGui::GetIO().AddInputCharactersUTF8("4 kW");
+    HeadlessImGui::frame(layer, context);
+    pressKeys(layer, context, { ImGuiKey_Enter });
+    EXPECT_EQ(flow().findNode("light")->parameters.at("P_phase").text, "4 kW");
+
+    pressKeys(layer, context, { ImGuiKey_Enter });
+    ImGui::GetIO().AddInputCharactersUTF8("lots");
+    HeadlessImGui::frame(layer, context);
+    pressKeys(layer, context, { ImGuiKey_Enter });
+    EXPECT_EQ(flow().findNode("light")->parameters.at("P_phase").text, "4 kW"); // refused
+    ASSERT_TRUE(layer.session().notice().has_value());
+    EXPECT_EQ(layer.session().notice()->severity, gfc::core::Severity::WARNING);
+}
+
+TEST_F(ExampleLayer, CommitsAParameterWhenItsFieldIsLeft)
+{
+    bench().session().focus("light");
+    settle(layer, context);
+
+    focusPanel(layer, context, gfc::gui::InspectorPanel::info());
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_Enter }); // into the field of P_phase
+    ImGui::GetIO().AddInputCharactersUTF8("3 kW");
+    HeadlessImGui::frame(layer, context);
+    pressKeys(layer, context, { ImGuiKey_Tab }); // on to the next field
+    EXPECT_EQ(flow().findNode("light")->parameters.at("P_phase").text, "3 kW");
+
+    const gfc::model::Flow before = flow();
+    pressKeys(layer, context, { ImGuiKey_Enter, ImGuiKey_Enter }); // into the field and out unchanged
+    EXPECT_EQ(flow(), before);
+}
+
+TEST_F(ExampleLayer, RunsNoShortcutWhileAMenuIsOpen)
+{
+    const std::size_t flows = layer.session().document().workspace().flows.size();
+    click(layer, context, { 20.0F, CAPTION_HEIGHT * 0.5F }); // File
+    pressKey(layer, context, ImGuiKey_N, true);              // New flow
+
+    EXPECT_EQ(layer.session().document().workspace().flows.size(), flows);
+    pressKeys(layer, context, { ImGuiKey_Escape });
+}
+
+TEST_F(ExampleLayer, PlacesNodesFromTheLibrary)
+{
+    const std::size_t nodes = flow().nodes.size();
+
+    focusPanel(layer, context, gfc::gui::LibraryPanel::info());
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_DownArrow, ImGuiKey_DownArrow, ImGuiKey_Enter }); // first type
+    EXPECT_EQ(flow().nodes.size(), nodes + 1);
+
+    pressKeys(layer, context, { ImGuiKey_UpArrow, ImGuiKey_UpArrow, ImGuiKey_UpArrow, ImGuiKey_Enter }); // the filter
+    ImGui::GetIO().AddInputCharactersUTF8("no such type");
+    settle(layer, context);
+    EXPECT_TRUE(panelDrawn(gfc::gui::LibraryPanel::info()));
+}
+
+TEST_F(ExampleLayer, SavesUnderAnotherNameAndCancelsDialogs)
+{
+    openPathDialog(layer, context, false);
+    pressKeys(layer, context, { ImGuiKey_Escape }); // cancel
+    EXPECT_FALSE(dialogOpen());
+    openPathDialog(layer, context, false);
+    pressKeys(layer, context, { ImGuiKey_Enter }); // nothing entered: nothing opened
+    EXPECT_EQ(layer.session().document().sources().front(), folder.path());
+
+    pressKey(layer, context, ImGuiKey_S, true); // nothing changed: Save is disabled
+    EXPECT_FALSE(dialogOpen());
+    openPathDialog(layer, context, true); // starts from the flow's file
+    pressKeys(layer, context, { ImGuiKey_End });
+    ImGui::GetIO().AddInputCharactersUTF8(".copy.json");
+    HeadlessImGui::frame(layer, context);
+    pressKeys(layer, context, { ImGuiKey_Enter });
+
+    EXPECT_EQ(layer.session().document().path(), folder.path() / "festival.json.copy.json");
+    EXPECT_TRUE(std::filesystem::exists(folder.path() / "festival.json.copy.json"));
+}
+
+TEST_F(ExampleLayer, SavesOrDiscardsBeforeQuitting)
+{
+    ASSERT_TRUE(bench().session().placeNode("consumer.three_phase", {}));
+    EXPECT_TRUE(layer.onEvent(gfc::ui::WindowCloseRequested{}, context));
+    settle(layer, context);
+    pressKeys(layer, context, { ImGuiKey_RightArrow, ImGuiKey_LeftArrow, ImGuiKey_Enter }); // Save
+    EXPECT_TRUE(context.closeRequested());
+    EXPECT_FALSE(layer.session().document().hasUnsavedChanges());
+}
+
+TEST_F(ExampleLayer, KeepsWorkingWhenQuittingIsCancelled)
+{
+    ASSERT_TRUE(bench().session().placeNode("consumer.three_phase", {}));
+    EXPECT_TRUE(layer.onEvent(gfc::ui::WindowCloseRequested{}, context));
+    settle(layer, context);
+    pressKeys(layer, context, { ImGuiKey_RightArrow, ImGuiKey_RightArrow, ImGuiKey_Enter }); // Cancel
+
+    EXPECT_FALSE(context.closeRequested());
+    EXPECT_FALSE(dialogOpen());
+    EXPECT_TRUE(layer.session().document().hasUnsavedChanges());
+}
+
+TEST_F(ExampleLayer, HidesAPanelClosedWithItsTabButton)
+{
+    const ImGuiWindow * problems = ImGui::FindWindowByName(gfc::gui::windowName(gfc::gui::ProblemsPanel::info()).c_str());
+    ASSERT_NE(problems, nullptr);
+    ASSERT_NE(problems->DockNode, nullptr);
+    ImGuiTabBar * tabs = problems->DockNode->TabBar;
+    ASSERT_NE(tabs, nullptr);
+    const ImGuiTabItem * tab = ImGui::TabBarFindTabByID(tabs, problems->TabId);
+    ASSERT_NE(tab, nullptr);
+    // The close button sits at the right end of the tab of the shown window.
+    const float button_x = tabs->BarRect.Min.x + tab->Offset + tab->Width - GImGui->Style.FramePadding.x - (GImGui->FontSize * 0.5F);
+
+    click(layer, context, { button_x, tabs->BarRect.GetCenter().y });
+    settle(layer, context);
+
+    EXPECT_FALSE(bench().panelVisible(gfc::gui::ProblemsPanel::info().id));
+    EXPECT_FALSE(panelDrawn(gfc::gui::ProblemsPanel::info()));
+}
+
+TEST_F(ExampleLayer, DiscardsBeforeOpening)
+{
+    ASSERT_TRUE(bench().session().placeNode("consumer.three_phase", {}));
+    const std::array paths{ folder.path() };
+    bench().open(paths);
+    settle(layer, context);
+    pressKeys(layer, context, { ImGuiKey_RightArrow, ImGuiKey_Enter }); // Discard
+
+    EXPECT_FALSE(layer.session().document().hasUnsavedChanges());
+    EXPECT_FALSE(flow().findNode("three_phase_1").has_value());
+}
+
+TEST_F(ExampleLayer, DragsANodeTypeFromTheLibraryOntoTheCanvas)
+{
+    const std::size_t nodes = flow().nodes.size();
+    focusPanel(layer, context, gfc::gui::LibraryPanel::info());
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_DownArrow, ImGuiKey_DownArrow }); // the first type
+    const ImRect item = ImGui::WindowRectRelToAbs(GImGui->NavWindow, GImGui->NavWindow->NavRectRel[0]);
+    const ImGuiWindow * canvas = ImGui::FindWindowByName(gfc::gui::windowName(gfc::gui::CanvasPanel::info()).c_str());
+    ASSERT_NE(canvas, nullptr);
+    const ImVec2 target = canvas->Rect().GetCenter();
+
+    ImGui::GetIO().AddMousePosEvent(item.GetCenter().x, item.GetCenter().y);
+    HeadlessImGui::frame(layer, context);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    HeadlessImGui::frame(layer, context);
+    for (const float share : { 0.25F, 0.5F, 1.0F }) // a drag moves in steps
+    {
+        ImGui::GetIO().AddMousePosEvent(item.GetCenter().x + ((target.x - item.GetCenter().x) * share),
+                                        item.GetCenter().y + ((target.y - item.GetCenter().y) * share));
+        HeadlessImGui::frame(layer, context);
+    }
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    settle(layer, context);
+
+    ASSERT_EQ(flow().nodes.size(), nodes + 1);
+    const gfc::ui::Vec2 placed = inView(layer, layer.session().document().state().positions.at(flow().nodes.back().id));
+    EXPECT_NEAR(canvas->DC.CursorStartPos.x + placed.x, target.x, 1.0F);
+    EXPECT_NEAR(canvas->DC.CursorStartPos.y + placed.y, target.y, 1.0F);
+}
+
+TEST_F(ExampleLayer, SwitchesFlowsInTheFlowsPanel)
+{
+    ASSERT_TRUE(bench().run(gfc::gui::app_command_id::NEW_FLOW));
+    settle(layer, context);
+    ASSERT_FALSE(layer.session().document().hasFile());
+
+    focusPanel(layer, context, gfc::gui::FlowsPanel::info());
+    pressKeys(layer, context, { ImGuiKey_UpArrow, ImGuiKey_Enter }); // the first flow
+
+    EXPECT_EQ(layer.session().document().path(), folder.path() / "festival.json");
+}
+
+TEST_F(ExampleLayer, FocusesTheNodeOfAProblem)
+{
+    ASSERT_TRUE(bench().session().placeNode("consumer.three_phase", {}));
+    gfc::gui::ParameterFields fields;
+    fields.follow("three_phase_1");
+    fields.text("cos_phi", "") = "0"; // its current divides by cos_phi
+    ASSERT_TRUE(fields.commit(bench().session(), "cos_phi"));
+    bench().session().clearSelection();
+    settle(layer, context);
+    ASSERT_FALSE(layer.session().document().problems().empty());
+
+    focusPanel(layer, context, gfc::gui::ProblemsPanel::info());
+    pressKeys(layer, context, { ImGuiKey_UpArrow, ImGuiKey_Enter }); // the first problem
+
+    EXPECT_EQ(layer.session().document().state().selection, (gfc::editor::Selection{ "three_phase_1" }));
+}
+
+TEST_F(ExampleLayer, ShowsWhyAShortcutIsTaken)
+{
+    bench().setPanelVisible("shortcuts", true);
+    const gfc::ui::CommandId new_flow{ std::string{ gfc::gui::app_command_id::NEW_FLOW } };
+    bench().startCapture(new_flow);
+    settle(layer, context);
+
+    pressKey(layer, context, ImGuiKey_O, true); // the shortcut of Open
+    settle(layer, context);
+
+    EXPECT_FALSE(bench().captureError().empty()); // shown in the panel until the next capture
+    EXPECT_EQ(bench().capturing(), std::nullopt);
+    EXPECT_EQ(bench().commands().shortcut(new_flow), gfc::editor::ctrl(gfc::ui::Key::N));
+}
+
+TEST(EditorLayer, ReportsSettingsThatCannotBeApplied)
+{
+    const HeadlessImGui imgui;
+    AppContext context = customChromeContext();
+    gfc::gui::Settings settings;
+    settings.shortcuts.insert_or_assign(std::string{ gfc::gui::app_command_id::NEW_FLOW }, gfc::editor::ctrl(gfc::ui::Key::O));
+    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT, { .settings = settings, .file = std::nullopt } };
+
+    layer.onAttach(context);
+    settle(layer, context);
+
+    EXPECT_EQ(layer.workbench().settingsWarnings().size(), 1U);
+    layer.onDetach(); // writes nothing without a file
+}
+
+TEST(EditorLayer, ShowsTheRestoreButtonOfAMaximizedWindow)
+{
+    const HeadlessImGui imgui;
+    AppContext context{ WindowState{ .custom_title_bar = true, .maximized = true }, ThemeKind::DARK };
+    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT };
+
+    settle(layer, context);
+
+    EXPECT_FALSE(context.closeRequested());
+}
+
+TEST(EditorLayer, RecordsANewShortcut)
+{
+    const HeadlessImGui imgui;
+    AppContext context = customChromeContext();
+    EditorLayer layer{ formats(), { example() }, CAPTION_HEIGHT };
+    layer.onAttach(context);
+    gfc::gui::Workbench & bench = layer.workbench();
+    bench.setPanelVisible("shortcuts", true); // drawn behind the node library, as a tab
+    settle(layer, context);
+    const gfc::ui::CommandId select_all{ std::string{ gfc::editor::command_id::SELECT_ALL } };
+    const gfc::ui::Shortcut f2{ .key = gfc::ui::Key::F2, .modifiers = {} };
+
+    bench.startCapture(select_all);
+    pressKey(layer, context, ImGuiKey_F2, false);
+    EXPECT_EQ(bench.commands().shortcut(select_all), f2);
+    EXPECT_EQ(bench.capturing(), std::nullopt);
+    EXPECT_TRUE(bench.session().document().state().selection.empty()); // recording ran no command
+
+    bench.startCapture(select_all);
+    pressKey(layer, context, ImGuiKey_Escape, false);
+    EXPECT_EQ(bench.capturing(), std::nullopt);
+
+    bench.startCapture(select_all);
+    pressKey(layer, context, ImGuiKey_Z, true); // taken by Undo
+    EXPECT_EQ(bench.commands().shortcut(select_all), f2);
+    EXPECT_EQ(bench.captureError(), "Ctrl+Z is already used by 'Undo'");
+
+    pressKey(layer, context, ImGuiKey_F2, false);
+    EXPECT_FALSE(bench.session().document().state().selection.empty()); // the new shortcut works
+}
+
+TEST(EditorLayer, SavesANewFlowUnderTheTypedPath)
+{
+    const HeadlessImGui imgui;
+    const TemporaryFolder folder;
+    AppContext context = customChromeContext();
+    EditorLayer layer{ formats(), { example() }, CAPTION_HEIGHT };
+    layer.onAttach(context);
+    settle(layer, context);
+    const std::filesystem::path file = folder.path() / "new.json";
+
+    pressKey(layer, context, ImGuiKey_N, true);
+    ASSERT_FALSE(layer.session().document().hasFile());
+    ASSERT_TRUE(layer.workbench().session().placeNode("consumer.three_phase", {}));
+    pressKey(layer, context, ImGuiKey_S, true); // no file yet: Save asks for one
+    HeadlessImGui::frame(layer, context);
+    ImGui::GetIO().AddInputCharactersUTF8(file.string().c_str());
+    HeadlessImGui::frame(layer, context);
+    pressKey(layer, context, ImGuiKey_Enter, false);
+
+    EXPECT_TRUE(std::filesystem::exists(file));
+    EXPECT_EQ(layer.session().document().path(), file);
+    EXPECT_FALSE(layer.session().document().dirty());
+    EXPECT_EQ(requestedTitles(context).back(), "new.json - GenericFlowCreator");
+}
+
+TEST(EditorLayer, AppliesTheSettingsAndWritesThemWhenDetached)
+{
+    const HeadlessImGui imgui;
+    const TemporaryFolder folder;
+    AppContext context = customChromeContext();
+    gfc::gui::Settings light;
+    light.theme = ThemeKind::LIGHT;
+    const std::filesystem::path file = folder.path() / "settings.json";
+    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT, { .settings = light, .file = file } };
+
+    layer.onAttach(context);
+    EXPECT_EQ(context.theme(), ThemeKind::LIGHT);
+    EXPECT_TRUE(layer.workbench().run(gfc::gui::app_command_id::DARK_THEME));
+    HeadlessImGui::frame(layer, context);
+    EXPECT_EQ(context.theme(), ThemeKind::DARK);
+
+    layer.onDetach();
+    EXPECT_EQ(gfc::gui::loadSettings(file, formats()).settings.theme, ThemeKind::DARK);
+}
+
+TEST(EditorLayer, ReportsSettingsThatCannotBeWritten)
+{
+    const HeadlessImGui imgui;
+    const TemporaryFolder folder;
+    const std::filesystem::path file = folder.path() / "settings.ini"; // no format for .ini
+    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT, { .settings = {}, .file = file } };
+
+    layer.onDetach();
+
+    EXPECT_FALSE(std::filesystem::exists(file));
+}
+
+TEST(Keys, MapEveryKeyToItsOwnImGuiKey)
+{
+    std::set<ImGuiKey> keys{ gfc::gui::IMGUI_KEYS.begin(), gfc::gui::IMGUI_KEYS.end() };
+    EXPECT_EQ(keys.size(), gfc::ui::KEY_COUNT);
+
+    const gfc::ui::Shortcut redo{ .key = gfc::ui::Key::Z, .modifiers = { .ctrl = true, .shift = true, .alt = true } };
+    EXPECT_EQ(gfc::gui::chordOf(redo), ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiMod_Alt | ImGuiKey_Z);
+    EXPECT_EQ(gfc::gui::imguiKey(gfc::ui::Key::PLUS), ImGuiKey_Equal);
+}
+
+TEST(Keys, ReadThePressedShortcut)
+{
+    const HeadlessImGui imgui;
+    ImGui::NewFrame();
+    EXPECT_EQ(gfc::gui::pressedShortcut(), std::nullopt);
+    ImGui::Render();
+
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_F2, true);
+    ImGui::NewFrame();
+    const std::optional<gfc::ui::Shortcut> pressed = gfc::gui::pressedShortcut();
+    ImGui::Render();
+
+    const gfc::ui::Shortcut expected{ .key = gfc::ui::Key::F2, .modifiers = { .ctrl = true, .shift = false, .alt = false } };
+    EXPECT_EQ(pressed, expected);
+}
+
+TEST(WorkArea, IsSplitIntoDockspaceAndStatusBar)
 {
     const Rect work = Rect::fromCorners({ .x = 0.0F, .y = 40.0F }, { .x = 1000.0F, .y = 800.0F });
-    const gfc::gui::PanelSizes sizes{ .sidebar_width = 200.0F, .status_bar_height = 30.0F };
 
-    const gfc::gui::PanelLayout layout = gfc::gui::panelLayout(work, sizes);
+    const gfc::gui::WorkAreaLayout layout = gfc::gui::splitWorkArea(work, 30.0F);
 
-    EXPECT_EQ(layout.sidebar, Rect::fromCorners({ .x = 0.0F, .y = 40.0F }, { .x = 200.0F, .y = 770.0F }));
-    EXPECT_EQ(layout.canvas, Rect::fromCorners({ .x = 200.0F, .y = 40.0F }, { .x = 1000.0F, .y = 770.0F }));
+    EXPECT_EQ(layout.dock, Rect::fromCorners({ .x = 0.0F, .y = 40.0F }, { .x = 1000.0F, .y = 770.0F }));
     EXPECT_EQ(layout.status_bar, Rect::fromCorners({ .x = 0.0F, .y = 770.0F }, { .x = 1000.0F, .y = 800.0F }));
 }
 
-TEST(PanelLayout, CutsPanelsDownToATinyWorkArea)
+TEST(WorkArea, GivesATinyWorkAreaToTheStatusBar)
 {
     const Rect work = Rect::fromCorners({ .x = 0.0F, .y = 0.0F }, { .x = 100.0F, .y = 20.0F });
-    const gfc::gui::PanelSizes sizes{ .sidebar_width = 300.0F, .status_bar_height = 30.0F };
 
-    const gfc::gui::PanelLayout layout = gfc::gui::panelLayout(work, sizes);
+    const gfc::gui::WorkAreaLayout layout = gfc::gui::splitWorkArea(work, 30.0F);
 
     EXPECT_EQ(layout.status_bar, work);
-    EXPECT_FLOAT_EQ(layout.canvas.width(), 0.0F);
-    EXPECT_FLOAT_EQ(layout.canvas.height(), 0.0F);
+    EXPECT_FLOAT_EQ(layout.dock.height(), 0.0F);
 }
 
 } // namespace

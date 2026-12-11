@@ -2,9 +2,10 @@ module;
 
 #include "gfc/contracts.hpp"
 
-// An editing session: the open document plus everything the user can do with it, as commands. It is
-// independent of the UI library, so menus, shortcuts and buttons of any front-end call the same tested
-// logic.
+// An editing session: the open document, the pointer interaction on it and the operations the user can
+// run. It is independent of the UI library: menus, shortcuts, panels and context menus of any front-end
+// call these operations (through the command table of :commands), so all of them run the same tested
+// logic. Changes of the flow go through apply(edit), the one edit path (see :edits).
 export module gfc.editor:session;
 
 import std;
@@ -14,6 +15,7 @@ import gfc.data;
 import gfc.model;
 import gfc.ui;
 import :document;
+import :edits;
 import :hit_test;
 import :interaction;
 import :layout;
@@ -22,56 +24,6 @@ import :painter;
 import :state;
 
 export namespace gfc::editor {
-
-/// What the user can do with the editor.
-enum class Command : std::uint8_t
-{
-    RELOAD,          ///< Load the files again from disk (asks first if that would lose changes).
-    SAVE,            ///< Write the active flow (with its layout) to its file.
-    UNDO,            ///< Undo the last change.
-    REDO,            ///< Redo the last undone change.
-    SELECT_ALL,      ///< Select every node.
-    CLEAR_SELECTION, ///< Select nothing.
-    AUTO_ARRANGE,    ///< Arrange all nodes automatically.
-    FIT_VIEW,        ///< Show all nodes.
-    RESET_ZOOM,      ///< Zoom to 100 %.
-};
-
-/// How a command is shown in menus.
-struct CommandInfo
-{
-    std::string_view label;    ///< Menu label.
-    std::string_view shortcut; ///< Shortcut as shown in menus (the UI binds the key).
-};
-
-/// @brief Describes a command for menus.
-/// @param[in] command  the command.
-/// @return label and shortcut text.
-[[nodiscard]] constexpr CommandInfo describe(Command command) noexcept
-{
-    switch (command) // GCOVR_EXCL_BR_LINE: exhaustive switch over an enum class, out-of-range values cannot occur
-    {
-    case Command::RELOAD:
-        return { .label = "Reload", .shortcut = "F5" };
-    case Command::SAVE:
-        return { .label = "Save", .shortcut = "Ctrl+S" };
-    case Command::UNDO:
-        return { .label = "Undo", .shortcut = "Ctrl+Z" };
-    case Command::REDO:
-        return { .label = "Redo", .shortcut = "Ctrl+Y" };
-    case Command::SELECT_ALL:
-        return { .label = "Select all", .shortcut = "Ctrl+A" };
-    case Command::CLEAR_SELECTION:
-        return { .label = "Clear selection", .shortcut = "Esc" };
-    case Command::AUTO_ARRANGE:
-        return { .label = "Arrange automatically", .shortcut = "Ctrl+L" };
-    case Command::FIT_VIEW:
-        return { .label = "Fit to view", .shortcut = "F" };
-    case Command::RESET_ZOOM:
-        return { .label = "Zoom 100 %", .shortcut = "Ctrl+0" };
-    }
-    std::unreachable();
-}
 
 /// A message for the status bar.
 struct Notice
@@ -113,7 +65,7 @@ enum class Answer : std::uint8_t
     CANCEL,  ///< Do not run the action.
 };
 
-/// The open document, its interaction and the commands on it.
+/// The open document, its pointer interaction and the operations on it.
 class Session
 {
 public:
@@ -222,71 +174,195 @@ public:
         return _notice;
     }
 
-    /// @brief Tells whether a command can run now.
-    /// @param[in] command  the command.
-    /// @return false e.g. for Undo without history or for anything while a drag is in progress.
-    [[nodiscard]] bool canExecute(Command command) const noexcept
+    /// @brief Tells whether the session takes commands: no drag is in progress and no question waits.
+    /// @return true if commands may run.
+    [[nodiscard]] bool idle() const noexcept
     {
-        if (_interaction.active() || _pending.has_value())
+        return !_interaction.active() && !_pending.has_value();
+    }
+
+    /// @brief Loads the same paths again, unless that would lose unsaved changes (see requestOpen).
+    void reload()
+    {
+        const std::vector<std::filesystem::path> sources{ std::from_range, _document.sources() };
+        requestOpen(sources);
+    }
+
+    /// @brief Starts a new, empty flow (see Document::newFlow) and shows it.
+    void newFlow()
+    {
+        _document.newFlow();
+        _interaction.cancel();
+        _fit_pending = true;
+        _notice = Notice{ .severity = core::Severity::INFO, .text = "New flow: add nodes from the node library" };
+    }
+
+    /// @brief Writes the active flow and reports the outcome. A new flow has no file yet: then the session
+    /// asks the front-end to choose one (see takeSaveAsRequest).
+    /// @pre a flow is active.
+    void save() GFC_PRE(document().hasFlow())
+    {
+        if (!_document.hasFile())
+        {
+            _save_as_requested = true;
+            return;
+        }
+        const auto written = _document.save(_formats);
+        _notice = written.has_value()
+                      ? Notice{ .severity = core::Severity::INFO, .text = std::format("Saved {}", _document.path().string()) }
+                      : Notice{ .severity = core::Severity::ERROR, .text = core::format(written.error()) };
+    }
+
+    /// @brief Writes the active flow to another file, which becomes its file, and reports the outcome.
+    /// @param[in] path  the file (untrusted: a failure is reported, never thrown).
+    /// @pre a flow is active.
+    void saveAs(const std::filesystem::path & path) GFC_PRE(document().hasFlow())
+    {
+        const auto written = _document.saveAs(path, _formats);
+        _notice = written.has_value() ? Notice{ .severity = core::Severity::INFO, .text = std::format("Saved {}", path.string()) }
+                                      : Notice{ .severity = core::Severity::ERROR, .text = core::format(written.error()) };
+    }
+
+    /// @brief Tells whether Save was chosen for a flow without a file since the last call, so the front-end
+    /// asks for a file name.
+    /// @return true once per request.
+    [[nodiscard]] bool takeSaveAsRequest() noexcept
+    {
+        return std::exchange(_save_as_requested, false);
+    }
+
+    /// @brief Selects one node, e.g. before a context menu acts on it.
+    /// @param[in] id  the node id; unknown ids are ignored.
+    void select(std::string_view id)
+    {
+        if (_document.hasFlow() && _document.flow().findNode(id).has_value())
+        {
+            _document.state().selection = { std::string{ id } };
+        }
+    }
+
+    /// @brief Undoes the last change.
+    /// @pre there is a change to undo.
+    void undo() GFC_PRE(document().canUndo())
+    {
+        _document.undo();
+    }
+
+    /// @brief Redoes the last undone change.
+    /// @pre there is a change to redo.
+    void redo() GFC_PRE(document().canRedo())
+    {
+        _document.redo();
+    }
+
+    /// @brief Selects every node.
+    /// @pre a flow is active.
+    void selectAll() GFC_PRE(document().hasFlow())
+    {
+        _document.state().selection = _document.flow().nodes | std::views::transform(&model::Node::id) | std::ranges::to<Selection>();
+    }
+
+    /// @brief Selects nothing.
+    void clearSelection() noexcept
+    {
+        _document.state().selection.clear();
+    }
+
+    /// @brief Removes the selected nodes with their links, as one undo step.
+    /// @return true if they were removed.
+    /// @pre a node is selected.
+    bool deleteSelection() GFC_PRE(!document().state().selection.empty())
+    {
+        const Selection & selection = _document.state().selection;
+        return apply(RemoveNodes{ .ids = { selection.begin(), selection.end() } });
+    }
+
+    /// @brief Arranges all nodes automatically, as one undo step, and shows them all.
+    /// @pre a flow is active.
+    void autoArrange() GFC_PRE(document().hasFlow())
+    {
+        _document.autoArrange();
+        _fit_pending = true;
+    }
+
+    /// @brief Shows all nodes (at the next update, when the size of the view is known).
+    void fitView() noexcept
+    {
+        _fit_pending = true;
+    }
+
+    /// @brief Zooms to 100 % around the centre of the view.
+    void resetZoom()
+    {
+        Canvas & canvas = _document.state().canvas;
+        // Zooming by the factor 1 / zoom ends at exactly zoom = 1.
+        canvas.zoomAt(_view_size * 0.5F, 1.0F / canvas.zoom());
+    }
+
+    /// @brief Applies an edit to the active flow as one undo step (see Document::apply). A refused edit
+    /// leaves the flow unchanged and its reason in the notice.
+    /// @param[in] edit  the edit.
+    /// @return true if the edit was applied.
+    /// @tparam E  the edit type.
+    /// @pre a flow is active.
+    template<FlowEdit E>
+    bool apply(const E & edit)
+    {
+        GFC_ASSERT(_document.hasFlow()); // precondition; GFC_PRE is not checked in templates (gfc/contracts.hpp)
+        const std::expected<void, std::string> applied = _document.apply(edit);
+        if (!applied.has_value())
+        {
+            _notice = Notice{ .severity = core::Severity::WARNING, .text = applied.error() };
+        }
+        return applied.has_value();
+    }
+
+    /// @brief Places a new node of a type with default parameters and selects it.
+    /// @param[in] type_id   the node type id.
+    /// @param[in] position  its top-left corner in canvas coordinates.
+    /// @return true if it was placed; otherwise the notice tells why (e.g. an unknown type).
+    /// @pre a flow is active.
+    bool placeNode(std::string_view type_id, ui::Vec2 position) GFC_PRE(document().hasFlow())
+    {
+        std::string id = newNodeId(_document.flow(), type_id);
+        const PlaceNode edit{ .node = { .id = id, .type = std::string{ type_id }, .label = {}, .parameters = {} }, .position = position };
+        if (!apply(edit))
         {
             return false;
         }
-        switch (command) // GCOVR_EXCL_BR_LINE: exhaustive switch over an enum class, out-of-range values cannot occur
-        {
-        case Command::RELOAD:
-            return !_document.sources().empty();
-        case Command::SAVE:
-            return _document.dirty();
-        case Command::UNDO:
-            return _document.canUndo();
-        case Command::REDO:
-            return _document.canRedo();
-        case Command::SELECT_ALL:
-        case Command::AUTO_ARRANGE:
-        case Command::FIT_VIEW:
-        case Command::RESET_ZOOM:
-            return _document.hasFlow();
-        case Command::CLEAR_SELECTION:
-            return !_document.state().selection.empty();
-        }
-        std::unreachable();
+        _document.state().selection = { std::move(id) };
+        return true;
     }
 
-    /// @brief Runs a command.
-    /// @param[in] command  the command.
-    void execute(Command command) GFC_PRE(canExecute(command))
+    /// @brief Removes the link into an input pin, as one undo step.
+    /// @param[in] to  the input pin.
+    /// @return true if it was removed.
+    /// @pre a flow is active.
+    bool removeLink(const model::PinRef & to) GFC_PRE(document().hasFlow())
     {
-        switch (command) // GCOVR_EXCL_BR_LINE: exhaustive switch over an enum class, out-of-range values cannot occur
-        {
-        case Command::RELOAD:
-            reload();
-            break;
-        case Command::SAVE:
-            save();
-            break;
-        case Command::UNDO:
-            _document.undo();
-            break;
-        case Command::REDO:
-            _document.redo();
-            break;
-        case Command::SELECT_ALL:
-            selectAll();
-            break;
-        case Command::CLEAR_SELECTION:
-            _document.state().selection.clear();
-            break;
-        case Command::AUTO_ARRANGE:
-            _document.autoArrange();
-            _fit_pending = true;
-            break;
-        case Command::FIT_VIEW:
-            _fit_pending = true;
-            break;
-        case Command::RESET_ZOOM:
-            resetZoom();
-            break;
-        }
+        return apply(DisconnectPin{ .to = to });
+    }
+
+    /// @brief The canvas point in the middle of the view, e.g. to place a node chosen from a list.
+    /// @return the point in canvas coordinates.
+    [[nodiscard]] ui::Vec2 viewCenter() const
+    {
+        // The centre of the view is half its size away from its top-left corner.
+        return _document.state().canvas.toCanvas(_view_size * 0.5F);
+    }
+
+    /// @brief The pointer feedback of the last update (hover, rubber band, dragged link).
+    /// @return the overlay.
+    [[nodiscard]] const Overlay & overlay() const noexcept
+    {
+        return _overlay;
+    }
+
+    /// @brief Why the link being dragged could not be made where the pointer is (GUI-004).
+    /// @return the reason, or std::nullopt if no link is dragged, it is not over a pin or it fits.
+    [[nodiscard]] const std::optional<std::string> & linkHint() const noexcept
+    {
+        return _link_hint;
     }
 
     /// @brief Selects one node and moves the view to it (e.g. from the outline or the problems list).
@@ -306,7 +382,7 @@ public:
     }
 
     /// @brief Processes one frame of the editor view: refreshes the node views, runs the pointer
-    /// interaction and records finished drags as undo steps.
+    /// interaction, records finished drags as undo steps and links pins dropped onto each other.
     /// @param[in] input      the pointer state.
     /// @param[in] view_size  the size of the editor view.
     /// @param[in] measure    measures text in the backend's fonts.
@@ -324,11 +400,17 @@ public:
         {
             _document.commitPositions();
         }
+        if (result.link_request.has_value())
+        {
+            apply(ConnectPins{ .link = *result.link_request });
+        }
+        refresh(measure); // an edit of this frame is shown in this frame's painting
         _overlay = {
             .hovered_node = result.hovered_node,
             .hovered_link = result.hovered_link,
             .hovered_pin = result.hovered_pin,
             .selection_box = _interaction.selectionBox(),
+            .dragged_link = linkPreview(),
         };
         return result;
     }
@@ -357,12 +439,12 @@ private:
         }
         if (_fit_pending && _view_size.x > 0.0F && _view_size.y > 0.0F)
         {
-            fitView();
+            fitNow();
         }
     }
 
-    /// @brief Shows all nodes.
-    void fitView()
+    /// @brief Shows all nodes now.
+    void fitNow()
     {
         if (const auto area = bounds(_document.views(), _document.state().positions); area.has_value())
         {
@@ -371,25 +453,35 @@ private:
         _fit_pending = false;
     }
 
-    /// @brief Zooms to 100 % around the centre of the view.
-    void resetZoom()
+    /// @brief Checks the link being dragged against the model rules and describes it for painting. The
+    /// check runs only when the pair of pins changes, not every frame.
+    /// @return the preview, or std::nullopt if no link is dragged.
+    [[nodiscard]] std::optional<LinkPreview> linkPreview()
     {
-        Canvas & canvas = _document.state().canvas;
-        // Zooming by the factor 1 / zoom ends at exactly zoom = 1.
-        canvas.zoomAt(_view_size * 0.5F, 1.0F / canvas.zoom());
-    }
-
-    /// @brief Selects every node.
-    void selectAll()
-    {
-        _document.state().selection = _document.flow().nodes | std::views::transform(&model::Node::id) | std::ranges::to<Selection>();
-    }
-
-    /// @brief Loads the same paths again, unless that would lose unsaved changes (see requestOpen).
-    void reload()
-    {
-        const std::vector<std::filesystem::path> sources{ std::from_range, _document.sources() };
-        requestOpen(sources);
+        const std::optional<DraggedLink> dragged = _interaction.draggedLink();
+        if (!dragged.has_value())
+        {
+            _link_check.reset();
+            _link_hint.reset();
+            return std::nullopt;
+        }
+        const Scene scene = _document.scene();
+        const ui::Vec2 from = scene.pinCenter(dragged->from).value_or(dragged->pointer);
+        if (!dragged->target.has_value())
+        {
+            _link_hint.reset();
+            return LinkPreview{ .from = from, .to = dragged->pointer, .verdict = LinkVerdict::OPEN };
+        }
+        const model::Link link = orientedLink(scene, dragged->from, *dragged->target);
+        if (_link_check != link)
+        {
+            const std::expected<void, std::string> fits = _document.check(ConnectPins{ .link = link });
+            _link_hint = fits.has_value() ? std::nullopt : std::optional{ fits.error() };
+            _link_check = link;
+        }
+        const ui::Vec2 to = scene.pinCenter(*dragged->target).value_or(dragged->pointer);
+        const LinkVerdict verdict = _link_hint.has_value() ? LinkVerdict::REFUSED : LinkVerdict::FITS;
+        return LinkPreview{ .from = from, .to = to, .verdict = verdict };
     }
 
     /// @brief Writes every changed flow and reports the outcome.
@@ -400,15 +492,6 @@ private:
         _notice = written.has_value() ? Notice{ .severity = core::Severity::INFO, .text = std::format("Saved {} file(s)", *written) }
                                       : Notice{ .severity = core::Severity::ERROR, .text = core::format(written.error()) };
         return written.has_value();
-    }
-
-    /// @brief Writes the active flow and reports the outcome.
-    void save()
-    {
-        const auto written = _document.save(_formats);
-        _notice = written.has_value()
-                      ? Notice{ .severity = core::Severity::INFO, .text = std::format("Saved {}", _document.path().string()) }
-                      : Notice{ .severity = core::Severity::ERROR, .text = core::format(written.error()) };
     }
 
     /// @brief Summarises a load for the status bar.
@@ -427,15 +510,18 @@ private:
         };
     }
 
-    data::FormatSet _formats;              ///< Supported file formats.
-    NodeStyle _style;                      ///< Node sizes.
-    Document _document;                    ///< The open document.
-    Interaction _interaction;              ///< Pointer interaction.
-    Overlay _overlay;                      ///< Pointer feedback of the last update.
-    ui::Vec2 _view_size;                   ///< Size of the editor view in the last update.
-    bool _fit_pending{};                   ///< Fit the view at the next update.
-    std::optional<Notice> _notice;         ///< Last status message.
-    std::optional<GuardedAction> _pending; ///< Action waiting for the answer about unsaved changes.
+    data::FormatSet _formats;               ///< Supported file formats.
+    NodeStyle _style;                       ///< Node sizes.
+    Document _document;                     ///< The open document.
+    Interaction _interaction;               ///< Pointer interaction.
+    Overlay _overlay;                       ///< Pointer feedback of the last update.
+    ui::Vec2 _view_size;                    ///< Size of the editor view in the last update.
+    bool _fit_pending{};                    ///< Fit the view at the next update.
+    std::optional<Notice> _notice;          ///< Last status message.
+    std::optional<GuardedAction> _pending;  ///< Action waiting for the answer about unsaved changes.
+    std::optional<model::Link> _link_check; ///< The dragged link checked last.
+    std::optional<std::string> _link_hint;  ///< Why it is refused, if it is.
+    bool _save_as_requested{};              ///< Save was chosen for a flow without a file.
 };
 
 } // namespace gfc::editor
