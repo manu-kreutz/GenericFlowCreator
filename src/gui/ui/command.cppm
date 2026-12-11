@@ -330,8 +330,9 @@ concept Checkable = requires(const A & action, const Target & observed) {
     { action.checked(observed) } -> std::same_as<bool>;
 };
 
-/// A command for a target: its presentation and its action of any type. A copyable value; copies share
-/// the immutable action.
+/// A command for a target: its presentation and its action. A copyable value. The action may be of any
+/// type satisfying CommandAction (parameters are its members); the command keeps it behind
+/// `std::function`s, so commands with different action types fit in one registry.
 /// @tparam Target  what the command works on.
 template<typename Target>
 class Command
@@ -340,12 +341,28 @@ public:
     /// @brief Creates a command.
     /// @tparam A  the action type.
     /// @param[in] info    presentation.
-    /// @param[in] action  behaviour.
+    /// @param[in] action  behaviour; copies of the command share it.
     template<CommandAction<Target> A>
     Command(CommandInfo info, A action) :
-        _info(std::move(info)),
-        _action(std::make_shared<const Holder<A>>(std::move(action)))
-    {}
+        _info(std::move(info))
+    {
+        const auto shared = std::make_shared<const A>(std::move(action));
+        _enabled = [shared](const Target & target)
+        {
+            return shared->enabled(target);
+        };
+        _run = [shared](Target & target)
+        {
+            shared->run(target);
+        };
+        if constexpr (Checkable<A, Target>)
+        {
+            _checked = [shared](const Target & target)
+            {
+                return shared->checked(target);
+            };
+        }
+    }
 
     /// @brief The presentation.
     /// @return label, menu and default shortcut.
@@ -359,7 +376,7 @@ public:
     /// @return true if run() may be called.
     [[nodiscard]] bool enabled(const Target & target) const
     {
-        return _action->enabled(target);
+        return _enabled(target);
     }
 
     /// @brief Tells whether a toggle is on.
@@ -367,7 +384,7 @@ public:
     /// @return the state of a toggle, or std::nullopt for an ordinary command.
     [[nodiscard]] std::optional<bool> checked(const Target & target) const
     {
-        return _action->checked(target);
+        return _checked ? std::optional<bool>{ _checked(target) } : std::nullopt;
     }
 
     /// @brief Runs the command.
@@ -376,82 +393,14 @@ public:
     void run(Target & target) const
     {
         GFC_ASSERT(enabled(target)); // precondition; GFC_PRE is not checked in templates (gfc/contracts.hpp)
-        _action->run(target);
+        _run(target);
     }
 
 private:
-    /// The type-erased action; an implementation detail of Command, not an interface to derive from.
-    class Erased
-    {
-    public:
-        Erased() = default;
-        Erased(const Erased &) = delete ("shared behind a pointer and never copied");
-        Erased(Erased &&) = delete ("shared behind a pointer and never moved");
-        Erased & operator=(const Erased &) = delete ("shared behind a pointer and never copied");
-        Erased & operator=(Erased &&) = delete ("shared behind a pointer and never moved");
-        /// @brief Destroys the action.
-        virtual ~Erased() = default;
-        /// @brief Forwards enabled.
-        /// @param[in] target  the target.
-        /// @return the action's answer.
-        [[nodiscard]] virtual bool enabled(const Target & target) const = 0;
-        /// @brief Forwards checked, if the action has it.
-        /// @param[in] target  the target.
-        /// @return the action's answer, or std::nullopt.
-        [[nodiscard]] virtual std::optional<bool> checked(const Target & target) const = 0;
-        /// @brief Forwards run.
-        /// @param[in,out] target  the target.
-        virtual void run(Target & target) const = 0;
-    };
-
-    /// Holds an action of type A.
-    /// @tparam A  the action type.
-    template<CommandAction<Target> A>
-    class Holder final : public Erased
-    {
-    public:
-        /// @brief Takes over the action.
-        /// @param[in] held  the action.
-        explicit Holder(A held) :
-            _held(std::move(held))
-        {}
-
-        /// @brief Asks the action.
-        /// @param[in] target  the target.
-        /// @return whether it can run.
-        [[nodiscard]] bool enabled(const Target & target) const override
-        {
-            return _held.enabled(target);
-        }
-
-        /// @brief Asks the action for its check mark.
-        /// @param[in] target  the target.
-        /// @return the state, or std::nullopt if the action is no toggle.
-        [[nodiscard]] std::optional<bool> checked(const Target & target) const override
-        {
-            if constexpr (Checkable<A, Target>)
-            {
-                return _held.checked(target);
-            }
-            else
-            {
-                return std::nullopt;
-            }
-        }
-
-        /// @brief Runs the action.
-        /// @param[in,out] target  the target.
-        void run(Target & target) const override
-        {
-            _held.run(target);
-        }
-
-    private:
-        A _held; ///< The action.
-    };
-
-    CommandInfo _info;                     ///< Presentation.
-    std::shared_ptr<const Erased> _action; ///< Behaviour, shared by copies.
+    CommandInfo _info;                            ///< Presentation.
+    std::function<bool(const Target &)> _enabled; ///< The action's enabled.
+    std::function<void(Target &)> _run;           ///< The action's run.
+    std::function<bool(const Target &)> _checked; ///< The action's checked; empty for an ordinary command.
 };
 
 /// All commands of a front-end with their current shortcuts. Menus, context menus, the shortcut handler and

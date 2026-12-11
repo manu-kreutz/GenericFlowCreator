@@ -20,7 +20,7 @@ concept Panel = std::movable<P> && requires(P & panel, const P & observed, Workb
 };
 
 /// A panel of any type. Owns the panel (panels keep state, e.g. the text of a filter field), so it is
-/// movable but not copyable.
+/// movable but not copyable. A panel's presentation never changes, so it is read once.
 class AnyPanel
 {
 public:
@@ -29,14 +29,19 @@ public:
     /// @param[in] panel  the panel.
     template<Panel P>
     explicit AnyPanel(P panel) :
-        _panel(std::make_unique<Holder<P>>(std::move(panel)))
+        _info(panel.info()),
+        _draw(
+            [held = std::move(panel)](Workbench & bench, const ui::Palette & palette) mutable
+            {
+                held.draw(bench, palette);
+            })
     {}
 
     /// @brief The presentation.
     /// @return id, title, default place and visibility.
-    [[nodiscard]] PanelInfo info() const
+    [[nodiscard]] const PanelInfo & info() const noexcept
     {
-        return _panel->info();
+        return _info;
     }
 
     /// @brief Draws the content into the current window.
@@ -44,62 +49,12 @@ public:
     /// @param[in]     palette  the colours.
     void draw(Workbench & bench, const ui::Palette & palette)
     {
-        _panel->draw(bench, palette);
+        _draw(bench, palette);
     }
 
 private:
-    /// The type-erased panel; an implementation detail of AnyPanel, not an interface to derive from.
-    class Erased
-    {
-    public:
-        Erased() = default;
-        Erased(const Erased &) = delete ("owned by one AnyPanel");
-        Erased(Erased &&) = delete ("owned by one AnyPanel");
-        Erased & operator=(const Erased &) = delete ("owned by one AnyPanel");
-        Erased & operator=(Erased &&) = delete ("owned by one AnyPanel");
-        /// @brief Destroys the panel.
-        virtual ~Erased() = default;
-        /// @brief Forwards info.
-        /// @return the presentation.
-        [[nodiscard]] virtual PanelInfo info() const = 0;
-        /// @brief Forwards draw.
-        /// @param[in,out] bench    the workbench.
-        /// @param[in]     palette  the colours.
-        virtual void draw(Workbench & bench, const ui::Palette & palette) = 0;
-    };
-
-    /// Holds a panel of type P.
-    /// @tparam P  the panel type.
-    template<Panel P>
-    class Holder final : public Erased
-    {
-    public:
-        /// @brief Takes over the panel.
-        /// @param[in] held  the panel.
-        explicit Holder(P held) :
-            _held(std::move(held))
-        {}
-
-        /// @brief Asks the panel.
-        /// @return its presentation.
-        [[nodiscard]] PanelInfo info() const override
-        {
-            return _held.info();
-        }
-
-        /// @brief Draws the panel.
-        /// @param[in,out] bench    the workbench.
-        /// @param[in]     palette  the colours.
-        void draw(Workbench & bench, const ui::Palette & palette) override
-        {
-            _held.draw(bench, palette);
-        }
-
-    private:
-        P _held; ///< The panel.
-    };
-
-    std::unique_ptr<Erased> _panel; ///< The panel.
+    PanelInfo _info;                                                       ///< Presentation.
+    std::move_only_function<void(Workbench &, const ui::Palette &)> _draw; ///< The panel, drawing.
 };
 
 } // namespace gfc::gui

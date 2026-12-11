@@ -46,9 +46,15 @@ add_custom_target(
         --root "${PROJECT_SOURCE_DIR}" --object-directory "${PROJECT_BINARY_DIR}" --filter
         "${PROJECT_SOURCE_DIR}/src/"
         # Rendering and platform code needs a window and a GPU, so it is not counted: the GUI backends
-        # and the GUI's composition root. The GUI logic (gfc.ui, gfc.editor, gfc.gui.app) is (TST-002).
+        # and the GUI's composition root (main.cpp and the backend wiring in desktop.cppm). The GUI logic
+        # (gfc.ui, gfc.editor, gfc.gui.settings, gfc.gui.app) is (TST-002).
         --exclude "${PROJECT_SOURCE_DIR}/src/gui/backend/" --exclude
-        "${PROJECT_SOURCE_DIR}/src/gui/app/main.cpp"
+        "${PROJECT_SOURCE_DIR}/src/gui/app/main.cpp" --exclude
+        "${PROJECT_SOURCE_DIR}/src/gui/app/desktop.cppm"
+        # The objects of the GUI executable are not read either: it never runs in the tests, and its
+        # instantiations of GUI templates for the real backend (e.g. ui::Application's main loop) would
+        # count as uncovered code of those templates.
+        --exclude-directory ".*/gfc_gui\\.dir"
         # Branches GCC adds for exception cleanup, branches it proves unreachable, and lines that
         # contain no code are not counted (TST-002).
         --exclude-throw-branches --exclude-unreachable-branches --exclude-noncode-lines
