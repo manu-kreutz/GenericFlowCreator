@@ -1,0 +1,401 @@
+#include "contract_violation.hpp"
+
+#include <gtest/gtest.h>
+
+import std;
+import gfc.core;
+import gfc.data;
+import gfc.editor;
+import gfc.gui.app;
+import gfc.gui.settings;
+import gfc.io.json;
+import gfc.model;
+import gfc.ui;
+
+namespace {
+
+using gfc::gui::AppRequest;
+using gfc::gui::PanelInfo;
+using gfc::gui::Settings;
+using gfc::gui::Workbench;
+using gfc::ui::CommandId;
+using gfc::ui::Key;
+using gfc::ui::Shortcut;
+
+namespace ids = gfc::gui::app_command_id;
+namespace editor_ids = gfc::editor::command_id;
+
+static_assert(gfc::editor::SessionOwner<Workbench>);
+
+/// @brief The shipped example: a library and a flow.
+/// @return its folder.
+[[nodiscard]] std::filesystem::path example()
+{
+    return std::filesystem::path{ GFC_EXAMPLES_DIR } / "power";
+}
+
+/// @brief The supported file formats, as in main.cpp.
+/// @return JSON only.
+[[nodiscard]] gfc::data::FormatSet formats()
+{
+    return gfc::data::FormatSet{ { gfc::io::json::format() } };
+}
+
+/// @brief A shortcut.
+/// @param[in] key   the key.
+/// @param[in] ctrl  whether Ctrl is held.
+/// @return the shortcut.
+[[nodiscard]] Shortcut keys(Key key, bool ctrl = false)
+{
+    return { .key = key, .modifiers = { .ctrl = ctrl, .shift = false, .alt = false } };
+}
+
+/// @brief A command id.
+/// @param[in] id  the id text.
+/// @return the id.
+[[nodiscard]] CommandId command(std::string_view id)
+{
+    return CommandId{ std::string{ id } };
+}
+
+/// @brief A panel that starts hidden in the right column.
+/// @param[in] id  the panel id.
+/// @return its presentation.
+[[nodiscard]] PanelInfo hiddenPanel(std::string id)
+{
+    return { .id = id, .title = id, .slot = gfc::gui::DockSlot::RIGHT, .start = gfc::gui::PanelStart::HIDDEN, .padding = {} };
+}
+
+/// @brief A workbench with the example opened.
+/// @return the workbench.
+[[nodiscard]] Workbench openExample()
+{
+    Workbench bench{ formats() };
+    const std::array paths{ example() };
+    bench.open(paths);
+    return bench;
+}
+
+/// @brief The labels of a menu, section by section.
+/// @param[in] bench  the workbench.
+/// @param[in] menu   the menu name.
+/// @return the labels.
+[[nodiscard]] std::vector<std::vector<std::string>> menuLabels(const Workbench & bench, std::string_view menu)
+{
+    const auto label_of = [](const gfc::ui::Command<Workbench> & entry)
+    {
+        return entry.info().label;
+    };
+    const auto labels_of = [&label_of](const std::vector<gfc::ui::Command<Workbench>> & section)
+    {
+        return section | std::views::transform(label_of) | std::ranges::to<std::vector>();
+    };
+    return bench.commands().sections(menu) | std::views::transform(labels_of) | std::ranges::to<std::vector>();
+}
+
+TEST(Workbench, RegistersTheEditorAndApplicationCommandsInMenus)
+{
+    const Workbench bench{ formats() };
+
+    EXPECT_EQ(bench.commands().menus(), (std::vector<std::string>{ "File", "Edit", "View" }));
+    const std::vector<std::vector<std::string>> file{ { "New flow", "Open...", "Reload" }, { "Save", "Save as..." }, { "Quit" } };
+    EXPECT_EQ(menuLabels(bench, "File"), file);
+    EXPECT_EQ(bench.commands().shortcut(command(ids::QUIT)), keys(Key::Q, true));
+}
+
+TEST(Workbench, AddsAToggleForEveryPanel)
+{
+    Workbench bench{ formats() };
+
+    bench.addPanel(hiddenPanel("extra"));
+
+    EXPECT_FALSE(bench.panelVisible("extra"));
+    EXPECT_FALSE(bench.panelVisible("unknown"));
+    const auto toggle = bench.commands().find(command("view.panel.extra"));
+    ASSERT_TRUE(toggle.has_value());
+    EXPECT_EQ(toggle->checked(bench), false);
+    EXPECT_TRUE(bench.run("view.panel.extra"));
+    EXPECT_TRUE(bench.panelVisible("extra"));
+    EXPECT_EQ(bench.panels().size(), 1U);
+    EXPECT_CONTRACT_VIOLATION(bench.addPanel(hiddenPanel("extra")));
+    EXPECT_FALSE(bench.run("view.nothing"));
+}
+
+TEST(Workbench, AppliesTheSettings)
+{
+    Settings settings;
+    settings.theme = gfc::ui::ThemeKind::LIGHT;
+    settings.panels = { { "extra", true } };
+    settings.shortcuts = {
+        { std::string{ editor_ids::SELECT_ALL }, keys(Key::F2) },
+        { std::string{ editor_ids::FIT_VIEW }, keys(Key::Z, true) }, // taken by Undo
+        { "view.panel.extra", keys(Key::F3) },
+        { "no.such_command", keys(Key::F4) },
+    };
+
+    Workbench bench{ formats(), settings };
+    bench.addPanel(hiddenPanel("extra"));
+
+    EXPECT_EQ(bench.theme(), gfc::ui::ThemeKind::LIGHT);
+    EXPECT_TRUE(bench.panelVisible("extra"));
+    EXPECT_EQ(bench.commands().shortcut(command(editor_ids::SELECT_ALL)), keys(Key::F2));
+    EXPECT_EQ(bench.commands().shortcut(command(editor_ids::FIT_VIEW)), keys(Key::F));
+    EXPECT_EQ(bench.commands().shortcut(command("view.panel.extra")), keys(Key::F3));
+    EXPECT_EQ(bench.settingsWarnings().size(), 1U);
+    EXPECT_FALSE(bench.settings().shortcuts.contains(editor_ids::FIT_VIEW)); // dropped
+    EXPECT_TRUE(bench.settings().shortcuts.contains("no.such_command"));     // kept for a later version
+}
+
+TEST(Workbench, StoresOnlyChangedShortcuts)
+{
+    Workbench bench{ formats() };
+    const CommandId select_all = command(editor_ids::SELECT_ALL);
+
+    bench.startCapture(select_all);
+    EXPECT_EQ(bench.capturing(), select_all);
+    ASSERT_TRUE(bench.bindShortcut(select_all, keys(Key::F2)).has_value());
+    EXPECT_EQ(bench.capturing(), std::nullopt);
+    EXPECT_EQ(bench.settings().shortcuts.at(std::string{ editor_ids::SELECT_ALL }), keys(Key::F2));
+
+    EXPECT_EQ(bench.bindShortcut(select_all, keys(Key::Z, true)).error(), "Ctrl+Z is already used by 'Undo'");
+    ASSERT_TRUE(bench.bindShortcut(select_all, keys(Key::A, true)).has_value()); // the default again
+    EXPECT_TRUE(bench.settings().shortcuts.empty());
+
+    ASSERT_TRUE(bench.bindShortcut(select_all, std::nullopt).has_value());
+    EXPECT_EQ(bench.settings().shortcuts.at(std::string{ editor_ids::SELECT_ALL }), std::nullopt);
+    bench.resetShortcuts();
+    EXPECT_TRUE(bench.settings().shortcuts.empty());
+    EXPECT_EQ(bench.commands().shortcut(select_all), keys(Key::A, true));
+
+    bench.startCapture(select_all);
+    bench.cancelCapture();
+    EXPECT_EQ(bench.capturing(), std::nullopt);
+}
+
+TEST(Workbench, RecordsTheKeysPressedForACommand)
+{
+    Workbench bench{ formats() };
+    const CommandId fit = command(editor_ids::FIT_VIEW);
+    EXPECT_CONTRACT_VIOLATION(bench.recordCapture(keys(Key::F2)));
+
+    bench.startCapture(fit);
+    bench.recordCapture(keys(Key::Z, true)); // taken by Undo
+    EXPECT_EQ(bench.captureError(), "Ctrl+Z is already used by 'Undo'");
+    EXPECT_EQ(bench.capturing(), std::nullopt);
+
+    bench.startCapture(fit);
+    EXPECT_TRUE(bench.captureError().empty());
+    bench.recordCapture(keys(Key::ESCAPE));
+    EXPECT_EQ(bench.capturing(), std::nullopt);
+    EXPECT_EQ(bench.commands().shortcut(fit), keys(Key::F));
+
+    bench.startCapture(fit);
+    bench.recordCapture(keys(Key::F9));
+    EXPECT_EQ(bench.commands().shortcut(fit), keys(Key::F9));
+}
+
+TEST(Workbench, RemembersOpenedPaths)
+{
+    Workbench bench = openExample();
+    EXPECT_TRUE(bench.session().document().hasFlow());
+    const std::vector<std::filesystem::path> first{ example() };
+    EXPECT_TRUE(std::ranges::equal(bench.recent(), first));
+
+    const std::array<std::filesystem::path, 2> both{ "/missing/a.json", "/missing/b.json" };
+    bench.open(both);
+
+    const std::vector<std::filesystem::path> expected{ "/missing/a.json", "/missing/b.json", example() };
+    EXPECT_TRUE(std::ranges::equal(bench.recent(), expected));
+}
+
+TEST(Workbench, QuitsAndAsksAboutUnsavedChangesFirst)
+{
+    Workbench bench = openExample();
+    EXPECT_CONTRACT_VIOLATION(bench.answer(gfc::editor::Answer::DISCARD));
+
+    EXPECT_TRUE(bench.run(ids::QUIT));
+    EXPECT_EQ(bench.takeRequests(), std::vector<AppRequest>{ gfc::gui::CloseApplication{} });
+
+    ASSERT_TRUE(bench.session().placeNode("consumer.three_phase", {}));
+    bench.quit();
+    EXPECT_TRUE(bench.takeRequests().empty());
+    ASSERT_TRUE(bench.session().pending().has_value());
+    EXPECT_FALSE(bench.run(ids::QUIT)); // no command runs while the question waits
+
+    bench.answer(gfc::editor::Answer::DISCARD);
+    EXPECT_EQ(bench.takeRequests(), std::vector<AppRequest>{ gfc::gui::CloseApplication{} });
+}
+
+TEST(Workbench, SwitchesTheThemeAndResetsTheLayout)
+{
+    Workbench bench{ formats() };
+    bench.addPanel(hiddenPanel("extra"));
+    bench.setPanelVisible("extra", true);
+
+    EXPECT_TRUE(bench.run(ids::DARK_THEME));
+    EXPECT_TRUE(bench.run(ids::RESET_LAYOUT));
+
+    EXPECT_EQ(bench.theme(), gfc::ui::ThemeKind::LIGHT);
+    EXPECT_FALSE(bench.panelVisible("extra"));
+    const std::vector<AppRequest> expected{ gfc::gui::ChangeTheme{ .theme = gfc::ui::ThemeKind::LIGHT }, gfc::gui::ResetLayout{} };
+    EXPECT_EQ(bench.takeRequests(), expected);
+    EXPECT_EQ(bench.commands().find(command(ids::DARK_THEME))->checked(bench), false);
+}
+
+TEST(Workbench, EveryCommandWaitsForTheAnswerToAQuestion)
+{
+    Workbench bench = openExample();
+    bench.session().selectAll();
+    ASSERT_TRUE(bench.session().placeNode("consumer.three_phase", {}));
+    bench.quit();
+    ASSERT_TRUE(bench.session().pending().has_value());
+
+    for (const gfc::ui::Command<Workbench> & command : bench.commands().commands())
+    {
+        EXPECT_FALSE(command.enabled(bench)) << command.info().id.get();
+    }
+}
+
+TEST(Workbench, OffersOnlyOpeningQuittingAndTheLookWithoutALibrary)
+{
+    const Workbench bench{ formats() };
+    const std::vector<std::string> expected{ std::string{ ids::OPEN },
+                                             std::string{ ids::QUIT },
+                                             std::string{ ids::DARK_THEME },
+                                             std::string{ ids::RESET_LAYOUT } };
+    std::vector<std::string> enabled;
+    for (const gfc::ui::Command<Workbench> & command : bench.commands().commands())
+    {
+        if (command.enabled(bench))
+        {
+            enabled.push_back(command.info().id.get());
+        }
+    }
+    EXPECT_EQ(enabled, expected);
+}
+
+/// An action that is never enabled and does nothing.
+struct NoAction
+{
+    /// @brief Never enabled.
+    /// @return false.
+    [[nodiscard]] static bool enabled(const Workbench & /*bench*/) noexcept
+    {
+        return false;
+    }
+
+    /// @brief Does nothing.
+    static void run(Workbench & /*bench*/) noexcept {}
+};
+
+TEST(Workbench, RefusesTakenIdsAndShortcuts)
+{
+    Workbench bench{ formats() };
+    gfc::ui::CommandRegistry<Workbench> registry = bench.commands();
+    const gfc::ui::Command<Workbench> open = *registry.find(command(ids::OPEN));
+    gfc::ui::CommandInfo other = open.info();
+    other.id = command("file.other");
+    const gfc::ui::Command<Workbench> same_keys{ other, NoAction{} }; // the shortcut of Open
+
+    EXPECT_FALSE(registry.add(open).has_value());
+    EXPECT_FALSE(registry.add(same_keys).has_value());
+    EXPECT_FALSE(registry.bind(command("nope"), std::nullopt).has_value());
+    EXPECT_EQ(registry.shortcut(command("nope")), std::nullopt);
+    EXPECT_FALSE(bench.bindShortcut(command(ids::NEW_FLOW), keys(Key::O, true)).has_value());
+    EXPECT_EQ(bench.commands().shortcut(command(ids::NEW_FLOW)), keys(Key::N, true));
+}
+
+TEST(Workbench, AsksForFileDialogs)
+{
+    Workbench empty{ formats() };
+    EXPECT_FALSE(empty.run(ids::NEW_FLOW)); // no library to take nodes from
+    EXPECT_FALSE(empty.run(ids::SAVE_AS));
+    EXPECT_TRUE(empty.run(ids::OPEN));
+    EXPECT_EQ(empty.takeDialog(), gfc::gui::FileDialog::OPEN);
+    EXPECT_EQ(empty.takeDialog(), std::nullopt);
+
+    Workbench bench = openExample();
+    EXPECT_TRUE(bench.run(ids::NEW_FLOW));
+    EXPECT_FALSE(bench.session().document().hasFile());
+    ASSERT_TRUE(bench.session().placeNode("consumer.three_phase", {}));
+    EXPECT_TRUE(bench.run(editor_ids::SAVE)); // a new flow has no file yet
+    EXPECT_EQ(bench.takeDialog(), gfc::gui::FileDialog::SAVE_AS);
+    EXPECT_TRUE(bench.run(ids::SAVE_AS));
+    EXPECT_EQ(bench.takeDialog(), gfc::gui::FileDialog::SAVE_AS);
+}
+
+TEST(CanvasCommands, PlaceNodesAndRemoveLinks)
+{
+    Workbench bench = openExample();
+    const gfc::ui::CommandInfo info{ .id = command("canvas.test"), .label = "test", .menu = {}, .group = {}, .shortcut = std::nullopt };
+    const gfc::ui::Command<Workbench> place{ info,
+                                             gfc::gui::PlaceNodeAt{ .type = "consumer.three_phase",
+                                                                    .position = { .x = 1.0F, .y = 2.0F } } };
+    const gfc::model::PinRef into = bench.session().document().flow().links.front().to;
+    const gfc::ui::Command<Workbench> remove{ info, gfc::gui::RemoveLinkInto{ .to = into } };
+    const std::size_t links = bench.session().document().flow().links.size();
+
+    EXPECT_TRUE(bench.run(place));
+    EXPECT_TRUE(bench.run(remove));
+
+    EXPECT_TRUE(bench.session().document().flow().findNode("three_phase_1").has_value());
+    EXPECT_EQ(bench.session().document().flow().links.size(), links - 1);
+    const Workbench empty{ formats() };
+    EXPECT_FALSE(place.enabled(empty));
+    EXPECT_FALSE(remove.enabled(empty));
+
+    bench.quit(); // asks about the unsaved changes first
+    EXPECT_FALSE(place.enabled(bench));
+    EXPECT_FALSE(remove.enabled(bench));
+}
+
+TEST(ParameterFields, FollowTheStoredValueUntilEdited)
+{
+    gfc::gui::ParameterFields fields;
+    fields.follow("light");
+
+    EXPECT_EQ(fields.text("P_phase", "2 kW"), "2 kW");
+    fields.setEditing("P_phase", true);
+    fields.text("P_phase", "2 kW") = "5 kW"; // the user types
+    EXPECT_EQ(fields.text("P_phase", "3 kW"), "5 kW");
+    fields.setEditing("cos_phi", false); // another field: no effect
+    fields.setEditing("P_phase", false);
+    EXPECT_EQ(fields.text("P_phase", "3 kW"), "3 kW");
+
+    fields.follow("sound");
+    EXPECT_EQ(fields.node(), "sound");
+}
+
+TEST(ParameterFields, ApplyATextOrKeepItWithTheReason)
+{
+    Workbench bench = openExample();
+    gfc::gui::ParameterFields fields;
+    EXPECT_CONTRACT_VIOLATION(fields.commit(bench.session(), "P_phase"));
+    fields.follow("light");
+
+    fields.text("P_phase", "2 kW") = "4 kW";
+    EXPECT_TRUE(fields.commit(bench.session(), "P_phase"));
+    EXPECT_EQ(bench.session().document().flow().findNode("light")->parameters.at("P_phase").text, "4 kW");
+
+    fields.text("P_phase", "4 kW") = "lots";
+    EXPECT_FALSE(fields.commit(bench.session(), "P_phase"));
+    ASSERT_TRUE(fields.error("P_phase").has_value());
+    EXPECT_EQ(fields.text("P_phase", "4 kW"), "lots"); // kept for correcting
+
+    fields.follow("sound");
+    EXPECT_FALSE(fields.error("P_phase").has_value());
+}
+
+TEST(LibraryPanel, FiltersByIdAndTitleIgnoringCase)
+{
+    gfc::model::NodeType type;
+    type.id = "consumer.three_phase";
+    type.title = "Three-phase consumer";
+
+    EXPECT_TRUE(gfc::gui::LibraryPanel::matches(type, ""));
+    EXPECT_TRUE(gfc::gui::LibraryPanel::matches(type, "THREE"));
+    EXPECT_TRUE(gfc::gui::LibraryPanel::matches(type, "consumer.t"));
+    EXPECT_FALSE(gfc::gui::LibraryPanel::matches(type, "generator"));
+}
+
+} // namespace

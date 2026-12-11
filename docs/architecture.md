@@ -55,7 +55,7 @@ the library `power.events.json`. Other domains (water, data networks, …) get t
 flowchart TB
     subgraph frontends["Front-ends (replaceable, ARC-004)"]
         cli["gfc.cli<br/>gfc-cli · composition root injects the file formats"]
-        gui["gfc_gui<br/>GUI (planned)"]
+        gui["gfc_gui<br/>GenericFlowCreator · node editor (src/gui)"]
     end
     app["gfc.app<br/>find · load · validate · save"]
     engine["gfc.engine<br/>evaluate a flow in data-flow order"]
@@ -85,7 +85,7 @@ flowchart TB
     nlohmann[("nlohmann/json")]
 
     cli --> app & engine & json
-    gui -.-> app & engine
+    gui --> app & engine & json
     app --> model
     engine --> model
     json --> data
@@ -108,7 +108,7 @@ flowchart TB
 | `gfc.app` (`gfc_app`) | Use cases shared by front-ends: load, validate, save | model | – |
 | `gfc.io.json` (`gfc_io_json`) | JSON format | data | nlohmann/json (private) |
 | `gfc.cli` (`gfc_cli_lib`, `gfc-cli`) | Command-line front-end | app, engine | – |
-| `gfc_gui` | GUI front-end (stub; next step) | core | ImGui, GLFW, Vulkan (planned) |
+| `gfc_gui` (`gfc.ui`, `gfc.editor`, `gfc.gui.settings`, `gfc.gui.app`, backends) | GUI front-end: node editor, panels, commands, settings (see `src/gui/README.md`) | app, engine, model, io.json | Dear ImGui (docking), GLFW, Vulkan (private to the backends and `gfc.gui.app`) |
 
 Only `gfc.units` exposes a third-party library (mp-units) to its users, because quantities are the
 domain (see the dependency rules in requirements §11). nlohmann/json and spdlog are private.
@@ -122,6 +122,9 @@ domain (see the dependency rules in requirements §11). nlohmann/json and spdlog
 | **Units and kinds** (UNT-005) | `units::Registry` | Built-in catalogue (`:catalogue`) + `kinds`/`units` sections of libraries | New unit or derived kind: JSON. New base dimension or kind with special semantics: one line in the catalogue. |
 | **Domain knowledge** | Libraries (`gfc.library/1`) | `power.events` | New JSON library; no code change. |
 | **Formula functions** | Built-in function set in `gfc.expr` | `sum min max avg abs sqrt if positions` | Add a case to `:check` and `:evaluate` (pure functions over `Value`). |
+| **GUI command** | `ui::Command<Target>` (presentation + type-erased action) in a `ui::CommandRegistry` | editor commands (`gfc.editor:commands`), application commands (`Workbench`) | Register a command; menus, shortcuts, the Shortcuts panel and the settings follow. |
+| **GUI panel** | `Panel` concept, stored as `AnyPanel` | Flows, Problems, Library, Inspector, Canvas, Shortcuts | `EditorLayer::addPanel`; it gets a dock place, a View menu toggle and saved visibility. |
+| **Flow edit in the GUI** | `FlowEdit` concept, applied by `Session::apply` / `Document::apply` | `PlaceNode`, `RemoveNodes`, `ConnectPins`, `DisconnectPin`, `SetParameter` | A value type with `apply(catalog, flow)`; undo, re-evaluation and refusal reasons come for free. |
 
 ## 5. Units: mp-units at compile time, safe runtime values
 
@@ -342,6 +345,8 @@ functions `sum min max avg abs sqrt if positions`. Limits: 4096 characters, nest
 | Dimension exponents | ±32 | `units::MAX_EXPONENT` |
 | Pins per group | 1024 | library decoder |
 | Numbers | finite only; overflow, division by zero and `sqrt` of negatives are evaluation errors | `gfc.units`, `gfc.expr` |
+| GUI settings file | 1 MiB; ids ≤ 64 bytes, paths ≤ 4096 bytes, ≤ 256 panels or shortcuts, 10 recent files; invalid entries are skipped with a warning | `gui::detail::MAX_*`, `Settings::MAX_RECENT` |
+| GUI undo history | 200 steps per flow | `editor::History::DEFAULT_LIMIT` |
 
 Syntax trees are stored as flat arrays with children before parents. Checker and evaluator walk them
 in a loop, so even `1+1+…+1` with thousands of terms needs no recursion.
@@ -353,13 +358,16 @@ in a loop, so even `1+1+…+1` with thousands of terms needs no recursion.
 | Unit | `tests/unit/<module>` | every module, including all error messages of the decoders and the checker |
 | Integration | `tests/unit/engine`, `tests/unit/app` | the festival example end to end, file handling |
 | System | `tests/system` | the real `gfc-cli` on the examples and on invalid files |
-| Fuzz | `tests/fuzz` | command line, JSON, quantity strings, formulas (AFL++, corpus replayed in every build) |
+| GUI | `tests/unit/ui`, `tests/unit/editor`, `tests/unit/gui` | the ImGui-free GUI logic directly; panels, menus, dialogs and docking headless: real ImGui frames without a renderer, driven by mouse and keyboard events |
+| Fuzz | `tests/fuzz` | command line, JSON, quantity strings, formulas, GUI settings files (AFL++, corpus replayed in every build) |
 | Sanitizers | preset `gcc-asan-ubsan`, `gcc-tsan` | all tests under AddressSanitizer + UndefinedBehaviorSanitizer (abort on the first finding) and ThreadSanitizer |
 
 ## 11. Roadmap
 
 1. JSON schemas for libraries and flows (DOC-005).
-2. GUI node editor on top of `gfc.app`/`gfc.model`/`gfc.engine` (§7 of the requirements).
+2. GUI node editor on top of `gfc.app`/`gfc.model`/`gfc.engine` (§7 of the requirements): editing,
+   docking panels, commands and settings are in place; open are a native file dialog, recovery after a
+   lost GPU device, crash recovery of unsaved flows and tests on Windows and macOS.
 3. Library features: voltage drop over cable length, simultaneity factors, energy per day.
 4. Library dependencies (`requires`) and version ranges for flows.
 

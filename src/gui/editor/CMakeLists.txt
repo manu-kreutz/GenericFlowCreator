@@ -23,7 +23,9 @@ target_sources(
            FILES
            editor.cppm
            canvas.cppm
+           commands.cppm
            document.cppm
+           edits.cppm
            history.cppm
            hit_test.cppm
            interaction.cppm

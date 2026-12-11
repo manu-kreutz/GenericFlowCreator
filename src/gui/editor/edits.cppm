@@ -1,0 +1,141 @@
+// The edits a user makes to a flow, as values (GUI-003, ARC-007). Every edit is a small type with
+// `apply(catalog, flow) -> model::EditResult`; the FlowEdit concept names that requirement, so the
+// document applies any edit the same way - one undo step, evaluation, fresh views - and a new kind of edit
+// is a new type, not a change to the document. The rules themselves are those of gfc.model, shared with
+// the CLI and the loaders.
+export module gfc.editor:edits;
+
+import std;
+import gfc.model;
+import gfc.ui;
+import :layout;
+
+export namespace gfc::editor {
+
+/// An edit of a flow: `model::EditResult apply(const model::Catalog &, model::Flow) const`, which returns the
+/// edited flow or the reason why the edit is refused.
+/// @tparam E  the edit type.
+template<typename E>
+concept FlowEdit = requires(const E & edit, const model::Catalog & catalog, model::Flow flow) {
+    { edit.apply(catalog, std::move(flow)) } -> std::same_as<model::EditResult>;
+};
+
+/// Places a new node at a position on the canvas.
+struct PlaceNode
+{
+    model::Node node;  ///< The node; its parameter texts are checked.
+    ui::Vec2 position; ///< Its top-left corner in canvas units.
+
+    /// @brief Adds the node and stores its position in the flow's layout.
+    /// @param[in] catalog  the loaded libraries.
+    /// @param[in] flow     the flow to edit.
+    /// @return the edited flow, or why the node cannot be added.
+    [[nodiscard]] model::EditResult apply(const model::Catalog & catalog, model::Flow flow) const
+    {
+        model::EditResult added = model::addNode(catalog, std::move(flow), node);
+        if (added.has_value())
+        {
+            Positions positions = readPositions(added->layout);
+            positions.insert_or_assign(node.id, position);
+            added->layout = writePositions(added->layout, positions);
+        }
+        return added;
+    }
+};
+
+/// Removes nodes together with their links.
+struct RemoveNodes
+{
+    std::vector<std::string> ids; ///< The node ids.
+
+    /// @brief Removes the nodes one after the other.
+    /// @param[in] catalog  the loaded libraries (unused: removing needs no definitions).
+    /// @param[in] flow     the flow to edit.
+    /// @return the edited flow, or the first node that does not exist.
+    [[nodiscard]] model::EditResult apply([[maybe_unused]] const model::Catalog & catalog, model::Flow flow) const
+    {
+        model::EditResult result{ std::move(flow) };
+        for (const std::string & id : ids)
+        {
+            const auto remove = [&id](model::Flow current)
+            {
+                return model::removeNode(std::move(current), id);
+            };
+            result = std::move(result).and_then(remove);
+        }
+        return result;
+    }
+};
+
+/// Links an output pin to an input pin (UNT-004, GUI-004).
+struct ConnectPins
+{
+    model::Link link; ///< The link, from the output to the input.
+
+    /// @brief Adds the link if the pins fit.
+    /// @param[in] catalog  the loaded libraries.
+    /// @param[in] flow     the flow to edit.
+    /// @return the edited flow, or why the pins cannot be linked.
+    [[nodiscard]] model::EditResult apply(const model::Catalog & catalog, model::Flow flow) const
+    {
+        return model::connect(catalog, std::move(flow), link);
+    }
+};
+
+/// Removes the link into an input pin.
+struct DisconnectPin
+{
+    model::PinRef to; ///< The input pin.
+
+    /// @brief Removes the link.
+    /// @param[in] catalog  the loaded libraries (unused: removing needs no definitions).
+    /// @param[in] flow     the flow to edit.
+    /// @return the edited flow, or an error if no link ends at the pin.
+    [[nodiscard]] model::EditResult apply([[maybe_unused]] const model::Catalog & catalog, model::Flow flow) const
+    {
+        return model::disconnect(std::move(flow), to);
+    }
+};
+
+/// Sets a parameter of a node to a value the user typed.
+struct SetParameter
+{
+    std::string node;             ///< The node id.
+    model::ParameterInput values; ///< The parameter name and the value text, e.g. "P" and "2 kW".
+
+    /// @brief Parses and checks the value and sets it.
+    /// @param[in] catalog  the loaded libraries.
+    /// @param[in] flow     the flow to edit.
+    /// @return the edited flow, or why the value is refused.
+    [[nodiscard]] model::EditResult apply(const model::Catalog & catalog, model::Flow flow) const
+    {
+        return model::setParameter(catalog, std::move(flow), node, values);
+    }
+};
+
+static_assert(FlowEdit<PlaceNode> && FlowEdit<RemoveNodes> && FlowEdit<ConnectPins> && FlowEdit<DisconnectPin> && FlowEdit<SetParameter>);
+
+/// @brief Finds an id for a new node of a type: the last part of the type id and the first free number,
+/// e.g. "three_phase_2" for the type "consumer.three_phase" when "three_phase_1" is taken.
+/// @param[in] flow     the flow the node is added to.
+/// @param[in] type_id  the node type id.
+/// @return an id that no node of @p flow has.
+[[nodiscard]] std::string newNodeId(const model::Flow & flow, std::string_view type_id)
+{
+    const std::size_t last_dot = type_id.rfind('.');
+    const std::string_view base = last_dot == std::string_view::npos ? type_id : type_id.substr(last_dot + 1);
+    const std::string_view stem = base.empty() ? std::string_view{ "node" } : base;
+    // Every node takes at most one of the numbers, so among nodes.size() + 1 numbers one is free.
+    const std::size_t candidates = flow.nodes.size() + 1;
+    for (const std::size_t number : std::views::iota(std::size_t{ 1 }, candidates + 1))
+    {
+        std::string id = std::format("{}_{}", stem, number);
+        if (!flow.findNode(id).has_value())
+        {
+            return id;
+        }
+    }
+    std::unreachable();
+}
+
+} // namespace gfc::editor

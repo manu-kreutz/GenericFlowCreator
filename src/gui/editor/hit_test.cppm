@@ -6,6 +6,7 @@ module;
 export module gfc.editor:hit_test;
 
 import std;
+import gfc.core;
 import gfc.model;
 import gfc.ui;
 import :layout;
@@ -116,6 +117,22 @@ struct Scene
         const auto position = placed.find(view.id);
         const ui::Vec2 corner = position == placed.end() ? ui::Vec2{} : position->second;
         return ui::Rect::fromSize(corner, view.size);
+    }
+
+    /// @brief Finds the view of a pin.
+    /// @param[in] ref  the pin.
+    /// @return the pin view, or std::nullopt if the node or the pin does not exist.
+    [[nodiscard]] core::OptionalRef<PinView> pin(const model::PinRef & ref) const
+    {
+        const auto view_of = [this](std::size_t index) -> const NodeView &
+        {
+            return views[index];
+        };
+        return find(ref.node).transform(view_of).and_then(
+            [&ref](const NodeView & view)
+            {
+                return findPin(view, ref);
+            });
     }
 
     /// @brief The canvas position of a pin centre.

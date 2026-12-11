@@ -12,18 +12,11 @@ import gfc.core;
 import gfc.editor;
 import gfc.ui;
 
-import :commands;
-import :panels;
-import :unsaved_dialog;
+import :menus;
+import :widgets;
+import :workbench;
 
 export namespace gfc::gui {
-
-/// What the title bar asks the layer to do after the frame.
-enum class TitleBarAction : std::uint8_t
-{
-    NONE,      ///< Nothing.
-    OPEN_PATH, ///< Show the dialog that opens a path.
-};
 
 /// @brief The window title: the active flow file, marked with * while it has unsaved changes.
 /// @param[in] session  the editor session.
@@ -37,78 +30,14 @@ enum class TitleBarAction : std::uint8_t
         return std::string{ application };
     }
     const std::string_view unsaved = document.dirty() ? "*" : "";
-    return std::format("{}{} - {}", document.path().filename().string(), unsaved, application);
-}
-
-/// @brief Draws the File menu.
-/// @param[in,out] session  the editor session.
-/// @param[in,out] context  the application services (quitting).
-/// @return OPEN_PATH if "Open..." was chosen.
-TitleBarAction fileMenu(editor::Session & session, ui::AppContext & context)
-{
-    TitleBarAction action = TitleBarAction::NONE;
-    if (!ImGui::BeginMenu("File"))
-    {
-        return action;
-    }
-    if (ImGui::MenuItem("Open..."))
-    {
-        action = TitleBarAction::OPEN_PATH;
-    }
-    commandItem(session, editor::Command::RELOAD);
-    commandItem(session, editor::Command::SAVE);
-    ImGui::Separator();
-    if (ImGui::MenuItem("Quit", "Ctrl+Q"))
-    {
-        quit(session, context);
-    }
-    ImGui::EndMenu();
-    return action;
-}
-
-/// @brief Draws the Edit menu.
-/// @param[in,out] session  the editor session.
-void editMenu(editor::Session & session)
-{
-    if (!ImGui::BeginMenu("Edit"))
-    {
-        return;
-    }
-    commandItem(session, editor::Command::UNDO);
-    commandItem(session, editor::Command::REDO);
-    ImGui::Separator();
-    commandItem(session, editor::Command::SELECT_ALL);
-    commandItem(session, editor::Command::CLEAR_SELECTION);
-    ImGui::EndMenu();
-}
-
-/// @brief Draws the View menu.
-/// @param[in,out] session  the editor session.
-/// @param[in,out] context  the application services (theme).
-void viewMenu(editor::Session & session, ui::AppContext & context)
-{
-    if (!ImGui::BeginMenu("View"))
-    {
-        return;
-    }
-    commandItem(session, editor::Command::AUTO_ARRANGE);
-    commandItem(session, editor::Command::FIT_VIEW);
-    commandItem(session, editor::Command::RESET_ZOOM);
-    ImGui::Separator();
-    const bool dark = context.theme() == ui::ThemeKind::DARK;
-    constexpr const char * NO_SHORTCUT = nullptr;
-    if (ImGui::MenuItem("Dark theme", NO_SHORTCUT, dark))
-    {
-        context.setTheme(dark ? ui::ThemeKind::LIGHT : ui::ThemeKind::DARK);
-    }
-    ImGui::EndMenu();
+    return std::format("{}{} - {}", editor::displayName(document.path()), unsaved, application);
 }
 
 /// @brief Draws the window buttons (minimise, maximise, close) at the right end of the bar.
-/// @param[in,out] session  the editor session, asked before closing loses unsaved changes.
-/// @param[in,out] context  the application services (window, closing).
+/// @param[in,out] bench    the workbench, asked before closing loses unsaved changes.
+/// @param[in,out] context  the application services (window).
 /// @param[in]     height   the height of the bar; the buttons are square.
-void windowButtons(editor::Session & session, ui::AppContext & context, float height)
+void windowButtons(Workbench & bench, ui::AppContext & context, float height)
 {
     constexpr int BUTTON_COUNT = 3;
     const ImVec2 button_size{ height, height };
@@ -128,7 +57,7 @@ void windowButtons(editor::Session & session, ui::AppContext & context, float he
     ImGui::SameLine(0.0F, 0.0F);
     if (ImGui::Button("X", button_size))
     {
-        quit(session, context);
+        bench.quit();
     }
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
@@ -166,34 +95,30 @@ void dragCaption(ui::AppContext & context)
     }
 }
 
-/// @brief Draws the main menu bar, and the title bar controls where the UI draws the title bar.
-/// @param[in,out] session         the editor session.
+/// @brief Draws the main menu bar - the menus of the command registry - and the title bar controls where
+/// the UI draws the title bar.
+/// @param[in,out] bench           the workbench.
 /// @param[in,out] context         the application services.
 /// @param[in]     caption_height  the height of a custom title bar in pixels.
-/// @return what the layer should do after the frame.
-TitleBarAction titleBar(editor::Session & session, ui::AppContext & context, float caption_height)
+void titleBar(Workbench & bench, ui::AppContext & context, float caption_height)
 {
     const bool custom = context.window().customTitleBar();
     // The bar is font size + 2 · padding tall, so padding = (height − font size) / 2 gives the caption height.
     const float padding = std::max(ImGui::GetStyle().FramePadding.y, (caption_height - ImGui::GetFontSize()) * 0.5F);
     const ImVec2 frame_padding{ ImGui::GetStyle().FramePadding.x, custom ? padding : ImGui::GetStyle().FramePadding.y };
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, frame_padding);
-    TitleBarAction action = TitleBarAction::NONE;
     if (ImGui::BeginMainMenuBar())
     {
-        action = fileMenu(session, context);
-        editMenu(session);
-        viewMenu(session, context);
+        mainMenus(bench);
         if (custom)
         {
-            centeredTitle(windowTitle(session));
-            windowButtons(session, context, ImGui::GetWindowHeight());
+            centeredTitle(windowTitle(bench.session()));
+            windowButtons(bench, context, ImGui::GetWindowHeight());
             dragCaption(context);
         }
         ImGui::EndMainMenuBar();
     }
     ImGui::PopStyleVar();
-    return action;
 }
 
 } // namespace gfc::gui

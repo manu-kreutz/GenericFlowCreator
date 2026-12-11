@@ -5,6 +5,7 @@ import std;
 import gfc.core;
 import gfc.data;
 import gfc.gui.app;
+import gfc.gui.settings;
 import gfc.io.json;
 import gfc.ui;
 import gfc.ui.glfw;
@@ -25,6 +26,46 @@ namespace {
     return arguments | std::views::drop(1) | std::views::transform(to_path) | std::ranges::to<std::vector>();
 }
 
+/// Where the GUI keeps the user's settings and its panel layout.
+struct ConfigFiles
+{
+    std::optional<std::filesystem::path> settings; ///< The settings file; nullopt: not stored.
+    std::filesystem::path layout;                  ///< ImGui's layout file; empty: not stored.
+};
+
+/// @brief Finds the configuration files in the user's configuration folder (see gfc::gui::configDirectory).
+/// @return the files; none if no configuration folder is known.
+[[nodiscard]] ConfigFiles configFiles()
+{
+    const auto directory = gfc::gui::configDirectory(gfc::gui::readConfigEnvironment());
+    if (!directory.has_value())
+    {
+        gfc::log::warn("no configuration folder known: settings and layout are not stored");
+        return {};
+    }
+    std::error_code error;
+    std::filesystem::create_directories(*directory, error); // ImGui writes the layout file but no folder
+    return { .settings = *directory / "settings.json", .layout = *directory / "layout.ini" };
+}
+
+/// @brief Reads the user's settings, logging what had to be skipped.
+/// @param[in] files    the configuration files.
+/// @param[in] formats  the supported file formats.
+/// @return the settings and where to write them.
+[[nodiscard]] gfc::gui::SettingsStore readSettings(const ConfigFiles & files, const gfc::data::FormatSet & formats)
+{
+    if (!files.settings.has_value())
+    {
+        return {};
+    }
+    gfc::gui::LoadedSettings loaded = gfc::gui::loadSettings(*files.settings, formats);
+    for (const std::string & warning : loaded.warnings)
+    {
+        gfc::log::warn("settings: {}", warning);
+    }
+    return { .settings = std::move(loaded.settings), .file = files.settings };
+}
+
 /// @brief Builds the backends, pushes the editor layer and runs the main loop until the window closes.
 /// @param[in] paths  files and folders to open at the start.
 void runGui(std::vector<std::filesystem::path> paths)
@@ -39,14 +80,16 @@ void runGui(std::vector<std::filesystem::path> paths)
     };
     const ui::vulkan::RendererSpec renderer_spec{};
     ui::vulkan::Renderer renderer{ extensions, create_surface, platform.framebufferSize(), renderer_spec };
-    ui::imgui::GlfwVulkanBackend backend{ platform, renderer, ui::imgui::BackendSpec{} };
+    const ConfigFiles files = configFiles();
+    ui::imgui::GlfwVulkanBackend backend{ platform, renderer, ui::imgui::BackendSpec{ .settings_file = files.layout } };
     gfc::log::info("GUI backend: {}", backend.description());
 
     ui::Application application{ backend };
     gfc::data::FormatSet formats{ { gfc::io::json::format() } };
+    gfc::gui::SettingsStore store = readSettings(files, formats);
     // The custom title bar is as tall as the chrome metrics say, in pixels of the current display scale.
     const float caption_height = backend.chrome().caption_height * backend.scale();
-    application.emplaceLayer<gfc::gui::EditorLayer>(std::move(formats), std::move(paths), caption_height);
+    application.emplaceLayer<gfc::gui::EditorLayer>(std::move(formats), std::move(paths), caption_height, std::move(store));
     application.run(backend);
 }
 
