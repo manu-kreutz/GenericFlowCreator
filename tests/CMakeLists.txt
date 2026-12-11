@@ -105,8 +105,20 @@ target_compile_definitions(
 # The GUI framework has no third-party dependency, so it is tested in every configuration (TST-002).
 gfc_add_test(
     gfc_ui_unit_tests
-    SOURCES unit/ui/layer_test.cpp
+    SOURCES unit/ui/layer_test.cpp unit/ui/values_test.cpp
     LIBRARIES gfc::ui
+)
+
+# The node editor core uses no GUI library either; it is tested with the shipped example and with
+# hand-made scenes, and saves into temporary copies of the example.
+gfc_add_test(
+    gfc_editor_unit_tests
+    SOURCES unit/editor/editor_test.cpp
+    LIBRARIES gfc::editor gfc::io_json
+)
+target_compile_definitions(
+    gfc_editor_unit_tests PRIVATE GFC_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples"
+                                  GFC_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/system/data"
 )
 
 # The editor layer runs in a headless Dear ImGui context, so it needs the GUI libraries but no window.
