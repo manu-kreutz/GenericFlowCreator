@@ -14,6 +14,7 @@ import gfc.ui;
 
 import :commands;
 import :panels;
+import :unsaved_dialog;
 
 export namespace gfc::gui {
 
@@ -59,7 +60,7 @@ TitleBarAction fileMenu(editor::Session & session, ui::AppContext & context)
     ImGui::Separator();
     if (ImGui::MenuItem("Quit", "Ctrl+Q"))
     {
-        context.requestClose();
+        quit(session, context);
     }
     ImGui::EndMenu();
     return action;
@@ -104,9 +105,10 @@ void viewMenu(editor::Session & session, ui::AppContext & context)
 }
 
 /// @brief Draws the window buttons (minimise, maximise, close) at the right end of the bar.
+/// @param[in,out] session  the editor session, asked before closing loses unsaved changes.
 /// @param[in,out] context  the application services (window, closing).
 /// @param[in]     height   the height of the bar; the buttons are square.
-void windowButtons(ui::AppContext & context, float height)
+void windowButtons(editor::Session & session, ui::AppContext & context, float height)
 {
     constexpr int BUTTON_COUNT = 3;
     const ImVec2 button_size{ height, height };
@@ -126,7 +128,7 @@ void windowButtons(ui::AppContext & context, float height)
     ImGui::SameLine(0.0F, 0.0F);
     if (ImGui::Button("X", button_size))
     {
-        context.requestClose();
+        quit(session, context);
     }
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
@@ -185,7 +187,7 @@ TitleBarAction titleBar(editor::Session & session, ui::AppContext & context, flo
         if (custom)
         {
             centeredTitle(windowTitle(session));
-            windowButtons(context, ImGui::GetWindowHeight());
+            windowButtons(session, context, ImGui::GetWindowHeight());
             dragCaption(context);
         }
         ImGui::EndMainMenuBar();

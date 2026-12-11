@@ -26,7 +26,7 @@ export namespace gfc::editor {
 /// What the user can do with the editor.
 enum class Command : std::uint8_t
 {
-    RELOAD,          ///< Load the files again from disk.
+    RELOAD,          ///< Load the files again from disk (asks first if that would lose changes).
     SAVE,            ///< Write the active flow (with its layout) to its file.
     UNDO,            ///< Undo the last change.
     REDO,            ///< Redo the last undone change.
@@ -84,6 +84,35 @@ struct Notice
     [[nodiscard]] bool operator==(const Notice &) const = default;
 };
 
+/// Opening other files (also reloading), waiting until the user decides about unsaved changes.
+struct OpenPaths
+{
+    std::vector<std::filesystem::path> paths; ///< The files and folders to open.
+
+    /// @brief Compares the paths.
+    /// @return true if both open the same paths.
+    [[nodiscard]] bool operator==(const OpenPaths &) const = default;
+};
+
+/// Quitting the application, waiting until the user decides about unsaved changes.
+struct Quit
+{
+    /// @brief All quit actions are equal.
+    /// @return true.
+    [[nodiscard]] bool operator==(const Quit &) const = default;
+};
+
+/// An action that would lose unsaved changes and therefore waits for the user's answer.
+using GuardedAction = std::variant<OpenPaths, Quit>;
+
+/// The user's answer to "save the unsaved changes?".
+enum class Answer : std::uint8_t
+{
+    SAVE,    ///< Save every changed flow, then run the action.
+    DISCARD, ///< Run the action and lose the changes.
+    CANCEL,  ///< Do not run the action.
+};
+
 /// The open document, its interaction and the commands on it.
 class Session
 {
@@ -107,6 +136,60 @@ public:
         _interaction.cancel();
         _fit_pending = true;
         _notice = loadNotice();
+    }
+
+    /// @brief Opens libraries and flows unless that would lose unsaved changes; then the opening waits for
+    /// the user's answer (see pending() and answer()).
+    /// @param[in] paths  files and directories.
+    void requestOpen(std::span<const std::filesystem::path> paths)
+    {
+        OpenPaths action{ .paths = { std::from_range, paths } };
+        if (_document.hasUnsavedChanges())
+        {
+            _pending = std::move(action);
+            return;
+        }
+        open(action.paths);
+    }
+
+    /// @brief Asks to quit the application.
+    /// @return true if the application may quit now; false if the quit waits for the user's answer about
+    ///         unsaved changes (see pending() and answer()).
+    [[nodiscard]] bool requestQuit()
+    {
+        if (_document.hasUnsavedChanges())
+        {
+            _pending = Quit{};
+            return false;
+        }
+        return true;
+    }
+
+    /// @brief The action waiting for the user's answer about unsaved changes.
+    /// @return the action, or std::nullopt if nothing waits.
+    [[nodiscard]] const std::optional<GuardedAction> & pending() const noexcept
+    {
+        return _pending;
+    }
+
+    /// @brief Answers the question about unsaved changes and runs the waiting action unless the answer is
+    /// CANCEL or the changes could not be saved (the notice then tells why).
+    /// @param[in] answer  the user's answer.
+    /// @return true if the waiting action was a quit and the application may quit now.
+    /// @pre an action is waiting.
+    bool answer(Answer answer) GFC_PRE(pending().has_value())
+    {
+        GuardedAction action = *std::exchange(_pending, std::nullopt);
+        if (answer == Answer::CANCEL || (answer == Answer::SAVE && !saveAll()))
+        {
+            return false;
+        }
+        if (const auto * open_paths = std::get_if<OpenPaths>(&action))
+        {
+            open(open_paths->paths);
+            return false;
+        }
+        return true;
     }
 
     /// @brief Activates another loaded flow.
@@ -144,7 +227,7 @@ public:
     /// @return false e.g. for Undo without history or for anything while a drag is in progress.
     [[nodiscard]] bool canExecute(Command command) const noexcept
     {
-        if (_interaction.active())
+        if (_interaction.active() || _pending.has_value())
         {
             return false;
         }
@@ -302,11 +385,21 @@ private:
         _document.state().selection = _document.flow().nodes | std::views::transform(&model::Node::id) | std::ranges::to<Selection>();
     }
 
-    /// @brief Loads the same paths again.
+    /// @brief Loads the same paths again, unless that would lose unsaved changes (see requestOpen).
     void reload()
     {
         const std::vector<std::filesystem::path> sources{ std::from_range, _document.sources() };
-        open(sources);
+        requestOpen(sources);
+    }
+
+    /// @brief Writes every changed flow and reports the outcome.
+    /// @return true if all were written.
+    bool saveAll()
+    {
+        const auto written = _document.saveAll(_formats);
+        _notice = written.has_value() ? Notice{ .severity = core::Severity::INFO, .text = std::format("Saved {} file(s)", *written) }
+                                      : Notice{ .severity = core::Severity::ERROR, .text = core::format(written.error()) };
+        return written.has_value();
     }
 
     /// @brief Writes the active flow and reports the outcome.
@@ -334,14 +427,15 @@ private:
         };
     }
 
-    data::FormatSet _formats;      ///< Supported file formats.
-    NodeStyle _style;              ///< Node sizes.
-    Document _document;            ///< The open document.
-    Interaction _interaction;      ///< Pointer interaction.
-    Overlay _overlay;              ///< Pointer feedback of the last update.
-    ui::Vec2 _view_size;           ///< Size of the editor view in the last update.
-    bool _fit_pending{};           ///< Fit the view at the next update.
-    std::optional<Notice> _notice; ///< Last status message.
+    data::FormatSet _formats;              ///< Supported file formats.
+    NodeStyle _style;                      ///< Node sizes.
+    Document _document;                    ///< The open document.
+    Interaction _interaction;              ///< Pointer interaction.
+    Overlay _overlay;                      ///< Pointer feedback of the last update.
+    ui::Vec2 _view_size;                   ///< Size of the editor view in the last update.
+    bool _fit_pending{};                   ///< Fit the view at the next update.
+    std::optional<Notice> _notice;         ///< Last status message.
+    std::optional<GuardedAction> _pending; ///< Action waiting for the answer about unsaved changes.
 };
 
 } // namespace gfc::editor

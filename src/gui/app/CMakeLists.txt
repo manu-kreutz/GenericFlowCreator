@@ -25,6 +25,7 @@ target_sources(
            open_dialog.cppm
            panels.cppm
            title_bar.cppm
+           unsaved_dialog.cppm
 )
 
 target_link_libraries(

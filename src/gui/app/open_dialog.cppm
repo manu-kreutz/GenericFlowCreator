@@ -71,7 +71,7 @@ private:
             return;
         }
         const std::array paths{ std::filesystem::path{ entered } };
-        session.open(paths);
+        session.requestOpen(paths);
     }
 
     std::array<char, PATH_CAPACITY> _buffer{}; ///< The text of the path field.

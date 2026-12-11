@@ -4,6 +4,7 @@
 import std;
 import gfc.core;
 import gfc.data;
+import gfc.editor;
 import gfc.gui.app;
 import gfc.io.json;
 import gfc.ui;
@@ -300,6 +301,66 @@ TEST(EditorLayer, OpensAPathTypedIntoTheOpenDialog)
 
     EXPECT_TRUE(layer.session().document().hasFlow());
     EXPECT_FALSE(ImGui::GetIO().WantTextInput); // the dialog closed
+}
+
+/// @brief Tells whether a modal dialog is open.
+/// @return true if any popup is open.
+[[nodiscard]] bool dialogOpen()
+{
+    return ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+}
+
+TEST(EditorLayer, ClosesAtOnceWithoutUnsavedChanges)
+{
+    const HeadlessImGui imgui;
+    AppContext context = customChromeContext();
+    EditorLayer layer{ formats(), { example() }, CAPTION_HEIGHT };
+    layer.onAttach(context);
+    HeadlessImGui::frame(layer, context);
+
+    EXPECT_FALSE(layer.onEvent(gfc::ui::WindowCloseRequested{}, context)); // the application closes the window
+}
+
+TEST(EditorLayer, AsksBeforeClosingWithUnsavedChangesAndCanCancel)
+{
+    const HeadlessImGui imgui;
+    AppContext context = customChromeContext();
+    EditorLayer layer{ formats(), { example() }, CAPTION_HEIGHT };
+    layer.onAttach(context);
+    HeadlessImGui::frame(layer, context);
+    pressKey(layer, context, ImGuiKey_L, true); // arranging changes the example's empty layout
+
+    EXPECT_TRUE(layer.onEvent(gfc::ui::WindowCloseRequested{}, context)); // the window stays open
+    HeadlessImGui::frame(layer, context);
+    EXPECT_TRUE(dialogOpen());
+
+    pressKey(layer, context, ImGuiKey_Escape, false);
+
+    EXPECT_FALSE(dialogOpen());
+    EXPECT_FALSE(context.closeRequested());
+    EXPECT_TRUE(layer.session().document().dirty());
+}
+
+TEST(EditorLayer, AsksBeforeQuittingOrOpeningWithUnsavedChanges)
+{
+    const HeadlessImGui imgui;
+    AppContext context = customChromeContext();
+    EditorLayer layer{ formats(), { example() }, CAPTION_HEIGHT };
+    layer.onAttach(context);
+    HeadlessImGui::frame(layer, context);
+    pressKey(layer, context, ImGuiKey_L, true);
+
+    pressKey(layer, context, ImGuiKey_Q, true);
+    EXPECT_FALSE(context.closeRequested());
+    EXPECT_EQ(layer.session().pending(), gfc::editor::GuardedAction{ gfc::editor::Quit{} });
+    pressKey(layer, context, ImGuiKey_Escape, false);
+
+    click(layer, context, { DISPLAY_SIZE.x - (CAPTION_HEIGHT * 0.5F), CAPTION_HEIGHT * 0.5F }); // the close button
+    EXPECT_FALSE(context.closeRequested());
+    pressKey(layer, context, ImGuiKey_Escape, false);
+
+    EXPECT_TRUE(layer.onEvent(gfc::ui::FilesDropped{ .paths = { example() } }, context));
+    EXPECT_TRUE(std::holds_alternative<gfc::editor::OpenPaths>(*layer.session().pending()));
 }
 
 TEST(PanelLayout, CoversTheWorkAreaWithoutOverlap)

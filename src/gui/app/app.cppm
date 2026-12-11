@@ -17,6 +17,7 @@ export import :commands;
 export import :open_dialog;
 export import :panels;
 export import :title_bar;
+export import :unsaved_dialog;
 
 export namespace gfc::gui {
 
@@ -60,18 +61,23 @@ public:
         }
     }
 
-    /// @brief Opens dropped files and folders.
+    /// @brief Opens dropped files and folders, and keeps the window open while closing would lose unsaved
+    /// changes (the user is asked first).
     /// @param[in]     event    the event.
     /// @param[in,out] context  the application services (unused).
-    /// @return true for dropped files, which the layer handles.
+    /// @return true for dropped files and for a close request that waits for the user's answer.
     bool onEvent(const ui::Event & event, [[maybe_unused]] ui::AppContext & context)
     {
+        if (std::holds_alternative<ui::WindowCloseRequested>(event))
+        {
+            return !_session.requestQuit(); // handled (the window stays open) while the user is asked
+        }
         const auto * dropped = std::get_if<ui::FilesDropped>(&event);
         if (dropped == nullptr)
         {
             return false;
         }
-        _session.open(dropped->paths);
+        _session.requestOpen(dropped->paths);
         return true;
     }
 
@@ -82,7 +88,7 @@ public:
         runShortcuts(_session);
         if (!ImGui::GetIO().WantTextInput && ImGui::IsKeyChordPressed(QUIT_CHORD))
         {
-            context.requestClose();
+            quit(_session, context);
         }
         if (titleBar(_session, context, _caption_height) == TitleBarAction::OPEN_PATH)
         {
@@ -95,6 +101,7 @@ public:
         statusBar(_session, layout.status_bar, context, colors);
         drawCanvas(layout.canvas, colors);
         _open_dialog.draw(_session);
+        unsavedDialog(_session, context);
     }
 
 private:
