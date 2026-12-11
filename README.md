@@ -64,7 +64,7 @@ GFC is my playground for two things I enjoy:
 - **Formula language**: parse, type-check and evaluate expressions such as `P_phase / cos_phi`, including indexed values like phases.
 - **Checks with clear messages**: rules such as *"phase imbalance of 4 kW exceeds 3 kW"* are reported per node as errors or warnings.
 - **Modern C++26**: modules, `import std;` and contracts, with sanitizer, fuzzing and ≥ 94 % branch coverage gates in CI.
-- **Front-ends**: `gfc-cli` today; a node editor GUI (GLFW + Vulkan + Dear ImGui) is next.
+- **Two front-ends on the same rules**: `gfc-cli` for scripts and CI, and **GenericFlowCreator**, a node editor (GLFW + Vulkan + Dear ImGui) that shows results and failed checks while you build.
 
 ## Quick start
 
@@ -89,11 +89,38 @@ Everything runs inside the **dev container**. The host only needs Docker and VS 
 > `evaluate` prints the tree from the generator down to every consumer and ends with
 > `10 node(s), 0 error(s), 1 warning(s)`: the food court's phase imbalance from the picture above.
 
+4. Open the example in the node editor (the dev container forwards the window to your desktop, e.g. through WSLg):
+
+   ```bash
+   build/gcc-debug/src/gui/app/GenericFlowCreator examples/power
+   ```
+
 **No build needed?** Every release ships a Linux archive, and `gfc-cli` is published as a container image:
 
 ```bash
 docker run --rm -v "$PWD:/data" ghcr.io/manu-kreutz/gfc validate .   # checks the libraries and flows in the current folder
 ```
+
+<details>
+<summary><b>The node editor</b> (what you can do, shortcuts, settings)</summary>
+<br>
+
+Start it with the files or folders to open, or none and use **File > Open** (Ctrl+O) or drop files onto the window.
+
+- **Place nodes** from the *Library* panel (click, or drag onto the canvas) or with a right click on the canvas.
+- **Connect pins** by dragging from a pin. A link that does not fit turns red and shows why at the pointer.
+- **Edit** parameters in the *Inspector* (double-click a node to open it there), delete nodes and links,
+  undo and redo everything (Ctrl+Z / Ctrl+Y). Values and failed checks update as you edit; the *Problems*
+  panel lists them.
+- **Save** (Ctrl+S), **Save as** (Ctrl+Shift+S), **New flow** (Ctrl+N), **Open recent** in the File menu.
+- **Arrange** the panels by dragging their tabs; hide and show them in the View menu; **View > Reset layout** restores the default.
+- **Change any shortcut** in the *Shortcuts* panel (View menu).
+
+Theme, recent files, panels, shortcuts and the layout are kept in `~/.config/GenericFlowCreator/`
+(or `$GFC_CONFIG_PATH`, `$XDG_CONFIG_HOME/GenericFlowCreator`, `%APPDATA%\GenericFlowCreator`).
+Delete that folder to start fresh. [src/gui/README.md](src/gui/README.md) explains the structure and how to add commands, panels and edits.
+
+</details>
 
 <details>
 <summary><b>Workflow presets</b> (configure, build and test in one command)</summary>
@@ -197,7 +224,7 @@ flowchart LR
     expr["gfc.expr<br/>formula language"] -.-> model
     expr -.-> engine
     engine --> cli["gfc-cli"]
-    engine --> gui["GUI (next)"]
+    engine --> gui["GenericFlowCreator<br/>node editor"]
 ```
 
 A file format (`gfc.io.json`) turns each file into a format-neutral document tree (`gfc.data`). The
@@ -222,7 +249,7 @@ Every directory below has its own `README.md` with its purpose and Mermaid diagr
 | [src/engine](src/engine)   | `gfc.engine`: evaluation of flows |
 | [src/app](src/app)         | `gfc.app`: loading, validating and saving, shared by all front-ends |
 | [src/cli](src/cli)         | `gfc-cli` and its testable `gfc.cli` module |
-| [src/gui](src/gui)         | GUI executable (GLFW + Vulkan + Dear ImGui – next step) |
+| [src/gui](src/gui)         | GenericFlowCreator, the node editor: `gfc.ui` (GUI values, commands), `gfc.editor` (editing, undo, painting), `gfc.gui.settings`, `gfc.gui.app` (panels, docking, menus) and the GLFW + Vulkan + Dear ImGui backends |
 | [examples](examples)       | libraries and flows, starting with the festival power plan |
 | [tests](tests)             | unit, system and fuzz tests |
 | [docker](docker)           | runtime container image of `gfc-cli` (published to GHCR) |
