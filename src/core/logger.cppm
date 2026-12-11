@@ -165,7 +165,9 @@ private:
         std::string name{ core::build_info::PROJECT_NAME };
         _logger = std::make_shared<spdlog::logger>(std::move(name), std::move(file_sink));
         _logger->set_level(spdlog::level::trace);
-        _logger->flush_on(spdlog::level::warn);
+        // Every info message and above is written at once, so a killed or crashed process keeps them;
+        // the many trace and debug messages stay buffered.
+        _logger->flush_on(spdlog::level::info);
     }
 
     /// @brief Determines the log file from GFC_LOG_PATH, or the default log directory, and the start time.
