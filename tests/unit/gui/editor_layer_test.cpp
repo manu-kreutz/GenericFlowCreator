@@ -172,6 +172,136 @@ TEST(EditorLayer, QuitsOnCtrlQ)
     EXPECT_TRUE(context.closeRequested());
 }
 
+/// @brief Clicks with the left mouse button: one frame to move there, one to press and one to release.
+/// @param[in,out] layer     the editor layer.
+/// @param[in,out] context   the application services.
+/// @param[in]     position  the click position in pixels.
+void click(EditorLayer & layer, AppContext & context, ImVec2 position)
+{
+    ImGui::GetIO().AddMousePosEvent(position.x, position.y);
+    HeadlessImGui::frame(layer, context);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    HeadlessImGui::frame(layer, context);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    HeadlessImGui::frame(layer, context);
+}
+
+/// @brief Presses a key chord for one frame and releases it in the next.
+/// @param[in,out] layer    the editor layer.
+/// @param[in,out] context  the application services.
+/// @param[in]     key      the key.
+/// @param[in]     ctrl     whether Ctrl is held.
+void pressKey(EditorLayer & layer, AppContext & context, ImGuiKey key, bool ctrl)
+{
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, ctrl);
+    ImGui::GetIO().AddKeyEvent(key, true);
+    HeadlessImGui::frame(layer, context);
+    ImGui::GetIO().AddKeyEvent(key, false);
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    HeadlessImGui::frame(layer, context);
+}
+
+/// @brief The window requests other than titles since the last call.
+/// @param[in,out] context  the application services.
+/// @return the requests, in order.
+[[nodiscard]] std::vector<gfc::ui::WindowRequest> windowActions(AppContext & context)
+{
+    std::vector<gfc::ui::WindowRequest> actions = context.window().takeRequests();
+    std::erase_if(actions,
+                  [](const gfc::ui::WindowRequest & request)
+                  {
+                      return std::holds_alternative<gfc::ui::SetWindowTitle>(request);
+                  });
+    return actions;
+}
+
+TEST(EditorLayer, RunsCommandsByShortcut)
+{
+    const HeadlessImGui imgui;
+    AppContext context = customChromeContext();
+    EditorLayer layer{ formats(), { example() }, CAPTION_HEIGHT };
+    layer.onAttach(context);
+    HeadlessImGui::frame(layer, context);
+
+    pressKey(layer, context, ImGuiKey_A, true);
+    EXPECT_EQ(layer.session().document().state().selection.size(), layer.session().document().flow().nodes.size());
+
+    pressKey(layer, context, ImGuiKey_Escape, false);
+    EXPECT_TRUE(layer.session().document().state().selection.empty());
+
+    pressKey(layer, context, ImGuiKey_L, true); // the example stores no layout, so arranging changes it
+    EXPECT_TRUE(layer.session().document().dirty());
+    pressKey(layer, context, ImGuiKey_Z, true);
+    EXPECT_FALSE(layer.session().document().dirty());
+}
+
+TEST(EditorLayer, MarksUnsavedChangesInTheTitle)
+{
+    const HeadlessImGui imgui;
+    AppContext context = customChromeContext();
+    EditorLayer layer{ formats(), { example() }, CAPTION_HEIGHT };
+    layer.onAttach(context);
+    HeadlessImGui::frame(layer, context);
+    static_cast<void>(requestedTitles(context));
+
+    pressKey(layer, context, ImGuiKey_L, true);
+
+    EXPECT_EQ(requestedTitles(context), std::vector<std::string>{ "festival.json* - GenericFlowCreator" });
+}
+
+TEST(EditorLayer, DrawsWindowButtonsThatControlTheWindow)
+{
+    const HeadlessImGui imgui;
+    AppContext context = customChromeContext();
+    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT };
+    HeadlessImGui::frame(layer, context);
+    const float half = CAPTION_HEIGHT * 0.5F;
+
+    click(layer, context, { DISPLAY_SIZE.x - (5.0F * half), half });
+    EXPECT_EQ(windowActions(context), std::vector<gfc::ui::WindowRequest>{ gfc::ui::MinimizeWindow{} });
+
+    click(layer, context, { DISPLAY_SIZE.x - (3.0F * half), half });
+    EXPECT_EQ(windowActions(context), std::vector<gfc::ui::WindowRequest>{ gfc::ui::ToggleMaximizeWindow{} });
+
+    click(layer, context, { DISPLAY_SIZE.x * 0.6F, half }); // the empty caption moves the window
+    EXPECT_EQ(windowActions(context),
+              std::vector<gfc::ui::WindowRequest>{ gfc::ui::BeginWindowDrag{ .region = gfc::ui::ChromeRegion::CAPTION } });
+
+    click(layer, context, { DISPLAY_SIZE.x - half, half });
+    EXPECT_TRUE(context.closeRequested());
+}
+
+TEST(EditorLayer, LeavesTheTitleBarToTheSystemWithoutCustomChrome)
+{
+    const HeadlessImGui imgui;
+    AppContext context{ WindowState{ .custom_title_bar = false, .maximized = false }, ThemeKind::LIGHT };
+    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT };
+    HeadlessImGui::frame(layer, context);
+
+    click(layer, context, { DISPLAY_SIZE.x - 10.0F, 10.0F }); // where the close button would be
+
+    EXPECT_FALSE(context.closeRequested());
+    EXPECT_TRUE(windowActions(context).empty());
+}
+
+TEST(EditorLayer, OpensAPathTypedIntoTheOpenDialog)
+{
+    const HeadlessImGui imgui;
+    AppContext context = customChromeContext();
+    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT };
+    HeadlessImGui::frame(layer, context);
+
+    click(layer, context, { 20.0F, CAPTION_HEIGHT * 0.5F });  // the File menu
+    click(layer, context, { 40.0F, CAPTION_HEIGHT + 15.0F }); // its first item, "Open..."
+    HeadlessImGui::frame(layer, context);                     // the dialog appears and focuses its field
+    ImGui::GetIO().AddInputCharactersUTF8(example().string().c_str());
+    HeadlessImGui::frame(layer, context);
+    pressKey(layer, context, ImGuiKey_Enter, false);
+
+    EXPECT_TRUE(layer.session().document().hasFlow());
+    EXPECT_FALSE(ImGui::GetIO().WantTextInput); // the dialog closed
+}
+
 TEST(PanelLayout, CoversTheWorkAreaWithoutOverlap)
 {
     const Rect work = Rect::fromCorners({ .x = 0.0F, .y = 40.0F }, { .x = 1000.0F, .y = 800.0F });
