@@ -934,6 +934,38 @@ TEST(Document, KeepsUnsavedChangesWhenSwitchingFlows)
     EXPECT_TRUE(document.dirty()) << "the moved node is not in the file, so the flow must still count as unsaved";
 }
 
+TEST(Document, CountsAndSavesTheChangesOfEveryFlow)
+{
+    const ExampleCopy copy;
+    std::filesystem::copy_file(copy.root() / "festival.json", copy.root() / "second.json");
+    Document document = openWithViews({ copy.root() });
+    EXPECT_FALSE(document.hasUnsavedChanges());
+    moveNode(document, "gen", { .x = 50.0F, .y = 0.0F });
+    document.activate(1 - document.activeIndex());
+    document.refreshViews(fixedWidth, {});
+    EXPECT_FALSE(document.dirty());
+    EXPECT_TRUE(document.hasUnsavedChanges()); // the flow edited before is still unsaved
+    moveNode(document, "gen", { .x = 0.0F, .y = 50.0F });
+
+    const auto written = document.saveAll(formats());
+
+    ASSERT_TRUE(written.has_value());
+    EXPECT_EQ(*written, 2U);
+    EXPECT_FALSE(document.hasUnsavedChanges());
+    EXPECT_EQ(document.saveAll(formats()), 0U); // nothing left to write
+}
+
+TEST(Document, ReportsTheFirstFlowThatCannotBeSaved)
+{
+    std::optional<ExampleCopy> copy{ std::in_place };
+    Document document = openWithViews({ copy->root() });
+    moveNode(document, "gen", { .x = 50.0F, .y = 0.0F });
+    copy.reset(); // the folder is gone
+
+    EXPECT_FALSE(document.saveAll(formats()).has_value());
+    EXPECT_TRUE(document.hasUnsavedChanges());
+}
+
 TEST(Document, RejectsAnInvalidFlowIndex)
 {
     Document document = openWithViews({ example() });
@@ -975,6 +1007,16 @@ protected:
     InteractionResult frame(const PointerInput & input)
     {
         return session.update(input, VIEW_SIZE, fixedWidth);
+    }
+
+    /// @brief Drags the node "gen" 40 pixels down, which records one undo step.
+    void dragGen()
+    {
+        const Vec2 start = centreOf("gen");
+        frame(press(start));
+        frame(hold(start + Vec2{ .x = 0.0F, .y = 40.0F }));
+        frame(at({}));
+        ASSERT_TRUE(session.document().dirty());
     }
 
     /// @brief The view position of the centre of a node.
@@ -1144,18 +1186,89 @@ TEST_F(OpenSession, ReportsAFailedSave)
     EXPECT_TRUE(session.canExecute(Command::SAVE)); // still unsaved
 }
 
-TEST_F(OpenSession, ReloadDiscardsChanges)
+TEST_F(OpenSession, ReloadAsksBeforeDiscardingChanges)
 {
     const Vec2 before = session.document().state().positions.at("gen");
-    frame(press(centreOf("gen")));
-    frame(hold(centreOf("gen") + Vec2{ .x = 0.0F, .y = 40.0F }));
-    frame(at({}));
+    dragGen();
 
     session.execute(Command::RELOAD);
+    ASSERT_EQ(session.pending(), gfc::editor::GuardedAction{ gfc::editor::OpenPaths{ .paths = { copy.root() } } });
+    EXPECT_TRUE(session.document().hasUnsavedChanges()); // nothing reloaded yet
+    for (const Command command : ALL_COMMANDS)
+    {
+        EXPECT_FALSE(session.canExecute(command)) << gfc::editor::describe(command).label; // until answered
+    }
+
+    EXPECT_FALSE(session.answer(gfc::editor::Answer::DISCARD));
     frame(at({}));
 
+    EXPECT_EQ(session.pending(), std::nullopt);
     EXPECT_EQ(session.document().state().positions.at("gen"), before);
     EXPECT_FALSE(session.canExecute(Command::UNDO));
+}
+
+TEST_F(OpenSession, CancelKeepsTheChanges)
+{
+    dragGen();
+    const std::vector<std::filesystem::path> other{ example() };
+
+    session.requestOpen(other);
+    EXPECT_FALSE(session.answer(gfc::editor::Answer::CANCEL));
+
+    EXPECT_EQ(session.pending(), std::nullopt);
+    EXPECT_TRUE(session.document().dirty());
+    EXPECT_EQ(session.document().sources().front(), copy.root());
+}
+
+TEST_F(OpenSession, SaveWritesTheChangesBeforeOpening)
+{
+    dragGen();
+    const Vec2 moved = session.document().state().positions.at("gen");
+    const std::vector<std::filesystem::path> same{ copy.root() };
+
+    session.requestOpen(same);
+    EXPECT_FALSE(session.answer(gfc::editor::Answer::SAVE));
+    frame(at({}));
+
+    ASSERT_TRUE(session.notice().has_value());
+    EXPECT_EQ(session.notice()->text, "Loaded 1 library file(s) and 1 flow file(s)");
+    EXPECT_FALSE(session.document().hasUnsavedChanges());
+    EXPECT_EQ(session.document().state().positions.at("gen"), moved); // read back from the saved file
+}
+
+TEST_F(OpenSession, AFailedSaveCancelsTheQuit)
+{
+    dragGen();
+    std::filesystem::remove_all(copy.root());
+
+    ASSERT_FALSE(session.requestQuit());
+    EXPECT_EQ(session.pending(), gfc::editor::GuardedAction{ gfc::editor::Quit{} });
+
+    EXPECT_FALSE(session.answer(gfc::editor::Answer::SAVE));
+    ASSERT_TRUE(session.notice().has_value());
+    EXPECT_EQ(session.notice()->severity, gfc::core::Severity::ERROR);
+    EXPECT_TRUE(session.document().hasUnsavedChanges());
+}
+
+TEST_F(OpenSession, QuitsAtOnceWithoutChangesAndAfterDiscarding)
+{
+    EXPECT_TRUE(session.requestQuit());
+    EXPECT_EQ(session.pending(), std::nullopt);
+
+    dragGen();
+    EXPECT_FALSE(session.requestQuit());
+    EXPECT_TRUE(session.answer(gfc::editor::Answer::DISCARD));
+}
+
+TEST_F(OpenSession, OpensAtOnceWithoutChanges)
+{
+    const std::vector<std::filesystem::path> other{ example() };
+
+    session.requestOpen(other);
+
+    EXPECT_EQ(session.pending(), std::nullopt);
+    EXPECT_EQ(session.document().sources().front(), example());
+    EXPECT_CONTRACT_VIOLATION(session.answer(gfc::editor::Answer::DISCARD));
 }
 
 TEST_F(OpenSession, FocusSelectsAndCentresANode)

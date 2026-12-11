@@ -247,15 +247,44 @@ public:
         return _history.has_value() && _history->current() != _saved.at(_active);
     }
 
+    /// @brief Tells whether any loaded flow differs from its file: the active one or one edited before
+    /// another flow was activated.
+    /// @return true if closing the document would lose changes.
+    [[nodiscard]] bool hasUnsavedChanges() const
+    {
+        const auto unsaved = [this](std::size_t index)
+        {
+            return currentFlow(index) != _saved.at(index);
+        };
+        return std::ranges::any_of(std::views::iota(std::size_t{ 0 }, _saved.size()), unsaved);
+    }
+
     /// @brief Writes the active flow to its file.
     /// @param[in] formats  the supported file formats.
     /// @return nothing, or the reason it could not be written.
     [[nodiscard]] std::expected<void, core::Diagnostic> save(const data::FormatSet & formats) GFC_PRE(hasFlow())
     {
-        auto written = app::saveFlow(path(), _workspace.catalog, flow(), formats);
-        if (written.has_value())
+        return saveFlow(_active, formats);
+    }
+
+    /// @brief Writes every flow with unsaved changes to its file. Stops at the first flow that cannot be
+    /// written; the flows written before stay saved.
+    /// @param[in] formats  the supported file formats.
+    /// @return the number of written files, or the reason a file could not be written.
+    [[nodiscard]] std::expected<std::size_t, core::Diagnostic> saveAll(const data::FormatSet & formats)
+    {
+        std::size_t written = 0;
+        for (std::size_t index = 0; index < _saved.size(); ++index)
         {
-            _saved.at(_active) = flow();
+            if (currentFlow(index) == _saved.at(index))
+            {
+                continue;
+            }
+            if (auto saved = saveFlow(index, formats); !saved.has_value())
+            {
+                return std::unexpected{ std::move(saved).error() };
+            }
+            ++written;
         }
         return written;
     }
@@ -322,6 +351,30 @@ private:
             }
         }
         return problems;
+    }
+
+    /// @brief The current state of a loaded flow: the history's state for the active flow, the workspace's
+    /// copy (with the changes made while it was active) for every other.
+    /// @param[in] index  the index into workspace().flows.
+    /// @return the flow.
+    [[nodiscard]] const model::Flow & currentFlow(std::size_t index) const
+    {
+        return _history.has_value() && index == _active ? _history->current() : _workspace.flows.at(index).second;
+    }
+
+    /// @brief Writes one loaded flow to its file and records it as saved.
+    /// @param[in] index    the index into workspace().flows.
+    /// @param[in] formats  the supported file formats.
+    /// @return nothing, or the reason it could not be written.
+    [[nodiscard]] std::expected<void, core::Diagnostic> saveFlow(std::size_t index, const data::FormatSet & formats)
+    {
+        const model::Flow & flow = currentFlow(index);
+        auto written = app::saveFlow(_workspace.flows.at(index).first, _workspace.catalog, flow, formats);
+        if (written.has_value())
+        {
+            _saved.at(index) = flow;
+        }
+        return written;
     }
 
     /// @brief Takes the positions from the current flow after undo or redo.
