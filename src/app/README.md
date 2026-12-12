@@ -1,8 +1,10 @@
 # gfc.app
 
 Use cases shared by all front-ends: find files in directories, read and parse them with the injected
-formats, load all libraries first and then every flow, and save flows. `gfc.app` depends on no file
-format; front-ends pass a `data::FormatSet`. Files larger than 16 MiB are rejected before reading.
+formats, load all libraries first and then every flow, and save flows. A library that a flow names
+but that none of the given paths holds is looked for in the flow's own folder (not its sub-folders), so a
+flow file opened on its own finds the library next to it. `gfc.app` depends on no file format;
+front-ends pass a `data::FormatSet`. Files larger than 16 MiB are rejected before reading.
 
 ## Component diagram
 

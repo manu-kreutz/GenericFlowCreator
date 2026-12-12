@@ -627,6 +627,9 @@ TEST_F(TwoNodes, ALeftClickOnTheBackgroundClearsTheSelection)
     EXPECT_TRUE(released.selection_changed);
     EXPECT_TRUE(state.selection.empty());
     EXPECT_EQ(state.canvas.offset(), (Vec2{}));
+
+    frame(press({ .x = 150.0F, .y = 100.0F }));
+    EXPECT_FALSE(frame(at({ .x = 150.0F, .y = 100.0F })).selection_changed); // nothing was selected
 }
 
 TEST_F(TwoNodes, TheArrowKeysPanTowardsTheArrow)
@@ -640,6 +643,10 @@ TEST_F(TwoNodes, TheArrowKeysPanTowardsTheArrow)
 
     // The view moves right and up, so the canvas moves left and down by speed · time in view pixels.
     constexpr float DISTANCE = Interaction::KEY_PAN_SPEED * 0.5F;
+    EXPECT_EQ(state.canvas.offset(), (Vec2{ .x = -DISTANCE, .y = DISTANCE }));
+
+    right_and_up.delta_time = std::numeric_limits<float>::infinity(); // a broken clock does not pan
+    frame(right_and_up);
     EXPECT_EQ(state.canvas.offset(), (Vec2{ .x = -DISTANCE, .y = DISTANCE }));
 }
 

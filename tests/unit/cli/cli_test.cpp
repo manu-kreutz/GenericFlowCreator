@@ -116,9 +116,16 @@ TEST(CliRun, FailsWhenAnyFlowFails)
 
 TEST(CliRun, FailsOnInvalidFiles)
 {
-    const auto result = run({ "validate", GFC_EXAMPLES_DIR "/power/festival.json" });
+    // A flow without its library: the library is looked for only next to the flow.
+    const auto result = run({ "validate", GFC_TEST_DATA_DIR "/overloaded.json" });
     EXPECT_EQ(result.exit_code, ExitCode::VALIDATION_FAILED);
     EXPECT_TRUE(result.err.contains("library 'power.events' is not loaded"));
+}
+
+TEST(CliRun, ValidatesAFlowWithTheLibraryNextToIt)
+{
+    const auto result = run({ "validate", GFC_EXAMPLES_DIR "/power/festival.json" });
+    EXPECT_EQ(result.exit_code, ExitCode::SUCCESS) << result.err;
 }
 
 TEST(CliPrintEvaluation, PrintsSharedNodesOnceAndCountsProblems)

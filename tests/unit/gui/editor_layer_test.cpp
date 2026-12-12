@@ -643,6 +643,139 @@ TEST(FileBrowser, MovesUpAndReportsFoldersItCannotShow)
     EXPECT_FALSE(browser.up()); // the root has no parent
 }
 
+TEST(FileBrowser, ReportsAFolderItCannotRead)
+{
+    const TemporaryFolder folder;
+    const std::filesystem::path locked = folder.path() / "locked";
+    std::filesystem::create_directories(locked);
+    std::filesystem::permissions(locked, std::filesystem::perms::none);
+    std::error_code denied;
+    static_cast<void>(std::filesystem::directory_iterator{ locked, denied });
+    const bool can_read = !denied; // e.g. as root
+    gfc::gui::FileBrowser browser{ { ".json" } };
+
+    const bool went = browser.go(locked);
+    std::filesystem::permissions(locked, std::filesystem::perms::owner_all); // so that the folder can be removed
+    if (can_read)
+    {
+        GTEST_SKIP() << "permissions are not enforced for this user";
+    }
+
+    EXPECT_FALSE(went);
+    ASSERT_TRUE(browser.error().has_value());
+    EXPECT_TRUE(browser.error()->starts_with("Cannot read")) << *browser.error();
+}
+
+/// A folder with a sub-folder and a flow file for the file chooser.
+class Chooser : public ::testing::Test
+{
+protected:
+    TemporaryFolder folder;
+    gfc::gui::FileChooser chooser{ { ".json" } };
+
+    /// @brief Creates the files: sub/ and flow.json.
+    void SetUp() override
+    {
+        std::filesystem::create_directories(folder.path() / "sub");
+        touch(folder.path() / "flow.json");
+    }
+
+    /// @brief The canonical path of a file in the folder.
+    /// @param[in] name  the file name, may be empty for the folder itself.
+    /// @return the path as the chooser shows it.
+    [[nodiscard]] std::string in(const std::filesystem::path & name) const
+    {
+        const std::filesystem::path root = std::filesystem::weakly_canonical(folder.path());
+        return (name.empty() ? root : root / name).string();
+    }
+};
+
+TEST_F(Chooser, OpensAClickedFileOrFolder)
+{
+    using gfc::gui::ChooserMode;
+    chooser.start(ChooserMode::OPEN, folder.path(), {});
+    EXPECT_EQ(chooser.address(), in({}));
+    EXPECT_EQ(chooser.path(), in({}));                 // nothing chosen: the folder is opened as a whole
+    ASSERT_EQ(chooser.browser().entries().size(), 2U); // sub/, flow.json
+
+    EXPECT_FALSE(chooser.click(1, false));
+    EXPECT_EQ(chooser.path(), in("flow.json"));
+    EXPECT_TRUE(chooser.chosen(1));
+    EXPECT_FALSE(chooser.chosen(0));     // a folder is never shown as chosen
+    EXPECT_TRUE(chooser.click(1, true)); // a double click opens the file
+
+    EXPECT_FALSE(chooser.click(0, false));
+    EXPECT_EQ(chooser.path(), in("sub")); // a folder can be opened as a whole
+    EXPECT_EQ(chooser.address(), in({}));
+    EXPECT_FALSE(chooser.click(0, true)); // a double click enters it
+    EXPECT_EQ(chooser.address(), in("sub"));
+    EXPECT_TRUE(chooser.browser().entries().empty());
+
+    chooser.up();
+    EXPECT_EQ(chooser.address(), in({}));
+    EXPECT_CONTRACT_VIOLATION(static_cast<void>(chooser.click(2, false)));
+
+    chooser.start(ChooserMode::OPEN, "/", {});
+    chooser.up(); // the root has no parent
+    EXPECT_EQ(chooser.address(), "/");
+}
+
+TEST_F(Chooser, KeepsTheFileNameWhenSavingInAnotherFolder)
+{
+    using gfc::gui::ChooserMode;
+    chooser.start(ChooserMode::SAVE, folder.path(), (folder.path() / "stage.json").string());
+    EXPECT_EQ(chooser.path(), in("stage.json"));
+
+    EXPECT_FALSE(chooser.click(0, false)); // a click on a folder does not save into a folder
+    EXPECT_EQ(chooser.path(), in("stage.json"));
+    EXPECT_FALSE(chooser.click(0, true));
+    EXPECT_EQ(chooser.path(), in("sub/stage.json"));
+
+    chooser.start(ChooserMode::SAVE, folder.path(), {});
+    EXPECT_EQ(chooser.path(), in(gfc::gui::FileChooser::DEFAULT_FILE_NAME)); // a new flow gets a name
+    EXPECT_TRUE(chooser.click(1, true));                                     // overwrite an existing file
+    EXPECT_EQ(chooser.path(), in("flow.json"));
+}
+
+TEST_F(Chooser, GoesWhereTheAddressBarSays)
+{
+    using gfc::gui::ChooserMode;
+    chooser.start(ChooserMode::OPEN, folder.path(), {});
+
+    chooser.address() = (folder.path() / "sub").string();
+    EXPECT_FALSE(chooser.submitAddress()); // a folder is entered
+    EXPECT_EQ(chooser.address(), in("sub"));
+
+    chooser.address() = (folder.path() / "missing").string();
+    EXPECT_FALSE(chooser.submitAddress());
+    EXPECT_TRUE(chooser.browser().error().has_value());
+    EXPECT_EQ(chooser.browser().directory(), in("sub")); // stays where it was
+
+    chooser.address() = (folder.path() / "flow.json").string();
+    EXPECT_TRUE(chooser.submitAddress()); // a file is opened at once
+    EXPECT_EQ(chooser.path(), (folder.path() / "flow.json").string());
+}
+
+TEST_F(Chooser, StartsWhereTheDocumentCameFrom)
+{
+    const gfc::editor::Document none;
+    EXPECT_EQ(gfc::gui::startFolder(none, false), std::filesystem::current_path());
+
+    const std::array opened_folder{ folder.path() };
+    EXPECT_EQ(gfc::gui::startFolder(gfc::editor::Document::open(opened_folder, formats()), false), folder.path());
+
+    const std::array opened_file{ folder.path() / "flow.json" };
+    EXPECT_EQ(gfc::gui::startFolder(gfc::editor::Document::open(opened_file, formats()), false), folder.path());
+
+    const std::array relative_file{ std::filesystem::path{ "flow.json" } };
+    EXPECT_EQ(gfc::gui::startFolder(gfc::editor::Document::open(relative_file, formats()), false), std::filesystem::current_path());
+
+    const std::array example_folder{ example() };
+    const gfc::editor::Document flow = gfc::editor::Document::open(example_folder, formats());
+    ASSERT_TRUE(flow.hasFlow());
+    EXPECT_EQ(gfc::gui::startFolder(flow, true), flow.path().parent_path()); // Save as starts next to the flow
+}
+
 /// @brief Moves the mouse to a point of the editor view and presses or releases the left button.
 /// @param[in,out] layer    the editor layer.
 /// @param[in,out] context  the application services.
@@ -799,6 +932,11 @@ TEST_F(ExampleLayer, PansWithTheArrowKeysWhileTheFlowHasTheFocus)
 
     pressKey(layer, context, ImGuiKey_DownArrow, false);
     EXPECT_LT(canvas.offset().y, before.y);
+
+    const gfc::ui::Vec2 moved = canvas.offset();
+    pressKeys(layer, context, { ImGuiKey_LeftArrow, ImGuiKey_UpArrow });
+    EXPECT_GT(canvas.offset().x, moved.x);
+    EXPECT_GT(canvas.offset().y, moved.y);
 }
 
 TEST_F(ExampleLayer, LeavesTheArrowKeysToOtherPanels)
@@ -961,6 +1099,11 @@ TEST_F(ExampleLayer, SavesUnderAnotherNameAndCancelsDialogs)
     pressKeys(layer, context, { ImGuiKey_Escape }); // cancel
     EXPECT_FALSE(dialogOpen());
     openPathDialog(layer, context, false);
+    pressKey(layer, context, ImGuiKey_A, true); // empty the path field
+    pressKeys(layer, context, { ImGuiKey_Delete, ImGuiKey_Enter });
+    EXPECT_FALSE(dialogOpen()); // an empty path opens nothing
+    EXPECT_EQ(layer.session().document().sources().front(), folder.path());
+    openPathDialog(layer, context, false);
     pressKeys(layer, context, { ImGuiKey_Enter }); // the dialog starts in the opened folder: opens it again
     EXPECT_EQ(layer.session().document().sources().front(), std::filesystem::weakly_canonical(folder.path()));
     EXPECT_TRUE(layer.session().document().hasFlow());
@@ -975,6 +1118,97 @@ TEST_F(ExampleLayer, SavesUnderAnotherNameAndCancelsDialogs)
 
     EXPECT_EQ(layer.session().document().path(), folder.path() / "festival.json.copy.json");
     EXPECT_TRUE(std::filesystem::exists(folder.path() / "festival.json.copy.json"));
+}
+
+/// @brief The window of the open file dialog.
+/// @return the dialog window, or nullptr if it is not open.
+[[nodiscard]] const ImGuiWindow * fileDialog()
+{
+    return ImGui::FindWindowByName("Path");
+}
+
+/// @brief The screen position of the middle of an entry of the file dialog's listing.
+/// @param[in] index  the entry index.
+/// @return the position, or the origin if the listing is not shown.
+[[nodiscard]] ImVec2 listingEntry(std::size_t index)
+{
+    const ImGuiWindow * dialog = fileDialog();
+    for (const ImGuiWindow * window : GImGui->Windows)
+    {
+        if (window->ParentWindow == dialog && (window->Flags & ImGuiWindowFlags_ChildWindow) != 0)
+        {
+            // Selectables are one text line plus the item spacing apart.
+            const float row = GImGui->FontSize + GImGui->Style.ItemSpacing.y;
+            const ImVec2 start = window->DC.CursorStartPos;
+            return { start.x + 20.0F, start.y + (row * static_cast<float>(index)) + (GImGui->FontSize * 0.5F) };
+        }
+    }
+    ADD_FAILURE() << "the file dialog shows no listing";
+    return {};
+}
+
+/// @brief The screen position of the Up button or of the address bar of the file dialog.
+/// @param[in] address  whether the address bar is meant.
+/// @return a point inside the widget.
+[[nodiscard]] ImVec2 dialogTopRow(bool address)
+{
+    const ImVec2 start = fileDialog()->DC.CursorStartPos;
+    const float middle = start.y + (ImGui::GetFrameHeight() * 0.5F);
+    return { start.x + (address ? 200.0F : 5.0F), middle };
+}
+
+/// @brief Clicks twice at a point, as fast as a double click.
+/// @param[in,out] layer     the editor layer.
+/// @param[in,out] context   the application services.
+/// @param[in]     position  the screen point.
+void doubleClick(EditorLayer & layer, AppContext & context, ImVec2 position)
+{
+    click(layer, context, position);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    HeadlessImGui::frame(layer, context);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    HeadlessImGui::frame(layer, context);
+}
+
+TEST_F(ExampleLayer, OpensAFileClickedInTheFileDialog)
+{
+    std::filesystem::create_directories(folder.path() / "more");
+    openPathDialog(layer, context, false); // lists more/, festival.json, power.events.json
+    ASSERT_NE(fileDialog(), nullptr);
+
+    doubleClick(layer, context, listingEntry(0)); // enters more/, which is empty
+    click(layer, context, dialogTopRow(false));   // Up
+    click(layer, context, listingEntry(2));       // chooses power.events.json
+    doubleClick(layer, context, listingEntry(1)); // opens festival.json, with its library next to it
+    settle(layer, context);
+
+    EXPECT_FALSE(dialogOpen());
+    EXPECT_EQ(layer.session().document().sources().front(), std::filesystem::weakly_canonical(folder.path()) / "festival.json");
+    EXPECT_TRUE(layer.session().document().hasFlow());
+    EXPECT_TRUE(layer.session().document().workspace().diagnostics.empty());
+}
+
+TEST_F(ExampleLayer, OpensAFileTypedIntoTheAddressBar)
+{
+    openPathDialog(layer, context, false);
+    ASSERT_NE(fileDialog(), nullptr);
+
+    click(layer, context, dialogTopRow(true));
+    pressKey(layer, context, ImGuiKey_A, true); // select the address
+    ImGui::GetIO().AddInputCharactersUTF8((folder.path() / "missing").string().c_str());
+    HeadlessImGui::frame(layer, context);
+    pressKeys(layer, context, { ImGuiKey_Enter }); // no such folder: the dialog says so and stays
+    EXPECT_TRUE(dialogOpen());
+
+    click(layer, context, dialogTopRow(true)); // Enter left the field
+    pressKey(layer, context, ImGuiKey_A, true);
+    ImGui::GetIO().AddInputCharactersUTF8((folder.path() / "festival.json").string().c_str());
+    HeadlessImGui::frame(layer, context);
+    pressKeys(layer, context, { ImGuiKey_Enter });
+    settle(layer, context);
+
+    EXPECT_FALSE(dialogOpen());
+    EXPECT_EQ(layer.session().document().sources().front(), folder.path() / "festival.json");
 }
 
 TEST_F(ExampleLayer, SavesOrDiscardsBeforeQuitting)
