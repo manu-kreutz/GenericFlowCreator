@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "theme": "light",
+  "recent_files": [ "/home/user/flows/festival.json", "examples/power" ],
+  "panels": { "flows": true, "problems": true, "library": false, "inspector": true, "shortcuts": false },
+  "shortcuts": { "edit.redo": "Ctrl+Shift+Z", "edit.delete": null, "view.fit": "f" }
+}
