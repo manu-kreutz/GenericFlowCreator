@@ -42,7 +42,7 @@ void commandItems(Workbench & bench, std::span<const std::string_view> ids)
         const auto found = bench.commands().find(ui::CommandId{ std::string{ id } });
         if (found.has_value())
         {
-            const ui::Command<Workbench> command = *found;
+            const ui::Command<Workbench> & command = *found;
             commandItem(bench, command);
         }
     }

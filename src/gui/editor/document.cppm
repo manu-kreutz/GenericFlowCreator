@@ -235,12 +235,16 @@ public:
     /// @return true if the layout changed.
     bool commitPositions() GFC_PRE(hasFlow())
     {
-        if (_state.positions == readPositions(flow().layout))
+        // The stored positions written again give the layout as it is in normal form; positions that
+        // write the same layout change nothing.
+        const data::Value unchanged = writePositions(flow().layout, readPositions(flow().layout));
+        data::Value layout = writePositions(flow().layout, _state.positions);
+        if (layout == unchanged)
         {
             return false;
         }
         model::Flow next = flow();
-        next.layout = writePositions(next.layout, _state.positions);
+        next.layout = std::move(layout);
         _state.positions = readPositions(next.layout);
         return _history->push(std::move(next));
     }
@@ -474,9 +478,11 @@ private:
         const std::filesystem::path & path = _workspace.flows.at(index).first;
         if (path.empty())
         {
-            return std::unexpected{ core::Diagnostic{ .severity = core::Severity::ERROR,
-                                                      .message = "the new flow has no file yet: save it with Save As",
-                                                      .location = {} } };
+            return std::unexpected{ core::Diagnostic{
+                .severity = core::Severity::ERROR,
+                .message = "the new flow has no file yet: save it with Save As",
+                .location = {},
+            } };
         }
         auto written = app::saveFlow(path, _workspace.catalog, flow, formats);
         if (written.has_value())

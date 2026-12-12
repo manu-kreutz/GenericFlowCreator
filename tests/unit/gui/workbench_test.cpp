@@ -61,7 +61,7 @@ static_assert(gfc::editor::SessionOwner<Workbench>);
 /// @brief A panel that starts hidden in the right column.
 /// @param[in] id  the panel id.
 /// @return its presentation.
-[[nodiscard]] PanelInfo hiddenPanel(std::string id)
+[[nodiscard]] PanelInfo hiddenPanel(const std::string & id)
 {
     return { .id = id, .title = id, .slot = gfc::gui::DockSlot::RIGHT, .start = gfc::gui::PanelStart::HIDDEN, .padding = {} };
 }
@@ -259,10 +259,12 @@ TEST(Workbench, EveryCommandWaitsForTheAnswerToAQuestion)
 TEST(Workbench, OffersOnlyOpeningQuittingAndTheLookWithoutALibrary)
 {
     const Workbench bench{ formats() };
-    const std::vector<std::string> expected{ std::string{ ids::OPEN },
-                                             std::string{ ids::QUIT },
-                                             std::string{ ids::DARK_THEME },
-                                             std::string{ ids::RESET_LAYOUT } };
+    const std::vector<std::string> expected{
+        std::string{ ids::OPEN },
+        std::string{ ids::QUIT },
+        std::string{ ids::DARK_THEME },
+        std::string{ ids::RESET_LAYOUT },
+    };
     std::vector<std::string> enabled;
     for (const gfc::ui::Command<Workbench> & command : bench.commands().commands())
     {
@@ -328,9 +330,13 @@ TEST(CanvasCommands, PlaceNodesAndRemoveLinks)
 {
     Workbench bench = openExample();
     const gfc::ui::CommandInfo info{ .id = command("canvas.test"), .label = "test", .menu = {}, .group = {}, .shortcut = std::nullopt };
-    const gfc::ui::Command<Workbench> place{ info,
-                                             gfc::gui::PlaceNodeAt{ .type = "consumer.three_phase",
-                                                                    .position = { .x = 1.0F, .y = 2.0F } } };
+    const gfc::ui::Command<Workbench> place{
+        info,
+        gfc::gui::PlaceNodeAt{
+            .type = "consumer.three_phase",
+            .position = { .x = 1.0F, .y = 2.0F },
+        },
+    };
     const gfc::model::PinRef into = bench.session().document().flow().links.front().to;
     const gfc::ui::Command<Workbench> remove{ info, gfc::gui::RemoveLinkInto{ .to = into } };
     const std::size_t links = bench.session().document().flow().links.size();

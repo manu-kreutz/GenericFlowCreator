@@ -181,7 +181,7 @@ namespace detail {
     {
         return equalIgnoringCase(key_name, name);
     };
-    const auto found = std::ranges::find_if(KEY_NAMES, named);
+    const auto * const found = std::ranges::find_if(KEY_NAMES, named);
     if (found == KEY_NAMES.end())
     {
         return std::nullopt;

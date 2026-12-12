@@ -87,7 +87,7 @@ void readTheme(const data::Value & value, LoadedSettings & loaded)
         loaded.settings.theme = ui::ThemeKind::LIGHT;
         return;
     }
-    loaded.warnings.emplace_back("theme: expected \"dark\" or \"light\"");
+    loaded.warnings.emplace_back(R"(theme: expected "dark" or "light")");
 }
 
 /// @brief Reads the recently opened paths.
@@ -217,12 +217,14 @@ void checkVersion(const data::Value & document, LoadedSettings & loaded)
     }
     detail::checkVersion(document, loaded);
     using Reader = void (*)(const data::Value &, LoadedSettings &);
-    constexpr std::array<std::pair<std::string_view, Reader>, 4> READERS{ {
-        { "theme", &detail::readTheme },
-        { "recent_files", &detail::readRecent },
-        { "panels", &detail::readPanels },
-        { "shortcuts", &detail::readShortcuts },
-    } };
+    constexpr std::array<std::pair<std::string_view, Reader>, 4> READERS{
+        {
+            { "theme", &detail::readTheme },
+            { "recent_files", &detail::readRecent },
+            { "panels", &detail::readPanels },
+            { "shortcuts", &detail::readShortcuts },
+        },
+    };
     for (const auto & [key, read] : READERS)
     {
         if (const core::OptionalRef<data::Value> member = document.find(key); member.has_value())
@@ -258,11 +260,15 @@ void checkVersion(const data::Value & document, LoadedSettings & loaded)
     return data::object({
         { .key = "version", .value = data::Value{ static_cast<double>(detail::SETTINGS_VERSION) } },
         { .key = "theme", .value = data::Value{ std::string{ theme } } },
-        { .key = "recent_files",
-          .value = data::Value{ settings.recent | std::views::transform(path_text) | std::ranges::to<data::Array>() } },
+        {
+            .key = "recent_files",
+            .value = data::Value{ settings.recent | std::views::transform(path_text) | std::ranges::to<data::Array>() },
+        },
         { .key = "panels", .value = data::Value{ settings.panels | std::views::transform(panel) | std::ranges::to<data::Object>() } },
-        { .key = "shortcuts",
-          .value = data::Value{ settings.shortcuts | std::views::transform(shortcut) | std::ranges::to<data::Object>() } },
+        {
+            .key = "shortcuts",
+            .value = data::Value{ settings.shortcuts | std::views::transform(shortcut) | std::ranges::to<data::Object>() },
+        },
     });
 }
 

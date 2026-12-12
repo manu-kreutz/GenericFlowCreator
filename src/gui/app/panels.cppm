@@ -72,11 +72,13 @@ public:
     /// @return "Problems", below the flows.
     [[nodiscard]] static PanelInfo info()
     {
-        return { .id = "problems",
-                 .title = "Problems",
-                 .slot = DockSlot::LEFT_BOTTOM,
-                 .start = PanelStart::SHOWN,
-                 .padding = PanelPadding::NORMAL };
+        return {
+            .id = "problems",
+            .title = "Problems",
+            .slot = DockSlot::LEFT_BOTTOM,
+            .start = PanelStart::SHOWN,
+            .padding = PanelPadding::NORMAL,
+        };
     }
 
     /// @brief Lists the problems, errors first.
@@ -127,11 +129,13 @@ public:
     /// @return "Node library", right column.
     [[nodiscard]] static PanelInfo info()
     {
-        return { .id = "library",
-                 .title = "Node library",
-                 .slot = DockSlot::RIGHT,
-                 .start = PanelStart::SHOWN,
-                 .padding = PanelPadding::NORMAL };
+        return {
+            .id = "library",
+            .title = "Node library",
+            .slot = DockSlot::RIGHT,
+            .start = PanelStart::SHOWN,
+            .padding = PanelPadding::NORMAL,
+        };
     }
 
     /// @brief Lists the node types that match the filter.
