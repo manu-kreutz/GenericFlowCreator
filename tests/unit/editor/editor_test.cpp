@@ -137,9 +137,11 @@ class TwoNodes : public ::testing::Test
 protected:
     std::vector<NodeView> views{ view("a"), view("b") };
     std::vector<gfc::model::Link> links{ link("a", "b") };
-    EditorState state{ .canvas = {},
-                       .positions = { { "a", { .x = 0.0F, .y = 0.0F } }, { "b", { .x = 200.0F, .y = 0.0F } } },
-                       .selection = {} };
+    EditorState state{
+        .canvas = {},
+        .positions = { { "a", { .x = 0.0F, .y = 0.0F } }, { "b", { .x = 200.0F, .y = 0.0F } } },
+        .selection = {},
+    };
     Interaction interaction;
 
     /// @brief The scene over the fixture's views, positions and links.
@@ -434,10 +436,12 @@ TEST(HitTest, LinkCurvesLeaveAndEnterHorizontally)
 
 TEST(HitTest, EvaluatesBezierCurves)
 {
-    const gfc::ui::Bezier curve{ Vec2{ .x = 0.0F, .y = 0.0F },
-                                 Vec2{ .x = 0.0F, .y = 10.0F },
-                                 Vec2{ .x = 10.0F, .y = 10.0F },
-                                 Vec2{ .x = 10.0F, .y = 0.0F } };
+    const gfc::ui::Bezier curve{
+        Vec2{ .x = 0.0F, .y = 0.0F },
+        Vec2{ .x = 0.0F, .y = 10.0F },
+        Vec2{ .x = 10.0F, .y = 10.0F },
+        Vec2{ .x = 10.0F, .y = 0.0F },
+    };
 
     EXPECT_EQ(gfc::editor::bezierPoint(curve, 0.0F), curve.front());
     EXPECT_EQ(gfc::editor::bezierPoint(curve, 1.0F), curve.back());
@@ -800,15 +804,17 @@ TEST(Layout, ReadsOnlyValidPositions)
         return gfc::data::object({ { .key = "x", .value = std::move(x) }, { .key = "y", .value = std::move(y) } });
     };
     const Value layout = gfc::data::object({
-        { .key = "nodes",
-          .value = gfc::data::object({
-              { .key = "good", .value = point(Value{ 1.0 }, Value{ -2.0 }) },
-              { .key = "text", .value = point(Value{ std::string{ "1" } }, Value{ 2.0 }) },
-              { .key = "missing", .value = gfc::data::object({ { .key = "x", .value = Value{ 1.0 } } }) },
-              { .key = "huge", .value = point(Value{ 2.0e6 }, Value{ 0.0 }) },
-              { .key = "infinite", .value = point(Value{ std::numeric_limits<double>::infinity() }, Value{ 0.0 }) },
-              { .key = "scalar", .value = Value{ 3.0 } },
-          }) },
+        {
+            .key = "nodes",
+            .value = gfc::data::object({
+                { .key = "good", .value = point(Value{ 1.0 }, Value{ -2.0 }) },
+                { .key = "text", .value = point(Value{ std::string{ "1" } }, Value{ 2.0 }) },
+                { .key = "missing", .value = gfc::data::object({ { .key = "x", .value = Value{ 1.0 } } }) },
+                { .key = "huge", .value = point(Value{ 2.0e6 }, Value{ 0.0 }) },
+                { .key = "infinite", .value = point(Value{ std::numeric_limits<double>::infinity() }, Value{ 0.0 }) },
+                { .key = "scalar", .value = Value{ 3.0 } },
+            }),
+        },
     });
 
     EXPECT_EQ(gfc::editor::readPositions(layout), (Positions{ { "good", { .x = 1.0F, .y = -2.0F } } }));
@@ -873,17 +879,17 @@ TEST(NodeViews, ShowEveryNodeOfTheExampleWithPinsValuesAndChecks)
             EXPECT_TRUE(Rect::fromSize({}, node_view.size).contains(pin.offset)) << node_view.id << " " << pin.label;
         }
     }
-    const NodeView & food = document.views()[*document.scene().find("food")];
+    const NodeView & food = document.views().at(*document.scene().find("food"));
     EXPECT_EQ(food.status, NodeStatus::WARNING);
     ASSERT_EQ(food.badges.size(), 1U);
     EXPECT_EQ(food.badges.front().severity, gfc::core::Severity::WARNING);
-    EXPECT_EQ(document.views()[*document.scene().find("gen")].status, NodeStatus::OK);
+    EXPECT_EQ(document.views().at(*document.scene().find("gen")).status, NodeStatus::OK);
 }
 
 TEST(NodeViews, MarkLinkedPins)
 {
     const Document document = openWithViews({ example() });
-    const NodeView & stage = document.views()[*document.scene().find("stage")];
+    const NodeView & stage = document.views().at(*document.scene().find("stage"));
 
     const auto supply = gfc::editor::findPin(stage, { .node = "stage", .pin = "supply", .index = 0 });
 
@@ -911,10 +917,12 @@ TEST(NodeViews, ShowOnlyParametersBeforeEvaluation)
 {
     const Document document = openWithViews({ example() });
     const gfc::editor::NodeViewBuilder builder{ document.workspace().catalog, fixedWidth, {} };
-    const gfc::model::Node & food = *document.flow().findNode("food");
+    const gfc::core::OptionalRef<gfc::model::Node> found = document.flow().findNode("food");
+    ASSERT_TRUE(found.has_value());
+    const gfc::model::Node & food = *found;
 
     const NodeView unevaluated = builder.build(document.workspace().catalog, document.flow(), food, std::nullopt);
-    const NodeView evaluated = document.views()[*document.scene().find("food")];
+    const NodeView evaluated = document.views().at(*document.scene().find("food"));
 
     EXPECT_EQ(unevaluated.status, NodeStatus::UNEVALUATED);
     EXPECT_TRUE(unevaluated.badges.empty());
@@ -1174,8 +1182,10 @@ TEST(Document, RejectsAnInvalidFlowIndex)
 /// @return the edit that places it.
 [[nodiscard]] gfc::editor::PlaceNode balancingConsumer()
 {
-    return { .node = typedNode("kettle", "consumer.single_phase", { { "P", "4 kW" }, { "phase", "3" } }),
-             .position = { .x = 900.0F, .y = 700.0F } };
+    return {
+        .node = typedNode("kettle", "consumer.single_phase", { { "P", "4 kW" }, { "phase", "3" } }),
+        .position = { .x = 900.0F, .y = 700.0F },
+    };
 }
 
 /// @brief The link from the balancing consumer into the food court.
@@ -1339,14 +1349,14 @@ static_assert(gfc::editor::SessionOwner<Bench>);
 /// @return the registry.
 [[nodiscard]] const gfc::ui::CommandRegistry<Bench> & editorCommands()
 {
-    static const gfc::ui::CommandRegistry<Bench> registry = []
+    static const gfc::ui::CommandRegistry<Bench> s_REGISTRY = []
     {
         gfc::ui::CommandRegistry<Bench> commands;
         const auto added = gfc::editor::addEditorCommands(commands);
         EXPECT_TRUE(added.has_value());
         return commands;
     }();
-    return registry;
+    return s_REGISTRY;
 }
 
 /// @brief Tells whether an editor command can run.

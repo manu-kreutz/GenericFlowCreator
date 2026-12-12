@@ -658,7 +658,7 @@ TEST_F(ExampleLayer, FitsTheFlowIntoTheDockedCanvas)
     for (std::size_t index = 0; index < scene.views.size(); ++index)
     {
         const gfc::ui::Rect rect = scene.rect(index);
-        EXPECT_TRUE(view.contains(inView(layer, rect.min)) && view.contains(inView(layer, rect.max))) << scene.views[index].id;
+        EXPECT_TRUE(view.contains(inView(layer, rect.min)) && view.contains(inView(layer, rect.max))) << scene.views.at(index).id;
     }
 }
 

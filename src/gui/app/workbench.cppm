@@ -153,7 +153,8 @@ public:
         {
             return false;
         }
-        const ui::Command<Workbench> command = *found; // a copy: running may change the registry
+        // A copy: running may change the registry.
+        const ui::Command<Workbench> command = *found; // NOLINT(performance-unnecessary-copy-initialization)
         return run(command);
     }
 

@@ -428,7 +428,7 @@ private:
             {
                 return std::nullopt;
             }
-            return scene().links[*index].to;
+            return scene().links.at(*index).to;
         }
 
         /// @brief Starts panning with the pressed middle or right button.

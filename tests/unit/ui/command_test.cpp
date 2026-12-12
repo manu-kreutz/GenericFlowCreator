@@ -12,7 +12,6 @@ using gfc::ui::CommandId;
 using gfc::ui::CommandInfo;
 using gfc::ui::CommandRegistry;
 using gfc::ui::Key;
-using gfc::ui::Modifiers;
 using gfc::ui::Shortcut;
 
 /// What the test commands work on.
@@ -31,7 +30,7 @@ struct AddStep
     /// @brief Tells whether the counter may change.
     /// @param[in] counter  the counter.
     /// @return true if it is not locked.
-    [[nodiscard]] bool enabled(const Counter & counter) const
+    [[nodiscard]] static bool enabled(const Counter & counter)
     {
         return !counter.locked;
     }
@@ -145,14 +144,16 @@ TEST(Shortcut, RoundTripsEveryKey)
 
 TEST(Shortcut, RejectsWhatIsNoShortcut)
 {
-    for (const std::string_view text : { "",
-                                         "Ctrl+",
-                                         "Ctrl+Ctrl+A",
-                                         "Hyper+A",
-                                         "AB",
-                                         "Ctrl+Shift",
-                                         "\xff",
-                                         "Ctrl+Shift+Alt+Ctrl+Shift+Alt+Ctrl+Shift+Alt+Ctrl+Shift+Alt+Ctrl+Shift+Alt+A" })
+    for (const std::string_view text : {
+             "",
+             "Ctrl+",
+             "Ctrl+Ctrl+A",
+             "Hyper+A",
+             "AB",
+             "Ctrl+Shift",
+             "\xff",
+             "Ctrl+Shift+Alt+Ctrl+Shift+Alt+Ctrl+Shift+Alt+Ctrl+Shift+Alt+Ctrl+Shift+Alt+A",
+         })
     {
         EXPECT_FALSE(gfc::ui::parseShortcut(text).has_value()) << text;
     }
@@ -245,11 +246,13 @@ TEST_F(Registry, GroupsAMenuIntoSectionsInTheOrderOfTheirFirstCommand)
 {
     const auto grouped = [](std::string id, std::string group)
     {
-        return CommandInfo{ .id = CommandId{ std::move(id) },
-                            .label = {},
-                            .menu = "Edit",
-                            .group = std::move(group),
-                            .shortcut = std::nullopt };
+        return CommandInfo{
+            .id = CommandId{ std::move(id) },
+            .label = {},
+            .menu = "Edit",
+            .group = std::move(group),
+            .shortcut = std::nullopt,
+        };
     };
     ASSERT_TRUE(registry.add({ grouped("later", "late"), AddStep{} }).has_value());
     ASSERT_TRUE(registry.add({ grouped("joins", ""), AddStep{} }).has_value()); // the section of "add" and "flag"

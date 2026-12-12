@@ -126,7 +126,7 @@ struct Scene
     {
         const auto view_of = [this](std::size_t index) -> const NodeView &
         {
-            return views[index];
+            return views.at(index);
         };
         return find(ref.node).transform(view_of).and_then(
             [&ref](const NodeView & view)

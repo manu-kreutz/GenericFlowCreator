@@ -142,8 +142,10 @@ TEST(Settings, SkipNamesAndPathsThatAreTooLongOrNoUtf8)
     const Value document = gfc::data::object({
         { .key = "version", .value = Value{ 1.0 } },
         { .key = "recent_files", .value = Value{ recent } },
-        { .key = "panels",
-          .value = gfc::data::object({ { .key = long_name, .value = Value{ true } }, { .key = not_utf8, .value = Value{ true } } }) },
+        {
+            .key = "panels",
+            .value = gfc::data::object({ { .key = long_name, .value = Value{ true } }, { .key = not_utf8, .value = Value{ true } } }),
+        },
     });
 
     const gfc::gui::LoadedSettings loaded = gfc::gui::decodeSettings(document);

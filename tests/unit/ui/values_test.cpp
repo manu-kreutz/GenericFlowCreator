@@ -44,33 +44,43 @@ TEST(Chrome, FindsCornersBordersCaptionAndClient)
 
 TEST(Chrome, LeavesTitleBarControlsAndMaximisedBordersToTheClient)
 {
-    const ChromeQuery over_menu{ .window_size = WINDOW,
-                                 .cursor = { .x = 400.0F, .y = 20.0F },
-                                 .over_interactive = true,
-                                 .maximized = false };
+    const ChromeQuery over_menu{
+        .window_size = WINDOW,
+        .cursor = { .x = 400.0F, .y = 20.0F },
+        .over_interactive = true,
+        .maximized = false,
+    };
     EXPECT_EQ(gfc::ui::hitTest(over_menu, {}), ChromeRegion::CLIENT);
 
-    const ChromeQuery maximized_corner{ .window_size = WINDOW,
-                                        .cursor = { .x = 1.0F, .y = 1.0F },
-                                        .over_interactive = false,
-                                        .maximized = true };
+    const ChromeQuery maximized_corner{
+        .window_size = WINDOW,
+        .cursor = { .x = 1.0F, .y = 1.0F },
+        .over_interactive = false,
+        .maximized = true,
+    };
     EXPECT_EQ(gfc::ui::hitTest(maximized_corner, {}), ChromeRegion::CAPTION);
 
-    const ChromeQuery maximized_bottom{ .window_size = WINDOW,
-                                        .cursor = { .x = 400.0F, .y = 599.0F },
-                                        .over_interactive = false,
-                                        .maximized = true };
+    const ChromeQuery maximized_bottom{
+        .window_size = WINDOW,
+        .cursor = { .x = 400.0F, .y = 599.0F },
+        .over_interactive = false,
+        .maximized = true,
+    };
     EXPECT_EQ(gfc::ui::hitTest(maximized_bottom, {}), ChromeRegion::CLIENT);
 
-    const ChromeQuery negative_width{ .window_size = { .x = -1.0F, .y = 1.0F },
-                                      .cursor = {},
-                                      .over_interactive = false,
-                                      .maximized = false };
+    const ChromeQuery negative_width{
+        .window_size = { .x = -1.0F, .y = 1.0F },
+        .cursor = {},
+        .over_interactive = false,
+        .maximized = false,
+    };
     EXPECT_CONTRACT_VIOLATION(static_cast<void>(gfc::ui::hitTest(negative_width, ChromeMetrics{})));
-    const ChromeQuery negative_height{ .window_size = { .x = 1.0F, .y = -1.0F },
-                                       .cursor = {},
-                                       .over_interactive = false,
-                                       .maximized = false };
+    const ChromeQuery negative_height{
+        .window_size = { .x = 1.0F, .y = -1.0F },
+        .cursor = {},
+        .over_interactive = false,
+        .maximized = false,
+    };
     EXPECT_CONTRACT_VIOLATION(static_cast<void>(gfc::ui::hitTest(negative_height, ChromeMetrics{})));
 }
 
@@ -85,18 +95,20 @@ TEST(Chrome, KnowsWhichRegionsResize)
 TEST(Chrome, MovesTheEdgesOfItsBordersAndCorners)
 {
     using gfc::ui::Edges;
-    const std::array<std::pair<ChromeRegion, Edges>, 10> expected{ {
-        { ChromeRegion::CLIENT, Edges{} },
-        { ChromeRegion::CAPTION, Edges{} },
-        { ChromeRegion::LEFT, Edges{ .left = true, .right = false, .top = false, .bottom = false } },
-        { ChromeRegion::RIGHT, Edges{ .left = false, .right = true, .top = false, .bottom = false } },
-        { ChromeRegion::TOP, Edges{ .left = false, .right = false, .top = true, .bottom = false } },
-        { ChromeRegion::BOTTOM, Edges{ .left = false, .right = false, .top = false, .bottom = true } },
-        { ChromeRegion::TOP_LEFT, Edges{ .left = true, .right = false, .top = true, .bottom = false } },
-        { ChromeRegion::TOP_RIGHT, Edges{ .left = false, .right = true, .top = true, .bottom = false } },
-        { ChromeRegion::BOTTOM_LEFT, Edges{ .left = true, .right = false, .top = false, .bottom = true } },
-        { ChromeRegion::BOTTOM_RIGHT, Edges{ .left = false, .right = true, .top = false, .bottom = true } },
-    } };
+    const std::array<std::pair<ChromeRegion, Edges>, 10> expected{
+        {
+            { ChromeRegion::CLIENT, Edges{} },
+            { ChromeRegion::CAPTION, Edges{} },
+            { ChromeRegion::LEFT, Edges{ .left = true, .right = false, .top = false, .bottom = false } },
+            { ChromeRegion::RIGHT, Edges{ .left = false, .right = true, .top = false, .bottom = false } },
+            { ChromeRegion::TOP, Edges{ .left = false, .right = false, .top = true, .bottom = false } },
+            { ChromeRegion::BOTTOM, Edges{ .left = false, .right = false, .top = false, .bottom = true } },
+            { ChromeRegion::TOP_LEFT, Edges{ .left = true, .right = false, .top = true, .bottom = false } },
+            { ChromeRegion::TOP_RIGHT, Edges{ .left = false, .right = true, .top = true, .bottom = false } },
+            { ChromeRegion::BOTTOM_LEFT, Edges{ .left = true, .right = false, .top = false, .bottom = true } },
+            { ChromeRegion::BOTTOM_RIGHT, Edges{ .left = false, .right = true, .top = false, .bottom = true } },
+        },
+    };
 
     for (const auto & [region, edges] : expected)
     {
