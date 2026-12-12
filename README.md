@@ -95,6 +95,10 @@ Everything runs inside the **dev container**. The host only needs Docker and VS 
    build/gcc-debug/src/gui/app/GenericFlowCreator examples/power
    ```
 
+   On a Linux desktop the host's X server must accept the container: the dev container runs
+   `xhost +SI:localuser:$(id -un)` on the host when it starts. If the editor reports
+   `Authorization required` (e.g. after logging in again), run that command on the host once more.
+
 **No build needed?** Every release ships a Linux archive, and `gfc-cli` is published as a container image:
 
 ```bash
@@ -107,12 +111,15 @@ docker run --rm -v "$PWD:/data" ghcr.io/manu-kreutz/gfc validate .   # checks th
 
 Start it with the files or folders to open, or none and use **File > Open** (Ctrl+O) or drop files onto the window.
 
+- **Move around** by dragging the empty canvas with the left mouse button (or any button), or with the
+  arrow keys while the *Flow* panel has the focus; zoom with the wheel. Ctrl- or Shift-drag selects a box.
 - **Place nodes** from the *Library* panel (click, or drag onto the canvas) or with a right click on the canvas.
 - **Connect pins** by dragging from a pin. A link that does not fit turns red and shows why at the pointer.
 - **Edit** parameters in the *Inspector* (double-click a node to open it there), delete nodes and links,
   undo and redo everything (Ctrl+Z / Ctrl+Y). Values and failed checks update as you edit; the *Problems*
   panel lists them.
-- **Save** (Ctrl+S), **Save as** (Ctrl+Shift+S), **New flow** (Ctrl+N), **Open recent** in the File menu.
+- **Open** (Ctrl+O) shows a file browser: double-click folders and files, or type or paste a path into
+  the address bar. **Save** (Ctrl+S), **Save as** (Ctrl+Shift+S), **New flow** (Ctrl+N), **Open recent** in the File menu.
 - **Arrange** the panels by dragging their tabs; hide and show them in the View menu; **View > Reset layout** restores the default.
 - **Change any shortcut** in the *Shortcuts* panel (View menu).
 

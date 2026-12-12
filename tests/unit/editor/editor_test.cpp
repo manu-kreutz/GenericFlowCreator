@@ -571,17 +571,17 @@ TEST_F(TwoNodes, DraggingMovesNodesInCanvasUnits)
     EXPECT_EQ(state.positions.at("a"), (Vec2{ .x = 10.0F, .y = 0.0F }));
 }
 
-TEST_F(TwoNodes, ABoxSelectsTheNodesItTouches)
+TEST_F(TwoNodes, ACtrlBoxSelectsTheNodesItTouches)
 {
-    state.selection = { "a" };
-
-    frame(press({ .x = 150.0F, .y = 100.0F })); // on the background: clears the selection
-    EXPECT_TRUE(state.selection.empty());
+    PointerInput ctrl_press = press({ .x = 150.0F, .y = 100.0F }); // on the background
+    ctrl_press.ctrl = true;
+    frame(ctrl_press);
 
     const InteractionResult boxing = frame(hold({ .x = 250.0F, .y = 10.0F }));
     EXPECT_TRUE(boxing.selection_changed);
     EXPECT_EQ(state.selection, (gfc::editor::Selection{ "b" }));
     EXPECT_EQ(interaction.selectionBox(), Rect::fromCorners({ .x = 150.0F, .y = 100.0F }, { .x = 250.0F, .y = 10.0F }));
+    EXPECT_EQ(state.canvas.offset(), (Vec2{})); // a box selection does not pan
 
     frame(at({ .x = 250.0F, .y = 10.0F }));
     EXPECT_EQ(interaction.selectionBox(), std::nullopt);
@@ -598,6 +598,61 @@ TEST_F(TwoNodes, AShiftBoxAddsToTheSelection)
     frame(hold({ .x = 250.0F, .y = 10.0F }));
 
     EXPECT_EQ(state.selection, (gfc::editor::Selection{ "a", "b" }));
+}
+
+TEST_F(TwoNodes, ALeftDragOnTheBackgroundPansAndKeepsTheSelection)
+{
+    state.selection = { "a" };
+
+    frame(press({ .x = 150.0F, .y = 100.0F }));
+    frame(hold({ .x = 170.0F, .y = 130.0F }));
+    EXPECT_TRUE(interaction.active());
+    EXPECT_EQ(interaction.selectionBox(), std::nullopt);
+    const InteractionResult released = frame(at({ .x = 170.0F, .y = 130.0F }));
+
+    EXPECT_EQ(state.canvas.offset(), (Vec2{ .x = 20.0F, .y = 30.0F }));
+    EXPECT_FALSE(released.selection_changed);
+    EXPECT_EQ(state.selection, (gfc::editor::Selection{ "a" }));
+    EXPECT_FALSE(interaction.active());
+}
+
+TEST_F(TwoNodes, ALeftClickOnTheBackgroundClearsTheSelection)
+{
+    state.selection = { "a" };
+
+    const InteractionResult pressed = frame(press({ .x = 150.0F, .y = 100.0F }));
+    EXPECT_FALSE(pressed.selection_changed);                                    // a drag may follow, which pans and keeps the selection
+    const InteractionResult released = frame(at({ .x = 151.0F, .y = 101.0F })); // a jitter is still a click
+
+    EXPECT_TRUE(released.selection_changed);
+    EXPECT_TRUE(state.selection.empty());
+    EXPECT_EQ(state.canvas.offset(), (Vec2{}));
+}
+
+TEST_F(TwoNodes, TheArrowKeysPanTowardsTheArrow)
+{
+    PointerInput right_and_up = at({ .x = 10.0F, .y = 10.0F });
+    right_and_up.hovered = false; // the keys pan wherever the pointer is
+    right_and_up.arrows = { .x = 1.0F, .y = -1.0F };
+    right_and_up.delta_time = 0.5F;
+
+    frame(right_and_up);
+
+    // The view moves right and up, so the canvas moves left and down by speed · time in view pixels.
+    constexpr float DISTANCE = Interaction::KEY_PAN_SPEED * 0.5F;
+    EXPECT_EQ(state.canvas.offset(), (Vec2{ .x = -DISTANCE, .y = DISTANCE }));
+}
+
+TEST_F(TwoNodes, TheArrowKeysWaitForAGestureToEnd)
+{
+    frame(press({ .x = 50.0F, .y = 25.0F })); // starts dragging node a
+    PointerInput dragging = hold({ .x = 50.0F, .y = 25.0F });
+    dragging.arrows = { .x = 1.0F, .y = 0.0F };
+    dragging.delta_time = 0.1F;
+
+    frame(dragging);
+
+    EXPECT_EQ(state.canvas.offset(), (Vec2{}));
 }
 
 TEST_F(TwoNodes, TheMiddleButtonPans)

@@ -10,7 +10,10 @@ examples/power`. Files and folders can also be dropped onto the window or opened
 
 What a user can do today:
 
-- open, reload, create (File > New flow), save and save under another name (File > Save as);
+- open, reload, create (File > New flow), save and save under another name (File > Save as); Open and
+  Save as show a file browser with an address bar to type or paste a path into;
+- move around by dragging the empty canvas (left, middle or right button) or with the arrow keys, zoom
+  with the wheel, select a box with a Ctrl- or Shift-drag;
 - place nodes from the Library panel (click or drag onto the canvas) or the canvas context menu;
 - connect pins by dragging from a pin; a refused link is drawn red and its reason is shown at the
   pointer (GUI-004);

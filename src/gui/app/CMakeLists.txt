@@ -24,6 +24,7 @@ target_sources(
            app.cppm
            canvas_view.cppm
            dock.cppm
+           file_browser.cppm
            keys.cppm
            menus.cppm
            panel.cppm

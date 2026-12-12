@@ -451,7 +451,7 @@ TEST(EditorLayer, DocksTheShownPanelsAndTogglesThem)
 
     for (const gfc::gui::PanelInfo & info : bench.panels())
     {
-        EXPECT_EQ(panelDrawn(info), info.start == gfc::gui::PanelStart::SHOWN) << info.id;
+        EXPECT_EQ(panelDrawn(info), info.start != gfc::gui::PanelStart::HIDDEN) << info.id;
     }
     const ImGuiWindow * canvas = ImGui::FindWindowByName(gfc::gui::windowName(gfc::gui::CanvasPanel::info()).c_str());
     ASSERT_NE(canvas, nullptr);
@@ -587,6 +587,62 @@ void focusPanel(EditorLayer & layer, AppContext & context, const gfc::gui::Panel
     return {};
 }
 
+// --- File browser ---------------------------------------------------------------------------------
+
+/// @brief Creates an empty file.
+/// @param[in] path  the file.
+void touch(const std::filesystem::path & path)
+{
+    std::ofstream{ path } << "{}";
+}
+
+TEST(FileBrowser, ListsFoldersFirstThenTheSupportedFilesByName)
+{
+    const TemporaryFolder folder;
+    std::filesystem::create_directories(folder.path() / "zeta");
+    std::filesystem::create_directories(folder.path() / "Alpha");
+    std::filesystem::create_directories(folder.path() / ".git");
+    for (const char * name : { "b.json", "A.json", "notes.txt", ".hidden.json" })
+    {
+        touch(folder.path() / name);
+    }
+    gfc::gui::FileBrowser browser{ { ".json" } };
+
+    ASSERT_TRUE(browser.go(folder.path()));
+
+    using gfc::gui::BrowserEntry;
+    const std::vector<BrowserEntry> expected{
+        { .name = "Alpha", .directory = true },
+        { .name = "zeta", .directory = true },
+        { .name = "A.json", .directory = false },
+        { .name = "b.json", .directory = false },
+    };
+    EXPECT_TRUE(std::ranges::equal(browser.entries(), expected));
+    EXPECT_EQ(browser.directory(), std::filesystem::weakly_canonical(folder.path()));
+    EXPECT_EQ(browser.error(), std::nullopt);
+}
+
+TEST(FileBrowser, MovesUpAndReportsFoldersItCannotShow)
+{
+    const TemporaryFolder folder;
+    std::filesystem::create_directories(folder.path() / "inner");
+    touch(folder.path() / "flow.json");
+    gfc::gui::FileBrowser browser{ { ".json" } };
+    ASSERT_TRUE(browser.go(folder.path() / "inner"));
+
+    EXPECT_TRUE(browser.up());
+    EXPECT_EQ(browser.directory(), std::filesystem::weakly_canonical(folder.path()));
+
+    EXPECT_FALSE(browser.go(folder.path() / "missing"));
+    EXPECT_FALSE(browser.go(folder.path() / "flow.json")); // a file is no folder
+    EXPECT_TRUE(browser.error().has_value());
+    EXPECT_EQ(browser.directory(), std::filesystem::weakly_canonical(folder.path())); // stays where it was
+    EXPECT_EQ(browser.entries().size(), 2U);
+
+    ASSERT_TRUE(browser.go(std::filesystem::path{ "/" }));
+    EXPECT_FALSE(browser.up()); // the root has no parent
+}
+
 /// @brief Moves the mouse to a point of the editor view and presses or releases the left button.
 /// @param[in,out] layer    the editor layer.
 /// @param[in,out] context  the application services.
@@ -706,12 +762,54 @@ TEST_F(ExampleLayer, SelectsTheNodesInADraggedBox)
     const gfc::ui::Rect light = scene.rect(*scene.find("light"));
     const gfc::ui::Vec2 margin{ .x = 4.0F, .y = 4.0F };
 
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true); // a plain drag on the background pans
     leftButtonAt(layer, context, inView(layer, light.min - margin), true);
     leftButtonAt(layer, context, inView(layer, light.center()), true);
     leftButtonAt(layer, context, inView(layer, light.max + margin), true); // the box is drawn while dragging
     leftButtonAt(layer, context, inView(layer, light.max + margin), false);
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
 
     EXPECT_EQ(layer.session().document().state().selection, (gfc::editor::Selection{ "light" }));
+}
+
+TEST_F(ExampleLayer, PansWithALeftDragOnTheBackground)
+{
+    const gfc::ui::Vec2 start{ .x = 5.0F, .y = 5.0F }; // a corner of the view, outside the fitted flow
+    const gfc::ui::Vec2 end = start + gfc::ui::Vec2{ .x = 40.0F, .y = 30.0F };
+    const gfc::editor::Canvas & canvas = layer.session().document().state().canvas;
+    const gfc::ui::Vec2 before = canvas.offset();
+
+    leftButtonAt(layer, context, start, true);
+    leftButtonAt(layer, context, end, true);
+    leftButtonAt(layer, context, end, false);
+
+    EXPECT_NEAR(canvas.offset().x, before.x + 40.0F, 0.01F);
+    EXPECT_NEAR(canvas.offset().y, before.y + 30.0F, 0.01F);
+}
+
+TEST_F(ExampleLayer, PansWithTheArrowKeysWhileTheFlowHasTheFocus)
+{
+    focusPanel(layer, context, gfc::gui::CanvasPanel::info());
+    const gfc::editor::Canvas & canvas = layer.session().document().state().canvas;
+    const gfc::ui::Vec2 before = canvas.offset();
+
+    pressKey(layer, context, ImGuiKey_RightArrow, false);
+    EXPECT_LT(canvas.offset().x, before.x); // the view moves right, the flow left
+    EXPECT_FLOAT_EQ(canvas.offset().y, before.y);
+
+    pressKey(layer, context, ImGuiKey_DownArrow, false);
+    EXPECT_LT(canvas.offset().y, before.y);
+}
+
+TEST_F(ExampleLayer, LeavesTheArrowKeysToOtherPanels)
+{
+    focusPanel(layer, context, gfc::gui::InspectorPanel::info());
+    const gfc::editor::Canvas & canvas = layer.session().document().state().canvas;
+    const gfc::ui::Vec2 before = canvas.offset();
+
+    pressKey(layer, context, ImGuiKey_RightArrow, false);
+
+    EXPECT_EQ(canvas.offset(), before);
 }
 
 TEST_F(ExampleLayer, OpensADoubleClickedNodeInTheInspector)
@@ -863,8 +961,9 @@ TEST_F(ExampleLayer, SavesUnderAnotherNameAndCancelsDialogs)
     pressKeys(layer, context, { ImGuiKey_Escape }); // cancel
     EXPECT_FALSE(dialogOpen());
     openPathDialog(layer, context, false);
-    pressKeys(layer, context, { ImGuiKey_Enter }); // nothing entered: nothing opened
-    EXPECT_EQ(layer.session().document().sources().front(), folder.path());
+    pressKeys(layer, context, { ImGuiKey_Enter }); // the dialog starts in the opened folder: opens it again
+    EXPECT_EQ(layer.session().document().sources().front(), std::filesystem::weakly_canonical(folder.path()));
+    EXPECT_TRUE(layer.session().document().hasFlow());
 
     pressKey(layer, context, ImGuiKey_S, true); // nothing changed: Save is disabled
     EXPECT_FALSE(dialogOpen());

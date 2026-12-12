@@ -35,6 +35,7 @@ enum class PanelStart : std::uint8_t
 {
     SHOWN,  ///< Shown.
     HIDDEN, ///< Hidden until chosen in the View menu.
+    ALWAYS, ///< Always shown: it cannot be closed and has no View menu toggle (the editor view).
 };
 
 /// Whether a panel's content keeps the window padding.
@@ -254,7 +255,7 @@ public:
     {
         for (const PanelInfo & panel : _panels)
         {
-            _settings.panels.insert_or_assign(panel.id, panel.start == PanelStart::SHOWN);
+            _settings.panels.insert_or_assign(panel.id, panel.start != PanelStart::HIDDEN);
         }
         _requests.emplace_back(ResetLayout{});
     }
@@ -269,12 +270,18 @@ public:
     // --- Panels -----------------------------------------------------------------------------------
 
     /// @brief Adds a panel: its visibility (from the settings, else its start) and a View menu command
-    /// that shows and hides it.
+    /// that shows and hides it. A panel that is always shown is shown whatever the settings say (older
+    /// settings may have hidden it) and gets no command.
     /// @param[in] panel  the panel's presentation.
     /// @pre no panel with the same id exists.
     void addPanel(const PanelInfo & panel) GFC_PRE(!std::ranges::contains(panels(), panel.id, &PanelInfo::id))
     {
         _panels.push_back(panel);
+        if (panel.start == PanelStart::ALWAYS)
+        {
+            _settings.panels.insert_or_assign(panel.id, true);
+            return;
+        }
         if (!_settings.panels.contains(panel.id))
         {
             _settings.panels.insert_or_assign(panel.id, panel.start == PanelStart::SHOWN);
@@ -305,6 +312,14 @@ public:
     /// @param[in] visible  whether it is shown.
     void setPanelVisible(std::string_view id, bool visible)
     {
+        const auto always = [id](const PanelInfo & panel)
+        {
+            return panel.id == id && panel.start == PanelStart::ALWAYS;
+        };
+        if (std::ranges::any_of(_panels, always))
+        {
+            return; // an always shown panel stays shown
+        }
         _settings.panels.insert_or_assign(std::string{ id }, visible);
     }
 

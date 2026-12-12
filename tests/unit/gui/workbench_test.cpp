@@ -121,6 +121,28 @@ TEST(Workbench, AddsAToggleForEveryPanel)
     EXPECT_FALSE(bench.run("view.nothing"));
 }
 
+TEST(Workbench, KeepsAnAlwaysShownPanelShown)
+{
+    Settings settings;
+    settings.panels = { { "view", false } }; // hidden by an older version, which could close it
+    Workbench bench{ formats(), settings };
+    PanelInfo always = hiddenPanel("view");
+    always.start = gfc::gui::PanelStart::ALWAYS;
+
+    bench.addPanel(always);
+    EXPECT_TRUE(bench.panelVisible("view"));
+    EXPECT_FALSE(bench.commands().find(command("view.panel.view")).has_value()); // no View menu toggle
+
+    bench.setPanelVisible("view", false);
+    EXPECT_TRUE(bench.panelVisible("view"));
+
+    bench.addPanel(hiddenPanel("extra"));
+    bench.run("view.panel.extra");
+    bench.resetLayout();
+    EXPECT_TRUE(bench.panelVisible("view"));
+    EXPECT_FALSE(bench.panelVisible("extra"));
+}
+
 TEST(Workbench, AppliesTheSettings)
 {
     Settings settings;

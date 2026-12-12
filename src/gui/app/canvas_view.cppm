@@ -92,11 +92,23 @@ inline constexpr std::array ALL_BUTTONS{ editor::Button::LEFT, editor::Button::R
     std::unreachable();
 }
 
-/// @brief Reads the pointer state of this frame for the editor view.
-/// @param[in] origin   the top-left corner of the view on screen.
-/// @param[in] hovered  whether the pointer is over the view and not over another window.
-/// @return the pointer input; presses and the wheel count only while @p hovered.
-[[nodiscard]] editor::PointerInput pointerInput(ui::Vec2 origin, bool hovered)
+/// @brief The held arrow keys as a direction.
+/// @return −1, 0 or 1 per axis (right and down positive); opposite keys cancel out.
+[[nodiscard]] ui::Vec2 heldArrows()
+{
+    const auto axis = [](ImGuiKey negative, ImGuiKey positive)
+    {
+        return (ImGui::IsKeyDown(positive) ? 1.0F : 0.0F) - (ImGui::IsKeyDown(negative) ? 1.0F : 0.0F);
+    };
+    return { .x = axis(ImGuiKey_LeftArrow, ImGuiKey_RightArrow), .y = axis(ImGuiKey_UpArrow, ImGuiKey_DownArrow) };
+}
+
+/// @brief Reads the input of this frame for the editor view.
+/// @param[in] origin    the top-left corner of the view on screen.
+/// @param[in] hovered   whether the pointer is over the view and not over another window.
+/// @param[in] keyboard  whether the view has the keyboard focus (and no text field takes the keys).
+/// @return the input; presses and the wheel count only while @p hovered, arrow keys only with @p keyboard.
+[[nodiscard]] editor::PointerInput pointerInput(ui::Vec2 origin, bool hovered, bool keyboard)
 {
     const ImGuiIO & io = ImGui::GetIO();
     editor::PointerInput input{
@@ -106,6 +118,8 @@ inline constexpr std::array ALL_BUTTONS{ editor::Button::LEFT, editor::Button::R
         .wheel = hovered ? io.MouseWheel : 0.0F,
         .shift = io.KeyShift,
         .ctrl = io.KeyCtrl,
+        .arrows = keyboard ? heldArrows() : ui::Vec2{},
+        .delta_time = io.DeltaTime,
     };
     for (const editor::Button button : ALL_BUTTONS)
     {
@@ -155,10 +169,10 @@ class CanvasPanel
 {
 public:
     /// @brief The presentation.
-    /// @return "Flow", the middle of the layout, edge to edge.
+    /// @return "Flow", the middle of the layout, edge to edge, always shown.
     [[nodiscard]] static PanelInfo info()
     {
-        return { .id = "canvas", .title = "Flow", .slot = DockSlot::CENTER, .start = PanelStart::SHOWN, .padding = PanelPadding::NONE };
+        return { .id = "canvas", .title = "Flow", .slot = DockSlot::CENTER, .start = PanelStart::ALWAYS, .padding = PanelPadding::NONE };
     }
 
     /// @brief Draws the editor view into the rest of the current window: passes the pointer to the
@@ -182,7 +196,9 @@ public:
             ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle;
         ImGui::InvisibleButton("canvas", ui::imgui::toImVec(size), EVERY_BUTTON);
         editor::Session & session = bench.session();
-        const editor::PointerInput input = pointerInput(origin, ImGui::IsItemHovered());
+        // The arrow keys pan while the Flow panel has the focus; an open menu or a text field takes them.
+        const bool keyboard = ImGui::IsWindowFocused() && !ImGui::GetIO().WantTextInput;
+        const editor::PointerInput input = pointerInput(origin, ImGui::IsItemHovered(), keyboard);
         const editor::InteractionResult result = session.update(input, size, ui::imgui::measureText);
         acceptDroppedType(session, origin);
         const ui::Rect view = ui::Rect::fromSize(origin, size);

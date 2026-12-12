@@ -1,5 +1,5 @@
-// The editor's pointer interaction as a state machine: select, drag nodes, box-select, pan and zoom.
-// The UI backend translates its input into a PointerInput once per frame; everything else happens here,
+// The editor's pointer interaction as a state machine: select, drag nodes, box-select, pan and zoom, and
+// panning with the arrow keys. The UI backend translates its input into a PointerInput once per frame; everything else happens here,
 // so the behaviour is the same with every UI library and is unit-tested.
 export module gfc.editor:interaction;
 
@@ -24,7 +24,7 @@ enum class Button : std::uint8_t
 /// Number of Button values.
 inline constexpr std::size_t BUTTON_COUNT = static_cast<std::size_t>(Button::MIDDLE) + 1;
 
-/// The pointer state of one frame, in view coordinates.
+/// The input of one frame for the editor view: the pointer in view coordinates and the held arrow keys.
 struct PointerInput
 {
     ui::Vec2 position;                        ///< Pointer position relative to the editor view.
@@ -35,6 +35,8 @@ struct PointerInput
     float wheel{};                            ///< Vertical wheel movement (positive: away from the user).
     bool shift{};                             ///< Shift is held.
     bool ctrl{};                              ///< Ctrl (Cmd on macOS) is held.
+    ui::Vec2 arrows;                          ///< Held arrow keys: −1, 0 or 1 per axis (right and down positive).
+    float delta_time{};                       ///< Seconds since the previous frame (for the arrow key speed).
 
     /// @brief Tells whether a button was pressed this frame.
     /// @param[in] button  the button.
@@ -96,7 +98,8 @@ struct DraggedLink
 
 /// The pointer interaction of the editor view: a state machine over the gestures Idle, Panning,
 /// DraggingNodes, BoxSelecting and ConnectingPin. Each frame advances the current gesture with the frame's
-/// input.
+/// input. A left drag on the background pans; with Shift or Ctrl it draws a selection box. The arrow keys
+/// pan while no gesture runs.
 class Interaction
 {
 public:
@@ -104,6 +107,7 @@ public:
     static constexpr float ZOOM_STEP = 1.15F;         ///< Zoom factor per wheel notch.
     static constexpr float PIN_HIT_RADIUS = 8.0F;     ///< Pin hit radius in canvas units.
     static constexpr float LINK_HIT_TOLERANCE = 5.0F; ///< Link hit distance in view pixels.
+    static constexpr float KEY_PAN_SPEED = 800.0F;    ///< Arrow key panning in view pixels per second.
 
     /// @brief Processes the input of one frame.
     /// @param[in]     input  the pointer state.
@@ -118,6 +122,10 @@ public:
             return step.advance(std::move(gesture), state);
         };
         _state = std::visit(advance, _state);
+        if (!active())
+        {
+            step.panWithArrows(state);
+        }
         if (!active() && input.hovered)
         {
             step.hover(state);
@@ -150,7 +158,7 @@ public:
     }
 
     /// @brief Tells whether a pointer gesture is in progress.
-    /// @return true while panning, dragging or box-selecting.
+    /// @return true while panning, dragging, box-selecting or connecting pins.
     [[nodiscard]] bool active() const noexcept
     {
         return !std::holds_alternative<Idle>(_state);
@@ -167,7 +175,7 @@ private:
     struct Idle
     {};
 
-    /// Panning with the middle or right button.
+    /// Panning with any button (the left one only from the background).
     struct Panning
     {
         Button button{};                   ///< The held button.
@@ -259,7 +267,8 @@ private:
             return pressNode(*node, state);
         }
 
-        /// @brief Continues panning; a right click without movement opens a context menu.
+        /// @brief Continues panning; a right click without movement opens a context menu, a left click
+        /// without movement clears the selection.
         /// @param[in] panning  the gesture.
         /// @param[in,out] state  the editor state.
         /// @return the continued gesture, or Idle on release.
@@ -281,6 +290,11 @@ private:
                 _result.context_node = std::move(panning.node);
                 _result.context_link = std::move(panning.link);
                 _result.context_position = state.canvas.toCanvas(panning.start);
+            }
+            if (!panning.moved && panning.button == Button::LEFT && !state.selection.empty())
+            {
+                state.selection.clear(); // a plain click on the background
+                _result.selection_changed = true;
             }
             return Idle{};
         }
@@ -346,6 +360,18 @@ private:
                 return box;
             }
             return Idle{};
+        }
+
+        /// @brief Pans with the held arrow keys: the view moves towards the arrow, so the canvas moves the
+        /// other way, at KEY_PAN_SPEED view pixels per second whatever the zoom.
+        /// @param[in,out] state  the editor state.
+        void panWithArrows(EditorState & state)
+        {
+            const ui::Vec2 delta = input().arrows * (-KEY_PAN_SPEED * input().delta_time);
+            if (ui::isFinite(delta) && ui::lengthSquared(delta) > 0.0F)
+            {
+                state.canvas.pan(delta);
+            }
         }
 
         /// @brief Zooms with the wheel and finds what is under the pointer (only while no gesture runs).
@@ -499,16 +525,22 @@ private:
             return original;
         }
 
-        /// @brief Handles a left press on the background: clears the selection (unless Shift/Ctrl) and starts
-        /// a box selection.
-        /// @param[in,out] state  the editor state.
-        /// @return the box selection gesture.
-        Gesture pressBackground(EditorState & state)
+        /// @brief Handles a left press on the background: pans (a click without movement clears the
+        /// selection on release); with Shift or Ctrl, starts a box selection that adds to the selection.
+        /// @param[in] state  the editor state.
+        /// @return the panning or box selection gesture.
+        [[nodiscard]] Gesture pressBackground(const EditorState & state) const
         {
-            if (!(input().shift || input().ctrl) && !state.selection.empty())
+            if (!(input().shift || input().ctrl))
             {
-                state.selection.clear();
-                _result.selection_changed = true;
+                return Panning{
+                    .button = Button::LEFT,
+                    .start = input().position,
+                    .last = input().position,
+                    .moved = false,
+                    .node = std::nullopt,
+                    .link = std::nullopt,
+                };
             }
             const ui::Vec2 point = state.canvas.toCanvas(input().position);
             return BoxSelecting{ .start = point, .current = point, .base = state.selection };

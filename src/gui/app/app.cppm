@@ -18,6 +18,7 @@ import gfc.ui.imgui;
 
 export import :canvas_view;
 export import :dock;
+export import :file_browser;
 export import :keys;
 export import :menus;
 export import :panel;
@@ -30,6 +31,14 @@ export import :widgets;
 export import :workbench;
 
 export namespace gfc::gui {
+
+/// @brief The file extensions of the supported formats, for the file dialogs.
+/// @param[in] formats  the formats.
+/// @return every extension with the dot, e.g. {".json"}.
+[[nodiscard]] std::vector<std::string> extensionsOf(const data::FormatSet & formats)
+{
+    return formats.formats() | std::views::transform(&data::Format::extensions) | std::views::join | std::ranges::to<std::vector>();
+}
 
 /// Where the user's settings come from and go to.
 struct SettingsStore
@@ -223,7 +232,8 @@ private:
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, edge_to_edge ? ImVec2{ 0.0F, 0.0F } : ImGui::GetStyle().WindowPadding);
             const ImGuiWindowFlags flags =
                 edge_to_edge ? ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar : ImGuiWindowFlags_None;
-            const bool visible = ImGui::Begin(windowName(info).c_str(), &open, flags);
+            const bool closable = info.start != PanelStart::ALWAYS; // an always shown panel gets no close button
+            const bool visible = ImGui::Begin(windowName(info).c_str(), closable ? &open : nullptr, flags);
             ImGui::PopStyleVar();
             if (visible)
             {
@@ -267,7 +277,7 @@ private:
     float _caption_height;                               ///< Height of a custom title bar.
     std::string _shown_title;                            ///< The title last sent to the window.
     Dockspace _dock;                                     ///< The dockspace.
-    PathDialog _path_dialog;                             ///< The Open and Save as dialog.
+    PathDialog _path_dialog{ extensionsOf(_formats) };   ///< The Open and Save as dialog.
 };
 
 } // namespace gfc::gui
