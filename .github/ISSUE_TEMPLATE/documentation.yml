@@ -1,0 +1,47 @@
+name: 📝 Documentation issue
+description: Report missing, wrong, outdated or unclear documentation.
+title: "[Docs]: "
+labels: [documentation, triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping to improve the documentation. For a wrong behaviour of the program itself,
+        please use the bug report form instead.
+  - type: input
+    id: location
+    attributes:
+      label: Location
+      description: URL of the page, path of the file (e.g. `docs/…`, `README.md`) or the documented API symbol.
+      placeholder: https://manu-kreutz.github.io/GenericFlowCreator/...
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of problem
+      options:
+        - Incorrect or outdated
+        - Missing
+        - Unclear or hard to follow
+        - Example does not work
+        - Typo, formatting or broken link
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What is wrong or missing? Quote the affected text if it helps.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested improvement
+      description: How should it read instead? A rough draft is welcome.
+  - type: input
+    id: version
+    attributes:
+      label: GFC version
+      description: Version or commit hash the documentation refers to, if known.

@@ -8,7 +8,7 @@ security problems privately as described in the
 
 ## Workflow
 
-1. **Open an issue** with one of the issue forms (bug report / feature request). Search existing
+1. **Open an issue** with one of the issue forms (bug report / documentation issue / feature request). Search existing
    issues first to avoid duplicates.
 2. **Create a branch** from `main`, named after the change: `feat/<short-description>`,
    `fix/<short-description>` or `docs/<short-description>` (other Conventional Commit types work the
