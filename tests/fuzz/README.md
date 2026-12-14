@@ -14,6 +14,7 @@ entry point `LLVMFuzzerTestOneInput`, so the engine can be exchanged; the engine
 | `library_file` | user files | a library | a rejected library reports an error in the input; every node type of an accepted library can be placed and evaluated, so its formulas and checks run |
 | `flow_file` | user files | a flow, against the power library of `examples/` | a rejected flow reports an error in the input; an accepted flow evaluates; save + load gives back the same flow |
 | `edit_session` | user interaction | a script of edits on the festival flow: add/remove node, set parameter, connect, disconnect | a refused edit says why; after every accepted edit the flow evaluates and save + load gives back the same flow |
+| `settings_file` | user files | the GUI settings file (JSON) | reading never fails; what was read is written and read back unchanged and without warnings |
 
 `edit_session` reads its input with a small byte reader: one byte selects the edit, names are mostly
 picked from what exists (node ids, parameter and pin names), so edits reach deep into the rules, and
@@ -26,7 +27,7 @@ every build.
 flowchart LR
     afl(["AFL++"]) -- "mutated inputs" --> target["LLVMFuzzerTestOneInput"]
     corpus[/"corpus/&lt;target&gt;"/] -- "replay driver (CTest)" --> target
-    target --> api["parseArguments · Json::parse · parseQuantity · compile + evaluate · addLibrary · decodeFlow · edit operations"]
+    target --> api["parseArguments · Json::parse · parseQuantity · compile + evaluate · addLibrary · decodeFlow · edit operations · decodeSettings"]
     api --> invariants{"invariants hold?"}
     invariants -- "no" --> crash(["abort → finding"])
 ```

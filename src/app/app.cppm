@@ -216,6 +216,115 @@ void addFlowDocument(Workspace & workspace, const Document & document)
     workspace.flows.emplace_back(document.path, std::move(*flow));
 }
 
+/// @brief Lists the files with a supported extension directly in a folder (not in its sub-folders).
+/// @param[in] folder   the folder.
+/// @param[in] formats  the supported formats.
+/// @return the files, sorted; those read before an error if the folder cannot be read completely.
+[[nodiscard]] std::vector<std::filesystem::path> filesIn(const std::filesystem::path & folder, const data::FormatSet & formats)
+{
+    std::error_code error;
+    std::vector<std::filesystem::path> found;
+    // increment(error) instead of a range-for, whose ++ throws when reading the folder fails.
+    for (std::filesystem::directory_iterator entry{ folder, error }; !error && entry != std::filesystem::directory_iterator{};
+         entry.increment(error))
+    {
+        if (entry->is_regular_file(error) && formats.forPath(entry->path()).has_value())
+        {
+            found.push_back(entry->path());
+        }
+    }
+    std::ranges::sort(found);
+    return found;
+}
+
+/// @brief The path that identifies a file however it was named (relative, with "..", through links).
+/// @param[in] file  the file.
+/// @return its canonical path, or its absolute normal path if that cannot be determined.
+[[nodiscard]] std::filesystem::path fileIdentity(const std::filesystem::path & file)
+{
+    std::error_code error;
+    std::filesystem::path canonical = std::filesystem::weakly_canonical(file, error);
+    return error ? std::filesystem::absolute(file, error).lexically_normal() : canonical;
+}
+
+/// @brief The ids of the libraries a flow document names in its "libraries" member.
+/// @param[in] document  the flow document.
+/// @return the ids; members that are no strings are left out (decoding the flow reports them).
+[[nodiscard]] std::vector<std::string> namedLibraries(const Document & document)
+{
+    std::vector<std::string> ids;
+    if (const auto libraries = document.content.find("libraries").and_then(&data::Value::asArray); libraries.has_value())
+    {
+        for (const data::Value & element : *libraries)
+        {
+            if (const auto id = element.asString(); id.has_value())
+            {
+                ids.push_back(*id);
+            }
+        }
+    }
+    return ids;
+}
+
+/// @brief The id of a library document.
+/// @param[in] document  the library document.
+/// @return the "id" of its "library" object, or std::nullopt if it has none.
+[[nodiscard]] std::optional<std::string> libraryId(const Document & document)
+{
+    const auto id_of = [](const data::Value & library)
+    {
+        return library.find("id");
+    };
+    const auto id = document.content.find("library").and_then(id_of).and_then(&data::Value::asString);
+    return id.has_value() ? std::optional<std::string>{ *id } : std::nullopt;
+}
+
+/// @brief Loads the libraries a flow names but that are not loaded yet from the flow's folder (not its
+/// sub-folders), so that a flow opened on its own finds the library next to it. Files that are loaded
+/// already are not read again; a library that is not found stays missing and decoding the flow reports it.
+/// @param[in,out] workspace  the workspace; receives the libraries and their errors.
+/// @param[in] flow           the flow document.
+/// @param[in] formats        the supported formats.
+/// @param[in,out] loaded     the files read so far (canonical); receives the files read here.
+void loadNeighbourLibraries(Workspace & workspace,
+                            const Document & flow,
+                            const data::FormatSet & formats,
+                            std::set<std::filesystem::path> & loaded)
+{
+    const auto missing = [&workspace](const std::string & id)
+    {
+        return !workspace.catalog.findLibrary(id).has_value();
+    };
+    std::vector<std::string> wanted = namedLibraries(flow) | std::views::filter(missing) | std::ranges::to<std::vector>();
+    if (wanted.empty())
+    {
+        return;
+    }
+    const std::filesystem::path folder = flow.path.parent_path().empty() ? std::filesystem::path{ "." } : flow.path.parent_path();
+    for (const std::filesystem::path & file : filesIn(folder, formats))
+    {
+        if (wanted.empty() || !loaded.insert(fileIdentity(file)).second)
+        {
+            continue;
+        }
+        auto document = readDocument(file, formats);
+        if (!document.has_value() || document->kind() != DocumentKind::LIBRARY)
+        {
+            continue; // not a library: only the files the user named are reported
+        }
+        const std::optional<std::string> id = libraryId(*document);
+        if (!id.has_value())
+        {
+            continue;
+        }
+        if (const auto found = std::ranges::find(wanted, *id); found != wanted.end())
+        {
+            wanted.erase(found);
+            addLibraryDocument(workspace, *document);
+        }
+    }
+}
+
 /// @brief Builds the error for a document of unknown kind.
 /// @param[in] document  the document.
 /// @return the diagnostic, located at its "format" member.
@@ -227,7 +336,8 @@ void addFlowDocument(Workspace & workspace, const Document & document)
 }
 
 /// @brief Loads libraries and flows from files and directories (CLI-002): all libraries first (in path
-/// order), then every flow against them. Documents of unknown kind are reported.
+/// order), then every flow against them. A library that a flow names but that none of the paths holds is
+/// looked for in the flow's folder. Documents of unknown kind are reported.
 /// @param[in] paths    files and directories.
 /// @param[in] formats  the supported formats.
 /// @return the loaded catalog and flows with all diagnostics.
@@ -235,8 +345,10 @@ void addFlowDocument(Workspace & workspace, const Document & document)
 {
     Workspace workspace;
     std::vector<Document> flows;
+    std::set<std::filesystem::path> loaded;
     for (const std::filesystem::path & file : collectFiles(paths, formats, workspace.diagnostics))
     {
+        loaded.insert(fileIdentity(file));
         auto document = readDocument(file, formats);
         if (!document.has_value())
         {
@@ -256,6 +368,10 @@ void addFlowDocument(Workspace & workspace, const Document & document)
             workspace.diagnostics.push_back(unknownKind(*document));
             break;
         }
+    }
+    for (const Document & document : flows)
+    {
+        loadNeighbourLibraries(workspace, document, formats, loaded);
     }
     for (const Document & document : flows)
     {

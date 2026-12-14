@@ -102,6 +102,44 @@ target_compile_definitions(
     gfc_engine_unit_tests PRIVATE GFC_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples"
 )
 
+# The GUI framework has no third-party dependency, so it is tested in every configuration (TST-002).
+gfc_add_test(
+    gfc_ui_unit_tests
+    SOURCES unit/ui/layer_test.cpp unit/ui/values_test.cpp unit/ui/command_test.cpp
+    LIBRARIES gfc::ui
+)
+
+# The node editor core uses no GUI library either; it is tested with the shipped example and with
+# hand-made scenes, and saves into temporary copies of the example.
+gfc_add_test(
+    gfc_editor_unit_tests
+    SOURCES unit/editor/editor_test.cpp
+    LIBRARIES gfc::editor gfc::io_json
+)
+target_compile_definitions(
+    gfc_editor_unit_tests PRIVATE GFC_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples"
+                                  GFC_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/system/data"
+)
+
+# The GUI settings use no GUI library; they are read from and written to temporary folders.
+gfc_add_test(
+    gfc_gui_settings_unit_tests
+    SOURCES unit/gui/settings_test.cpp
+    LIBRARIES gfc::gui_settings gfc::io_json
+)
+
+# The editor layer runs in a headless Dear ImGui context, so it needs the GUI libraries but no window.
+if (GFC_BUILD_GUI)
+    gfc_add_test(
+        gfc_gui_unit_tests
+        SOURCES unit/gui/editor_layer_test.cpp unit/gui/workbench_test.cpp
+        LIBRARIES gfc::gui_app gfc::io_json
+    )
+    target_compile_definitions(
+        gfc_gui_unit_tests PRIVATE GFC_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples"
+    )
+endif ()
+
 # --- CLI unit and system tests --------------------------------------------------------------------
 if (GFC_BUILD_CLI)
     gfc_add_test(

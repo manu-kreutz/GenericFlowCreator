@@ -1,0 +1,2 @@
+{ "version": 99, "theme": 3, "recent_files": [ 1, "", "/a", "/a" ], "panels": { "": true, "x": "yes" },
+  "shortcuts": { "edit.undo": "Meta+Z", "": "F1", "file.save": "Ctrl++", "view.fit": "Ctrl+Shift+Alt+F12" } }
