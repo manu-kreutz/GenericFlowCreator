@@ -18,6 +18,9 @@ What a user can do today:
 - connect pins by dragging from a pin; a refused link is drawn red and its reason is shown at the
   pointer (GUI-004);
 - remove links and nodes, edit parameters in the Inspector, undo and redo every change;
+- click a link to select it: the Inspector chooses its type among the link types that fit its pins
+  (e.g. a cable size) and edits its parameters; a typed link shows its label and caption on the wire
+  and takes the colour of a failed check (GUI-008);
 - rearrange the docked panels, hide and show them in the View menu, and change every shortcut in the
   Shortcuts panel. Layout, theme, recent files and shortcuts are kept between sessions.
 

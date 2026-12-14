@@ -196,8 +196,8 @@ flowchart TB
     value -- "format: gfc.library/1" --> addLibrary["model::addLibrary(Catalog, doc) → Catalog<br/>schema · units · kinds · index sets · pin types<br/>every formula parsed and checked"]
     value -- "format: gfc.flow/1" --> decodeFlow["model::decodeFlow(Catalog, doc) → Flow<br/>addNode and connect: same rules as edits"]
     addLibrary --> decodeFlow
-    decodeFlow --> edits["edits: addNode · connect · setParameter · removeNode<br/>(Flow → Flow)"]
-    edits --> evaluateFlow["engine::evaluate(Catalog, Flow) → Evaluation<br/>topological order · per node: values → outputs → checks"]
+    decodeFlow --> edits["edits: addNode · connect · setParameter · removeNode<br/>setLinkType · setLinkParameter<br/>(Flow → Flow)"]
+    edits --> evaluateFlow["engine::evaluate(Catalog, Flow) → Evaluation<br/>topological order · per node: values → outputs → checks<br/>then per typed link: values → caption → checks"]
     evaluateFlow --> show["front-end: print (CLI) · colour nodes (GUI)"]
     edits --> save["app::saveFlow"]
 ```
@@ -212,12 +212,14 @@ classDiagram
         vector~Library~ libraries
         findNodeType(id) OptionalRef~NodeType~
         findPinType(id) OptionalRef~PinType~
+        findLinkType(id) OptionalRef~LinkType~
     }
     class Library {
         string id
         string version
         vector~PinType~ pin_types
         vector~NodeType~ node_types
+        vector~LinkType~ link_types
     }
     class NodeType {
         string id
@@ -230,6 +232,15 @@ classDiagram
     class PinType {
         string id
         vector~Field~ fields
+    }
+    class LinkType {
+        string id
+        string carries
+        optional~LinkConnectors~ connectors
+        vector~Parameter~ parameters
+        vector~Definition~ values
+        vector~Check~ checks
+        caption
     }
     class Flow {
         vector~string~ libraries
@@ -246,14 +257,19 @@ classDiagram
     class Link {
         PinRef from
         PinRef to
+        string type
+        string label
+        map parameters
     }
     Catalog *-- Library
     Library *-- PinType
     Library *-- NodeType
+    Library *-- LinkType
     Flow *-- Node
     Flow *-- Link
     Node ..> NodeType : type id
     Link ..> Node : pin references
+    Link ..> LinkType : type id (optional)
 ```
 
 `Catalog`, `Flow` and `Evaluation` are plain values. A front-end can keep old versions (undo), compare
@@ -264,8 +280,8 @@ them, or evaluate in the background on a copy.
 | Moment | What is checked | Result |
 |--------|-----------------|--------|
 | **Loading a library** | schema, unknown units/kinds, every formula's dimensions and kinds, every output field defined | library rejected with located errors (`file:/json/pointer:column`) |
-| **Connecting two pins** | output → input, equal pin types, matching connector tags, each pin linked at most once, no cycle | link refused with the reason |
-| **Evaluating** | the `checks` of every node (overload, imbalance, …), division by zero, unconnected inputs | node marked with failed checks or errors; the rest of the flow is still evaluated |
+| **Connecting two pins** | output → input, equal pin types, matching connector tags (or the connectors of the link's type), a link type that carries the pins' type and accepts the link's parameters, each pin linked at most once, no cycle | link refused with the reason |
+| **Evaluating** | the `checks` of every node (overload, imbalance, …) and of every typed link (cable ampacity, voltage drop, …), division by zero, unconnected inputs | node or link marked with failed checks or errors; the rest of the flow is still evaluated |
 
 A 32 A plug cannot be connected to a 16 A outlet: that is a type error. Five food stands on L1 is a
 rule violation that the user must be able to build and then see.
@@ -302,6 +318,21 @@ decoder is the reference, and it rejects unknown members. Names, values and layo
       "checks": [ { "condition": "max(I) <= I_rated", "severity": "error",
                     "message": "phase current {max(I)} exceeds the rating of {I_rated}" } ]
     }
+  ],
+  "link_types": [
+    {
+      "id": "cable.h07rn_f", "title": "H07RN-F", "carries": "ac3",
+      "parameters": [ { "name": "length", "kind": "length", "default": "25 m" },
+                      { "name": "R_20", "kind": "impedance_per_length", "default": "4.95 ohm/km" },
+                      { "name": "I_z", "kind": "current", "default": "34 A" } ],
+      "values": [ { "name": "R", "kind": "resistance", "formula": "R_20 * length" },
+                  { "name": "I", "kind": "current", "formula": "S / U_phase" } ],
+      "checks": [ { "condition": "max(I) <= I_z", "severity": "error",
+                    "message": "phase current {max(I)} exceeds the current-carrying capacity of {I_z}" } ],
+      "caption": "{length}",
+      "variants": [ { "id": "5g4", "title": "H07RN-F 5G4", "connectors": { "from": "cee32", "to": "cee32" },
+                      "defaults": { "R_20": "4.95 ohm/km", "I_z": "34 A" } } ]
+    }
   ]
 }
 ```
@@ -312,6 +343,14 @@ decoder is the reference, and it rejects unknown members. Names, values and layo
   `outputs` must define every field of every output pin. `checks` may also use output fields.
 - Input pin groups (`count`) are read with `pin[*].field`, which must be reduced with `sum`, `min`,
   `max` or `avg`, or with `pin[i].field`. Unconnected pins are skipped (`sum` of nothing is 0).
+- `link_types` give links properties and rules of their own, e.g. a cable with its length and cross
+  section. A link type `carries` one pin type; its formulas read its parameters, its earlier values and
+  the fields that travel over the link by their bare names (`S`, `P`). It only checks: nothing that
+  flows is changed. The optional `caption` is a message shown on the link (`"{length}"` → `50 m`).
+  Optional `connectors` (`from`, `to`) replace the connector check of the two pins, e.g. a cable with a
+  CEE 32 plug and coupler. `variants` define one type per standard size, `<id>.<variant>`
+  (`cable.h07rn_f.5g4`): each variant inherits everything and overrides title, description,
+  connectors and parameter `defaults`.
 
 ### 8.2 Flow (`gfc.flow/1`)
 
@@ -321,12 +360,15 @@ decoder is the reference, and it rejects unknown members. Names, values and layo
   "libraries": ["power.events"],
   "nodes": [ { "id": "coffee", "type": "consumer.single_phase", "label": "Coffee bar",
                "parameters": { "P": "2.5 kW", "phase": "1" } } ],
-  "links": [ { "from": "coffee.supply", "to": "food.outlets[2]" } ],
+  "links": [ { "from": "coffee.supply", "to": "food.outlets[2]" },
+             { "from": "food.supply", "to": "main.outlets[1]", "type": "cable.h07rn_f.5g4",
+               "label": "Food court feed", "parameters": { "length": "75 m" } } ],
   "layout": { }
 }
 ```
 
-Only parameters that differ from the defaults are stored, in the text the user typed. `layout` belongs
+A link without `type` is a plain connection. A typed link MAY have a `label` and `parameters` of its
+type. Only parameters that differ from the defaults are stored, in the text the user typed. `layout` belongs
 to the front-end and is kept unchanged. Results are never stored.
 
 ### 8.3 Formula language
