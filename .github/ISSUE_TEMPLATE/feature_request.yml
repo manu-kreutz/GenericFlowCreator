@@ -24,9 +24,10 @@ body:
     id: requirements
     attributes:
       label: Related requirements
-      description: IDs from requirements.md, e.g. ARC-008, CLI-002 (or "new").
-    validations:
-      required: true
+      description: >-
+        Optional. IDs from requirements.md that the feature touches, e.g. ARC-008, CLI-002, or "new" if it
+        needs a new requirement. Leave empty if none apply (e.g. tooling, skills); the pull request lists the
+        IDs it implements anyway.
   - type: dropdown
     id: component
     attributes:
