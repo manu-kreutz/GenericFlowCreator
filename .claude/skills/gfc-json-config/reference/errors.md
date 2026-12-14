@@ -1,0 +1,94 @@
+# Diagnostics and their fixes
+
+`gfc-cli validate` prints `<file>:<JSON pointer>[:<column>]: error: <message>`. The pointer names the
+member (`/node_types/2/values/1/formula`); the column counts from 1 inside the formula or quantity
+string. One mistake can cause follow-up errors (an unknown index set drops the field, so outputs that
+use it fail too): fix the first error of each object first and validate again.
+
+## Document and members
+
+| Message | Fix |
+|---------|-----|
+| `expected format 'gfc.library/1', got '…'` | first member `"format": "gfc.library/1"` (or `gfc.flow/1`) |
+| `missing member 'x'` | add the required member |
+| `unknown member 'x'` | remove it or fix the spelling; only a flow's `layout` takes free content |
+| `expected a string, got number` (also array/object) | quote the value: `"2 kW"`, `"0.95"`; only `count` is a number |
+| `expected an object` / `expected an array` | check the member's shape in library.md / flow.md |
+
+## Quantities and units
+
+| Message | Fix |
+|---------|-----|
+| `unknown unit 'KW'` | exact registered symbol (`gfc_catalog.py units`), case sensitive |
+| `unknown unit ',5'` | decimal point is `.` |
+| `number expected` / `value out of range` | write `<finite number> <unit>` |
+| `default needs power, got apparent_power` | unit of the right kind (`kW`, not `kVA`) or change the parameter's `kind` |
+| `parameter 'P' needs power, got …` (flow) | same, in the flow's `parameters` |
+| `unknown kind 'x'` | a kind from `gfc_catalog.py units` or one defined in `kinds` |
+| `kind 'x' already exists with dimension …` | choose another name, or the same unit dimension |
+| `unit 'x' needs a 'kind' that matches the dimension …` | add `kind` to the unit, with a kind of that dimension |
+| `unit 'x' already exists with a different definition` | choose another symbol |
+| `'x' is not a valid unit symbol` | ASCII identifier: letter or `_` first |
+
+## Definitions
+
+| Message | Fix |
+|---------|-----|
+| `library 'x' is already loaded` | another file has this id: rename, or load only one |
+| `pin type 'x' is already defined` / `node type 'x' is already defined` | ids are global across all loaded libraries: rename, or reuse the existing one |
+| `index set 'x' is already defined with other labels` | use identical labels or another name |
+| `an index set needs a non-empty array of labels` | `"phases": ["L1", "L2", "L3"]` |
+| `'x' is not a valid, unique label` / `… field name` | identifier, unique in its list |
+| `unknown index set 'x'` | define it in `index_sets` of this library or one loaded earlier |
+| `'x' is not a valid name` | binding: `[A-Za-z_][A-Za-z0-9_]*` |
+| `name 'x' is used twice` | parameters, pins and values share one namespace per node type |
+| `direction must be 'input' or 'output'` | lowercase `input` / `output` |
+| `count must be an integer between 1 and 1024` | JSON integer, within the limit |
+| `output pins cannot be groups` | remove `count` from the output pin, or make it an input |
+| `unknown pin type 'x'` | define it in `pin_types` (this library or one loaded earlier) |
+| `'x.y' is not a field of an output pin` | `outputs` keys are `<output pin>.<field>` of this node type |
+| `'x.y' is defined twice` | one entry per output field |
+| `output 'x.y' has no formula` | add an `outputs` entry for every field of every output pin |
+| `formula gives …, but the value is declared as …` | fix the formula or the value's `kind` |
+| `'supply.S' needs apparent_power[phases], the formula gives power` | kinds differ: make the result unnamed (`P / cos_phi`, `P * 1 VA / 1 W`) or use the right quantity |
+| `severity must be 'error', 'warning' or 'info'` | lowercase severity |
+| `a condition must be a scalar boolean, got boolean[phases]` | reduce: `max(I) <= I_rated` |
+| `unmatched '{'` / `unmatched '}'` | in `message`, close the brace or write `{{` / `}}` |
+
+## Formulas
+
+| Message | Fix |
+|---------|-----|
+| `unknown name 'x'` | not in scope: check spelling, value order (only earlier values), pin direction (output fields only in checks). `unknown name 'm'` after a literal: a literal takes one unit symbol — define a unit |
+| `'x' is a pin group: select pins with x[*].f or x[0].f` | add a selector |
+| `a pin group selection ('[*]') must be reduced with sum, min, max or avg` | wrap in a reduction |
+| `pin index n is out of range` | index `< count`, zero-based |
+| `cannot add/subtract/compare A and B` | same dimension and, if both named, same kind; give literals a unit (`0 W`) |
+| `cannot compare power and unnamed 1` | the literal needs a unit: `P > 0 W` |
+| `cannot combine [a] with [b]` | vectors over different index sets |
+| `[L1] needs a vector` / `'L1' is not a label of index set …` | element access only on a vector, with one of its labels |
+| `'and'/'or' need booleans` / `'not' cannot be applied …` | compare first |
+| `if() needs a boolean condition` | first argument must be a comparison |
+| `x() takes n argument(s)` / `unknown function 'x'` | see the function table in formulas.md |
+| `positions() needs the name of an index set` | `positions(phases)` |
+| `sqrt() of … has no valid dimension` | every exponent must be even |
+| `dimension exponent out of range` | exponents are limited to ±32 |
+| `formula longer than 4096 characters` / `nests deeper than 64 levels` | split into `values` |
+| `unexpected character` / `unexpected 'x'` / `invalid number` | syntax error at the column |
+
+## Flows
+
+| Message | Fix |
+|---------|-----|
+| `library 'x' is not loaded` | pass the library on the command line or put it next to the flow |
+| `unknown node type 'x'` | full id from `gfc_catalog.py libraries` |
+| `'x' is not a valid node id` / `node 'x' already exists` | unique id without `.`, `[`, `]` |
+| `node type 'x' has no parameter 'y'` | only declared parameter names |
+| `unknown node 'x'` / `node 'x' (type) has no pin 'y'` | check ids and pin names |
+| `pins are written as 'node.pin' or 'node.pin[index]'` | fix the reference syntax |
+| `'x' is not an output pin` / `… not an input pin` | `from` is the output, `to` the input; mind the library's data direction |
+| `pin types differ` | connect pins of the same pin type |
+| `connectors do not fit: cee32 into cee125` | choose a node type or outlet with the same connector |
+| `'x' is already connected` | one link per pin: use another group member or another distributor |
+| `pin index n is out of range, 'x.y' has n pin(s)` | zero-based index `< count` |
+| `linking 'a' to 'b' would create a cycle` | flows are acyclic |

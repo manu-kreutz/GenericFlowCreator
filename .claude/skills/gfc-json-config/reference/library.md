@@ -1,0 +1,151 @@
+# `gfc.library/1` reference
+
+Source: `src/model/library_io.cppm`. "req" = required, "opt" = optional. Every object rejects members
+not listed here (`unknown member 'x'`).
+
+## Top level
+
+| Member | | Type | Rules |
+|--------|---|------|-------|
+| `format` | req | string | exactly `"gfc.library/1"`, first member |
+| `library` | req | object | header, see below |
+| `index_sets` | opt | object | `{ "<name>": ["<label>", …] }` |
+| `kinds` | opt | array | extra quantity kinds |
+| `units` | opt | array | extra units |
+| `pin_types` | opt | array | what pins carry |
+| `node_types` | opt | array | the building blocks of flows |
+
+Members are decoded in this order, so later sections may use what earlier sections define (and what
+libraries loaded before this one define).
+
+## Load order between libraries
+
+There is no `requires` member yet. Libraries are loaded in command-line order, and files inside a
+folder alphabetically; a library may only use index sets, kinds, units and pin types of libraries
+loaded **before** it. Prefer self-contained libraries:
+
+- Repeat an index set you need: the same name with identical labels is allowed in several libraries.
+- Kinds may be repeated with the identical dimension, units with the identical definition.
+- Pin types and node types can **not** be repeated (`… is already defined`). A library that reuses
+  another's pin type depends on load order: name it so it sorts after its dependency, and tell the
+  user.
+
+## `library`
+
+| Member | | Rules |
+|--------|---|-------|
+| `id` | req | lowercase, dot-separated domain first: `power.events`; file name `<id>.json`; unique among loaded libraries |
+| `version` | req | SemVer `MAJOR.MINOR.PATCH` (JSN-091) |
+| `description` | opt | free text |
+
+## `index_sets`
+
+`"phases": ["L1", "L2", "L3"]`. Non-empty array of unique identifiers (labels keep domain case).
+The name is global: a second library may repeat it only with identical labels. Labels are used as
+`P[L1]` in formulas; `positions(phases)` gives `[1, 2, 3]`.
+
+## `kinds` — new quantity kinds
+
+`{ "name": "resistance_per_length", "unit": "ohm/m" }`
+
+- `name` (req): identifier, not an existing kind unless the dimension is identical.
+- `unit` (req): a unit *expression* of registered symbols that fixes the dimension: symbols joined by
+  `*`, `/` and integer powers `^n` (`m/s^2`, `ohm/m`, `kg*m2`).
+
+## `units` — new unit symbols
+
+`{ "symbol": "ohm_per_km", "equals": "0.001 ohm/m", "kind": "resistance_per_length" }`
+
+- `symbol` (req): ASCII identifier (letter or `_` first) so formulas can use it; must not redefine an
+  existing symbol differently.
+- `equals` (req): a quantity `<number> <unit expression>`, finite and positive.
+- `kind` (opt): needed when `equals` is a compound expression (it then has no kind) — must name a
+  kind whose dimension matches.
+
+## `pin_types`
+
+`{ "id": "ac3", "description": "…", "fields": [ { "name": "P", "kind": "power", "over": "phases" } ] }`
+
+- `id` (req): lowercase, no `.`; unique across **all** loaded libraries.
+- `description` (opt).
+- `fields` (req): array of `{ name (req, identifier, unique in the pin type), kind (req, a known kind),
+  over (opt, an index set → the field is a vector) }`.
+
+A pin type is a contract between node types: a link only joins pins of the same pin type. Put every
+quantity that must travel along a link into its fields. Document the data direction in `description`.
+
+## `node_types`
+
+| Member | | Rules |
+|--------|---|-------|
+| `id` | req | `category.type`, lowercase: `consumer.three_phase`; unique across all loaded libraries |
+| `title` | opt | display name (defaults to `id`) |
+| `description` | opt | free text |
+| `parameters` | opt | inputs the user sets per node |
+| `pins` | opt | connection points |
+| `values` | opt | intermediate results, evaluated in order |
+| `outputs` | opt* | object `"<pin>.<field>": "<formula>"`; *required for every output pin field |
+| `checks` | opt | rules that produce errors/warnings/infos |
+
+Parameters, pins and values share **one namespace** per node type (`name 'x' is used twice`).
+
+### `parameters[]`
+
+`{ "name": "I_rated", "kind": "current", "default": "32 A", "description": "Rated current per phase" }`
+
+- `name` (req): binding (identifier, `_` between words, starts with the quantity symbol: `I_rated`).
+- `kind` (req): a known kind.
+- `default` (req): quantity string whose kind fits `kind` (`"32 A"`; dimensionless: `"0.95"`, `"1"`).
+- `description` (opt): shown in the GUI; state the meaning and, if it is a code, the encoding
+  (`"1 = L1, 2 = L2, 3 = L3"`).
+
+There are no enum/string/boolean parameters: encode choices as dimensionless numbers and guard them
+with a check (`phase == 1 or phase == 2 or phase == 3`).
+
+### `pins[]`
+
+`{ "name": "outlets", "direction": "input", "type": "ac3", "connector": "cee16", "count": 6 }`
+
+- `name` (req): lowercase identifier; plural for groups.
+- `direction` (req): `"input"` or `"output"` — the direction of the **data**, chosen per library
+  (power plans: demand flows from consumer to supply, so a consumer's `supply` is an output).
+- `type` (req): a known pin type.
+- `connector` (opt): free identifier (`cee32`); links between two pins that both name one need equal
+  connectors. Use it to forbid physically impossible connections.
+- `count` (opt, JSON number): integer 1 … 1024; > 1 makes a pin group. Output pins cannot be groups.
+
+Formulas see input pin fields as `supply.P` (single) or `outlets[*].P` / `outlets[i].P` (group).
+
+### `values[]`
+
+`{ "name": "I", "kind": "current", "formula": "S / U_phase" }`
+
+- `name` (req), `formula` (req), `kind` (opt).
+- Without `kind`, the value has the formula's type. With `kind`, the formula must be assignable to it
+  (same dimension, and same kind if the formula has one) — use it to name an unnamed result.
+- Evaluated in order; a value may use parameters, input pin fields and **earlier** values.
+
+### `outputs`
+
+`"supply.P": "P"` — one entry per field of every output pin, each key once. The formula must be
+assignable to the field: same dimension, matching kind if the formula has one, and either the same
+index set or a scalar (a scalar is broadcast to every element).
+
+### `checks[]`
+
+`{ "condition": "max(I) <= I_rated", "severity": "warning", "message": "phase current {max(I)} exceeds the rating of {I_rated}" }`
+
+- `condition` (req): formula giving a **scalar boolean**; the check fails when it is false.
+- `severity` (opt): `"error"` (default), `"warning"` or `"info"`.
+- `message` (req): text with formulas in `{}`; `{{` / `}}` are literal braces. State the limit and the
+  actual value.
+- May read parameters, input pin fields, values and output pin fields.
+
+## Design checklist
+
+- Every quantity a downstream node needs is a field of the pin type.
+- Every parameter has a realistic default, so a freshly placed node evaluates without errors.
+- Each physical limit (rating, range, ratio) is a check with the right severity: hard limits `error`,
+  advisories `warning`.
+- Parameter ranges that the formulas assume (`cos_phi` in (0, 1], a code in {1, 2, 3}) are checks.
+- Node types of the same category share parameter names (`I_rated`, `U_phase`) so users recognise them.

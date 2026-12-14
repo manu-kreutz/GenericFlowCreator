@@ -1,0 +1,52 @@
+# Changing an existing document
+
+A change has two risks: it breaks the file itself, or it breaks (or silently changes the results of)
+**other** files that depend on it. Check both.
+
+## Before the change
+
+1. Read the whole file. Note its formatting (one-line items, member order) and keep it.
+2. Find what depends on it:
+   - A library: `gfc_catalog.py flows` lists every flow, its libraries and its nodes by type; also
+     look for libraries loaded after it that use its pin types or index sets
+     (`gfc_catalog.py libraries`). Remember the flows under `tests/` and `examples/`.
+   - A flow: nothing depends on it; only the libraries it names matter.
+3. Validate the current state once (`gfc-cli validate <library> <dependents>`), so errors that were
+   already there are not blamed on the change.
+
+## While changing
+
+- Change only what was asked; keep ids, order and formatting of everything else (JSN-083: GFC never
+  sorts arrays, and the order of `values` and `nodes` carries meaning).
+- Keep a flow's `layout` exactly as it is; the GUI owns it. A node you add simply has no position yet.
+- Removing a flow node: remove its links too. Renaming a node id: rename it in every link.
+- Setting a flow parameter back to its default: remove the entry (JSN-064).
+- Adding a field to a pin type: every node type with an **output** pin of that type needs a new
+  `outputs` entry, in this library and in libraries loaded after it.
+- Renaming a value or parameter inside a node type: update every formula and `{…}` in messages of that
+  node type that reads it.
+
+## Impact on dependents
+
+| Library change | Effect on flows | SemVer (JSN-091) |
+|----------------|-----------------|------------------|
+| add a node type, pin type, index set, kind, unit | none | minor |
+| add an optional thing to a node type: a value, a check, an input pin | new results / warnings only | minor |
+| add a parameter (with default) | none; nodes use the default | minor |
+| change a **default** | results of every node that does not override it change silently | minor, but tell the user which flows are affected |
+| change a formula, check limit or severity | results / diagnostics change | minor or patch; tell the user |
+| fix a description or title | none | patch |
+| remove or rename a node type, pin, parameter or pin type field | flows using it stop loading (`unknown node type`, `has no parameter`, `has no pin`) | **major** |
+| change a parameter's kind | overrides in another kind stop loading | **major** |
+| reduce a pin group's `count` | links to removed members stop loading | **major** |
+| change a pin's type, direction or connector | links to it may stop loading | **major** |
+| change an index set's labels | `P[L1]`-style formulas and other libraries repeating the set may fail | **major** |
+
+Raise `library.version` accordingly. For a major change, ask the user before going ahead, and offer to
+update the dependent flows in the same change (rename types, parameters and pins there).
+
+## After the change
+
+Validate the changed file **together with all dependents** and evaluate the affected flows. Compare
+with the results before the change and report differences (new failed checks, changed values) to the
+user. If dependents live in `tests/`, the expected outputs of those tests may need updating too.
