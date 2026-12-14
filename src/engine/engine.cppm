@@ -58,10 +58,34 @@ struct NodeResult
     [[nodiscard]] bool operator==(const NodeResult &) const = default;
 };
 
+/// Everything computed for one link with a type (a link without a type computes nothing).
+struct LinkResult
+{
+    model::PinRef to;                 ///< The link's input pin, which identifies the link.
+    std::string link;                 ///< The link as written in messages, e.g. "stage.supply -> main.outlets[0]".
+    std::string type;                 ///< The link type id.
+    std::string caption;              ///< The link type's caption with its formulas evaluated, e.g. "50 m".
+    std::vector<NamedValue> values;   ///< Named values, in definition order.
+    std::vector<CheckOutcome> checks; ///< Check outcomes (empty if the link could not be evaluated).
+    core::Diagnostics diagnostics;    ///< Evaluation errors (e.g. division by zero, nothing arrives over the link).
+
+    /// @brief Checks whether the link was evaluated completely.
+    /// @return true if all values could be computed.
+    [[nodiscard]] bool complete() const noexcept
+    {
+        return !core::hasErrors(diagnostics);
+    }
+
+    /// @brief Compares all members.
+    /// @return true if both objects are equal member by member.
+    [[nodiscard]] bool operator==(const LinkResult &) const = default;
+};
+
 /// The result of evaluating a flow.
 struct Evaluation
 {
     std::vector<NodeResult> nodes; ///< One result per node, in the order of `Flow::nodes`.
+    std::vector<LinkResult> links; ///< One result per link with a type, in the order of `Flow::links`.
 
     /// @brief Looks up the result of a node.
     /// @param[in] id  the node id.
@@ -69,6 +93,14 @@ struct Evaluation
     [[nodiscard]] core::OptionalRef<NodeResult> find(std::string_view id) const
     {
         return core::findFirst(nodes, id, &NodeResult::node);
+    }
+
+    /// @brief Looks up the result of a link with a type.
+    /// @param[in] to  the link's input pin.
+    /// @return the result of the link into @p to, or std::nullopt if there is none or it has no type.
+    [[nodiscard]] core::OptionalRef<LinkResult> findLink(const model::PinRef & to) const
+    {
+        return core::findFirst(links, to, &LinkResult::to);
     }
 
     /// @brief Compares all members.
@@ -174,15 +206,16 @@ enum class Section : std::uint8_t
     return "outputs";
 }
 
-/// @brief Builds an error of a node.
-/// @param[in] node     the node id.
-/// @param[in] pointer  where in the node the error is; empty for the whole node.
+/// @brief Builds an error of a node or a link.
+/// @param[in] owner    the node id, or the link as written in messages.
+/// @param[in] pointer  where in the node or link the error is; empty for the whole node or link.
 /// @param[in] column   the column in a formula, if the error refers to one.
 /// @param[in] message  what is wrong.
 /// @return the diagnostic.
-[[nodiscard]] core::Diagnostic nodeError(std::string_view node, std::string pointer, std::optional<std::size_t> column, std::string message)
+[[nodiscard]] core::Diagnostic
+    ruleError(std::string_view owner, std::string pointer, std::optional<std::size_t> column, std::string message)
 {
-    const core::Location location{ .source = std::string{ node }, .pointer = std::move(pointer), .column = column };
+    const core::Location location{ .source = std::string{ owner }, .pointer = std::move(pointer), .column = column };
     return core::error(location, std::move(message));
 }
 
@@ -220,7 +253,7 @@ enum class Section : std::uint8_t
     const std::string pin = std::format("{}[{}]", input.pin, input.index);
     std::string pointer = std::format("/inputs/{}", pin);
     std::string message = std::format("input '{}' is not available: node '{}' could not be evaluated", pin, source);
-    return nodeError(node, std::move(pointer), std::nullopt, std::move(message));
+    return ruleError(node, std::move(pointer), std::nullopt, std::move(message));
 }
 
 /// @brief Reports every linked input of a node whose source could not be evaluated.
@@ -246,17 +279,17 @@ enum class Section : std::uint8_t
     return missing;
 }
 
-/// @brief Builds the values of a node's parameters: the node's own value, else the default.
-/// @param[in] node  the node.
-/// @param[in] type  the node's type.
+/// @brief Builds the values of the parameters of a node or a link: its own value, else the default.
+/// @param[in] values      the node's or link's parameter values.
+/// @param[in] parameters  the parameters of its type.
 /// @return an environment with one scalar per parameter.
-[[nodiscard]] expr::Environment parameterEnvironment(const model::Node & node, const model::NodeType & type)
+[[nodiscard]] expr::Environment parameterEnvironment(const model::ParameterValues & values, std::span<const model::Parameter> parameters)
 {
     expr::Environment environment;
-    for (const model::Parameter & parameter : type.parameters)
+    for (const model::Parameter & parameter : parameters)
     {
-        const auto override_value = node.parameters.find(parameter.name);
-        const double value = override_value == node.parameters.end() ? parameter.default_value.value : override_value->second.value.value;
+        const auto override_value = values.find(parameter.name);
+        const double value = override_value == values.end() ? parameter.default_value.value : override_value->second.value.value;
         environment.values.insert_or_assign(parameter.name, expr::Value{ { value } });
     }
     return environment;
@@ -330,7 +363,7 @@ void addInputFields(const model::Catalog & catalog,
     {
         return std::unexpected{ std::move(missing) };
     }
-    expr::Environment environment = parameterEnvironment(node, type);
+    expr::Environment environment = parameterEnvironment(node.parameters, type.parameters);
     const auto is_input = [](const model::PinDeclaration & pin)
     {
         return pin.direction == model::Direction::INPUT;
@@ -355,16 +388,17 @@ void addInputFields(const model::Catalog & catalog,
     return value;
 }
 
-/// @brief Builds the message of a failed check.
-/// @param[in] check        the check.
-/// @param[in] environment  the node's values.
+/// @brief Builds the text of a check message or a caption.
+/// @param[in] parts        the text and formula parts.
+/// @param[in] environment  the node's or link's values.
 /// @param[in] catalog      the loaded libraries (for units).
-/// @return the message with every formula replaced by its formatted value ("?" if it fails).
-[[nodiscard]] std::string formatMessage(const model::Check & check, const expr::Environment & environment, const model::Catalog & catalog)
+/// @return the text with every formula replaced by its formatted value ("?" if it fails).
+[[nodiscard]] std::string
+    formatMessage(std::span<const model::MessagePart> parts, const expr::Environment & environment, const model::Catalog & catalog)
 {
     constexpr std::string_view NO_VALUE = "?";
     std::string message;
-    for (const model::MessagePart & part : check.message)
+    for (const model::MessagePart & part : parts)
     {
         if (const auto text = core::alternative<std::string>(part))
         {
@@ -392,21 +426,46 @@ void addInputFields(const model::Catalog & catalog,
     {
         std::string pointer = std::format("/{}/{}", toString(section), definition.target);
         std::string message = std::format("{}: {}", definition.target, value.error().message);
-        return std::unexpected{ nodeError(node, std::move(pointer), value.error().column, std::move(message)) };
+        return std::unexpected{ ruleError(node, std::move(pointer), value.error().column, std::move(message)) };
     }
     return shaped(std::move(*value), definition.type);
 }
 
-/// @brief Evaluates the named values of a node in definition order.
-/// @param[in] type             the node's type.
-/// @param[in,out] environment  the node's values; receives each value for the later formulas.
+/// @brief Names the owner of a node result in error locations.
+/// @param[in] result  the result.
+/// @return the node id.
+[[nodiscard]] std::string_view ownerOf(const NodeResult & result) noexcept
+{
+    return result.node;
+}
+
+/// @brief Names the owner of a link result in error locations.
+/// @param[in] result  the result.
+/// @return the link as written in messages.
+[[nodiscard]] std::string_view ownerOf(const LinkResult & result) noexcept
+{
+    return result.link;
+}
+
+/// The result of a node or a link: named values, check outcomes and errors, and an owner for error locations.
+template<typename T>
+concept RulesResult = requires(T & result) {
+    { result.values } -> std::same_as<std::vector<NamedValue> &>;
+    { result.checks } -> std::same_as<std::vector<CheckOutcome> &>;
+    { result.diagnostics } -> std::same_as<core::Diagnostics &>;
+    { ownerOf(result) } -> std::convertible_to<std::string_view>;
+};
+
+/// @brief Evaluates the named values of a node or a link in definition order.
+/// @param[in] values           the definitions of the values.
+/// @param[in,out] environment  the node's or link's values; receives each value for the later formulas.
 /// @param[in,out] result       receives the values, or the error of the first value that fails.
 /// @return true if every value was computed.
-[[nodiscard]] bool evaluateValues(const model::NodeType & type, expr::Environment & environment, NodeResult & result)
+[[nodiscard]] bool evaluateValues(std::span<const model::Definition> values, expr::Environment & environment, RulesResult auto & result)
 {
-    for (const model::Definition & definition : type.values)
+    for (const model::Definition & definition : values)
     {
-        auto value = evaluateDefinition(definition, Section::VALUES, environment, result.node);
+        auto value = evaluateDefinition(definition, Section::VALUES, environment, ownerOf(result));
         if (!value.has_value())
         {
             result.diagnostics.push_back(std::move(value.error()));
@@ -459,27 +518,27 @@ void storeOutput(OutputStore & store, std::string_view node, const model::Defini
     return computed;
 }
 
-/// @brief Evaluates the checks of a node.
+/// @brief Evaluates the checks of a node or a link.
 /// @param[in] catalog      the loaded libraries (for units in messages).
-/// @param[in] type         the node's type.
-/// @param[in] environment  the node's values and outputs.
+/// @param[in] checks       the checks.
+/// @param[in] environment  the node's or link's values (and a node's outputs).
 /// @param[in,out] result   receives one outcome per check, or an error if a condition fails.
 void evaluateChecks(const model::Catalog & catalog,
-                    const model::NodeType & type,
+                    std::span<const model::Check> checks,
                     const expr::Environment & environment,
-                    NodeResult & result)
+                    RulesResult auto & result)
 {
-    for (const model::Check & check : type.checks)
+    for (const model::Check & check : checks)
     {
         const auto condition = expr::evaluate(check.condition, environment);
         if (!condition.has_value())
         {
             std::string message = std::format("check '{}': {}", check.condition.source, condition.error().message);
-            result.diagnostics.push_back(nodeError(result.node, "/checks", condition.error().column, std::move(message)));
+            result.diagnostics.push_back(ruleError(ownerOf(result), "/checks", condition.error().column, std::move(message)));
             continue;
         }
         const bool passed = expr::isTrue(condition->elements.front());
-        std::string message = passed ? std::string{} : formatMessage(check, environment, catalog);
+        std::string message = passed ? std::string{} : formatMessage(check.message, environment, catalog);
         result.checks.push_back({ .severity = check.severity, .passed = passed, .message = std::move(message) });
     }
 }
@@ -498,7 +557,7 @@ void evaluateChecks(const model::Catalog & catalog,
     if (!type.has_value())
     {
         std::string message = std::format("unknown node type '{}'", node.type);
-        result.diagnostics.push_back(nodeError(node.id, {}, std::nullopt, std::move(message)));
+        result.diagnostics.push_back(ruleError(node.id, {}, std::nullopt, std::move(message)));
         return result;
     }
     const InputArrivals arrivals = arrivalsAt(flow, outputs, node.id);
@@ -508,7 +567,7 @@ void evaluateChecks(const model::Catalog & catalog,
         result.diagnostics = std::move(environment.error());
         return result;
     }
-    if (!evaluateValues(*type, *environment, result))
+    if (!evaluateValues(type->values, *environment, result))
     {
         return result;
     }
@@ -518,7 +577,84 @@ void evaluateChecks(const model::Catalog & catalog,
         return result;
     }
     outputs.merge(*computed);
-    evaluateChecks(catalog, *type, *environment, result);
+    evaluateChecks(catalog, type->checks, *environment, result);
+    return result;
+}
+
+/// @brief Names a link as it is written in flow files, e.g. "stage.supply -> main.outlets[0]".
+/// @param[in] catalog  the loaded libraries (to know which pins are groups).
+/// @param[in] flow     the flow.
+/// @param[in] link     the link.
+/// @return the name of @p link.
+[[nodiscard]] std::string linkName(const model::Catalog & catalog, const model::Flow & flow, const model::Link & link)
+{
+    const auto written = [&](const model::PinRef & ref)
+    {
+        const auto pin = model::resolvePin(catalog, flow, ref);
+        return model::toString(ref, pin.has_value() ? model::pinKind(pin->count) : model::PinKind::SINGLE);
+    };
+    return std::format("{} -> {}", written(link.from), written(link.to));
+}
+
+/// @brief Builds the environment of a link: its parameters and the fields that travel over it, by their
+/// plain names.
+/// @param[in] link     the link.
+/// @param[in] type     the link's type.
+/// @param[in] fields   the fields of the linked output pin.
+/// @return the names and values visible to the link's formulas.
+[[nodiscard]] expr::Environment linkEnvironment(const model::Link & link, const model::LinkType & type, const FieldValues & fields)
+{
+    expr::Environment environment = parameterEnvironment(link.parameters, type.parameters);
+    for (const auto & [name, value] : fields)
+    {
+        environment.values.insert_or_assign(name, value);
+    }
+    return environment;
+}
+
+/// @brief Evaluates one link with a type: its values, then its checks, from the fields its source node
+/// computed for the linked output pin.
+/// @param[in] catalog  the loaded libraries.
+/// @param[in] flow     the flow.
+/// @param[in] link     the link; it has a type.
+/// @param[in] outputs  the outputs of all nodes.
+/// @return the link's values, check outcomes and errors.
+[[nodiscard]] LinkResult
+    evaluateLink(const model::Catalog & catalog, const model::Flow & flow, const model::Link & link, const OutputStore & outputs)
+{
+    GFC_ASSERT(link.typed());
+    LinkResult result{
+        .to = link.to,
+        .link = linkName(catalog, flow, link),
+        .type = link.type,
+        .caption = {},
+        .values = {},
+        .checks = {},
+        .diagnostics = {},
+    };
+    const auto type = catalog.findLinkType(link.type);
+    if (!type.has_value())
+    {
+        std::string message = std::format("unknown link type '{}'", link.type);
+        result.diagnostics.push_back(ruleError(result.link, {}, std::nullopt, std::move(message)));
+        return result;
+    }
+    const auto fields = outputs.find(PinKey{ .node = link.from.node, .pin = link.from.pin });
+    if (fields == outputs.end())
+    {
+        std::string message = std::format("nothing arrives over the link: node '{}' could not be evaluated", link.from.node);
+        result.diagnostics.push_back(ruleError(result.link, {}, std::nullopt, std::move(message)));
+        return result;
+    }
+    expr::Environment environment = linkEnvironment(link, *type, fields->second);
+    const bool valued = evaluateValues(type->values, environment, result);
+    // The caption is shown even if a value failed: its formulas show "?" for what is missing.
+    result.caption = formatMessage(type->caption, environment, catalog);
+    if (!valued)
+    {
+        return result;
+    }
+    evaluateChecks(catalog, type->checks, environment, result);
     return result;
 }
 
@@ -526,8 +662,8 @@ void evaluateChecks(const model::Catalog & catalog,
 
 export namespace gfc::engine {
 
-/// @brief Evaluates every node of a flow in data-flow order. A node whose inputs could not be computed
-/// reports an error; the other nodes are still evaluated.
+/// @brief Evaluates every node of a flow in data-flow order, then every link with a type. A node whose
+/// inputs could not be computed reports an error; the other nodes are still evaluated.
 /// @param[in] catalog  the loaded libraries.
 /// @param[in] flow     a flow built with the model's edit operations or `decodeFlow`.
 /// @return the results, or an error if the flow's links contain a cycle or unknown nodes.
@@ -544,7 +680,12 @@ export namespace gfc::engine {
     {
         results.at(index) = detail::evaluateNode(catalog, flow, flow.nodes.at(index), outputs);
     }
-    return Evaluation{ std::move(results) };
+    std::vector<LinkResult> links;
+    for (const model::Link & link : flow.links | std::views::filter(&model::Link::typed))
+    {
+        links.push_back(detail::evaluateLink(catalog, flow, link, outputs));
+    }
+    return Evaluation{ .nodes = std::move(results), .links = std::move(links) };
 }
 
 } // namespace gfc::engine
