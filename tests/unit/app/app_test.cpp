@@ -127,6 +127,22 @@ TEST_F(AppTest, FindsTheLibraryOfAFlowNamedRelativeToTheWorkingDirectory)
     EXPECT_EQ(workspace.flows.size(), 1U);
 }
 
+TEST_F(AppTest, SkipsFoldersOtherFilesAndTheRestOnceTheLibraryIsFound)
+{
+    fs::create_directories(directory / "busy" / "folder.json"); // a folder, even with a supported extension
+    fs::copy_file(GFC_EXAMPLES_DIR "/power/power.events.json", directory / "busy" / "a_power.json");
+    fs::copy_file(GFC_EXAMPLES_DIR "/power/festival.json", directory / "busy" / "festival.json");
+    write("busy/notes.txt", "not a document");
+    write("busy/z_broken.json", "{"); // after the library: no longer read
+
+    const std::vector<fs::path> flow_only{ directory / "busy" / "festival.json" };
+    const gfc::app::Workspace workspace = gfc::app::load(flow_only, formats);
+
+    EXPECT_TRUE(workspace.diagnostics.empty()) << messages(workspace).front();
+    EXPECT_EQ(workspace.library_count, 1U);
+    EXPECT_EQ(workspace.flows.size(), 1U);
+}
+
 TEST_F(AppTest, LooksForTheLibraryOfAFlowOnlyInItsOwnFolder)
 {
     const std::vector<fs::path> flow_only{ directory / "festival.json" }; // the library is in nested/

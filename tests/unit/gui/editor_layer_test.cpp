@@ -4,6 +4,10 @@
 #include <imgui.h>
 #include <imgui_internal.h> // FindWindowByName: which panels are drawn
 
+#ifdef __unix__
+#    include <sys/resource.h> // setrlimit: a folder that cannot be opened, even as root
+#endif
+
 import std;
 import gfc.core;
 import gfc.data;
@@ -622,6 +626,19 @@ TEST(FileBrowser, ListsFoldersFirstThenTheSupportedFilesByName)
     EXPECT_EQ(browser.error(), std::nullopt);
 }
 
+TEST(FileBrowser, LeavesOutSupportedNamesThatAreNoFiles)
+{
+    const TemporaryFolder folder;
+    touch(folder.path() / "flow.json");
+    std::filesystem::create_symlink(folder.path() / "missing.json", folder.path() / "dangling.json");
+    gfc::gui::FileBrowser browser{ { ".json" } };
+
+    ASSERT_TRUE(browser.go(folder.path()));
+
+    const std::vector<gfc::gui::BrowserEntry> expected{ { .name = "flow.json", .directory = false } };
+    EXPECT_TRUE(std::ranges::equal(browser.entries(), expected));
+}
+
 TEST(FileBrowser, MovesUpAndReportsFoldersItCannotShow)
 {
     const TemporaryFolder folder;
@@ -645,25 +662,26 @@ TEST(FileBrowser, MovesUpAndReportsFoldersItCannotShow)
 
 TEST(FileBrowser, ReportsAFolderItCannotRead)
 {
+#ifdef __unix__
+    // Without free file descriptors the folder cannot be opened, whatever the user's rights (CI runs as
+    // root, where permissions do not lock a folder). Finding the folder needs no descriptor. Every test
+    // runs in a process of its own.
     const TemporaryFolder folder;
-    const std::filesystem::path locked = folder.path() / "locked";
-    std::filesystem::create_directories(locked);
-    std::filesystem::permissions(locked, std::filesystem::perms::none);
-    std::error_code denied;
-    static_cast<void>(std::filesystem::directory_iterator{ locked, denied });
-    const bool can_read = !denied; // e.g. as root
     gfc::gui::FileBrowser browser{ { ".json" } };
+    rlimit limit{};
+    ASSERT_EQ(getrlimit(RLIMIT_NOFILE, &limit), 0);
+    const rlimit none{ .rlim_cur = 0, .rlim_max = limit.rlim_max };
+    ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &none), 0);
 
-    const bool went = browser.go(locked);
-    std::filesystem::permissions(locked, std::filesystem::perms::owner_all); // so that the folder can be removed
-    if (can_read)
-    {
-        GTEST_SKIP() << "permissions are not enforced for this user";
-    }
+    const bool went = browser.go(folder.path());
+    setrlimit(RLIMIT_NOFILE, &limit);
 
     EXPECT_FALSE(went);
     ASSERT_TRUE(browser.error().has_value());
     EXPECT_TRUE(browser.error()->starts_with("Cannot read")) << *browser.error();
+#else
+    GTEST_SKIP() << "needs setrlimit";
+#endif
 }
 
 /// A folder with a sub-folder and a flow file for the file chooser.
@@ -725,6 +743,7 @@ TEST_F(Chooser, KeepsTheFileNameWhenSavingInAnotherFolder)
     using gfc::gui::ChooserMode;
     chooser.start(ChooserMode::SAVE, folder.path(), (folder.path() / "stage.json").string());
     EXPECT_EQ(chooser.path(), in("stage.json"));
+    EXPECT_FALSE(chooser.chosen(1)); // flow.json is listed but not the file to save to
 
     EXPECT_FALSE(chooser.click(0, false)); // a click on a folder does not save into a folder
     EXPECT_EQ(chooser.path(), in("stage.json"));
