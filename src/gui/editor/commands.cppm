@@ -27,7 +27,7 @@ inline constexpr std::string_view UNDO = "edit.undo";                       ///<
 inline constexpr std::string_view REDO = "edit.redo";                       ///< Redo the last undone change.
 inline constexpr std::string_view SELECT_ALL = "edit.select_all";           ///< Select every node.
 inline constexpr std::string_view CLEAR_SELECTION = "edit.clear_selection"; ///< Select nothing.
-inline constexpr std::string_view DELETE_SELECTION = "edit.delete";         ///< Remove the selected nodes.
+inline constexpr std::string_view DELETE_SELECTION = "edit.delete";         ///< Remove the selected nodes or link.
 inline constexpr std::string_view AUTO_ARRANGE = "view.arrange";            ///< Arrange the nodes automatically.
 inline constexpr std::string_view FIT_VIEW = "view.fit";                    ///< Show all nodes.
 inline constexpr std::string_view RESET_ZOOM = "view.reset_zoom";           ///< Zoom to 100 %.
@@ -164,7 +164,7 @@ template<SessionOwner T>
     };
     const auto has_selection = [](const Session & session)
     {
-        return !session.document().state().selection.empty();
+        return session.document().state().hasSelection();
     };
     const auto delete_selection = [](Session & session)
     {

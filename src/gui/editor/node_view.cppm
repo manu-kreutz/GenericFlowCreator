@@ -147,6 +147,27 @@ struct NodeView
     return index % ui::CATEGORY_COLORS;
 }
 
+/// @brief Derives the overall state of an evaluated node or link from its check outcomes.
+/// @param[in] complete  whether everything could be computed.
+/// @param[in] checks    the check outcomes.
+/// @return ERROR if something failed to compute or an error check failed, else WARNING or OK.
+[[nodiscard]] NodeStatus evaluatedStatus(bool complete, std::span<const engine::CheckOutcome> checks) noexcept
+{
+    const auto failed = [&](core::Severity severity)
+    {
+        const auto failed_with_severity = [severity](const engine::CheckOutcome & check)
+        {
+            return !check.passed && check.severity == severity;
+        };
+        return std::ranges::any_of(checks, failed_with_severity);
+    };
+    if (!complete || failed(core::Severity::ERROR))
+    {
+        return NodeStatus::ERROR;
+    }
+    return failed(core::Severity::WARNING) ? NodeStatus::WARNING : NodeStatus::OK;
+}
+
 /// @brief Derives the overall state of a node from its evaluation result.
 /// @param[in] result  the result, or std::nullopt if the flow was not evaluated.
 /// @return the node status.
@@ -156,19 +177,7 @@ struct NodeView
     {
         return NodeStatus::UNEVALUATED;
     }
-    const auto failed = [&](core::Severity severity)
-    {
-        const auto failed_with_severity = [severity](const engine::CheckOutcome & check)
-        {
-            return !check.passed && check.severity == severity;
-        };
-        return std::ranges::any_of(result->checks, failed_with_severity);
-    };
-    if (!result->complete() || failed(core::Severity::ERROR))
-    {
-        return NodeStatus::ERROR;
-    }
-    return failed(core::Severity::WARNING) ? NodeStatus::WARNING : NodeStatus::OK;
+    return evaluatedStatus(result->complete(), result->checks);
 }
 
 /// @brief Tells whether a link starts or ends at a pin.
@@ -310,6 +319,29 @@ void addValueRows(const model::Catalog & catalog, const engine::NamedValue & val
     }
 }
 
+/// @brief Builds the badges of an evaluation result: one per failed check and per error.
+/// @param[in] checks       the check outcomes.
+/// @param[in] diagnostics  the errors.
+/// @return the badges, failed checks first.
+[[nodiscard]] std::vector<BadgeView> resultBadges(std::span<const engine::CheckOutcome> checks,
+                                                  std::span<const core::Diagnostic> diagnostics)
+{
+    std::vector<BadgeView> badges;
+    const auto failed = [](const engine::CheckOutcome & outcome)
+    {
+        return !outcome.passed;
+    };
+    for (const engine::CheckOutcome & check : checks | std::views::filter(failed))
+    {
+        badges.push_back({ .severity = check.severity, .message = check.message });
+    }
+    for (const core::Diagnostic & diagnostic : diagnostics)
+    {
+        badges.push_back({ .severity = diagnostic.severity, .message = diagnostic.message });
+    }
+    return badges;
+}
+
 /// @brief Adds what the evaluation computed: value rows, failed checks and errors.
 /// @param[in]     catalog  the loaded libraries.
 /// @param[in]     result   the node's evaluation result.
@@ -320,18 +352,99 @@ void addResultContent(const model::Catalog & catalog, const engine::NodeResult &
     {
         addValueRows(catalog, value, view.rows);
     }
-    const auto failed = [](const engine::CheckOutcome & outcome)
+    std::ranges::move(resultBadges(result.checks, result.diagnostics), std::back_inserter(view.badges));
+}
+
+/// A link as drawn: the label on its wire and its state, and for the inspector what its type computed.
+struct LinkView
+{
+    model::PinRef to;              ///< The link's input pin, which identifies it.
+    std::string label;             ///< Text on the wire, e.g. "H07RN-F 5G4 · 50 m"; empty for none.
+    NodeStatus status{};           ///< Overall state; OK for a link without a type.
+    float label_width{};           ///< Width of the label in canvas units.
+    std::vector<RowView> rows;     ///< Computed values of a typed link.
+    std::vector<BadgeView> badges; ///< Failed checks and errors of a typed link.
+
+    /// @brief Compares all members.
+    /// @return true if both views are equal.
+    [[nodiscard]] bool operator==(const LinkView &) const = default;
+};
+
+/// @brief Finds the evaluation result of a typed link.
+/// @param[in] link        the link.
+/// @param[in] evaluation  the evaluation of the flow, or std::nullopt if it could not be evaluated.
+/// @return the result, or std::nullopt for a link without a type or without an evaluation.
+[[nodiscard]] core::OptionalRef<engine::LinkResult> linkResultOf(const model::Link & link, core::OptionalRef<engine::Evaluation> evaluation)
+{
+    return evaluation.and_then(
+        [&link](const engine::Evaluation & complete)
+        {
+            return complete.findLink(link.to);
+        });
+}
+
+/// @brief Derives the overall state of a link from the evaluation of its flow.
+/// @param[in] link        the link.
+/// @param[in] evaluation  the evaluation of the flow, or std::nullopt if it could not be evaluated.
+/// @return OK for a link without a type; for a typed link the state of its result (UNEVALUATED without one).
+[[nodiscard]] NodeStatus linkStatus(const model::Link & link, core::OptionalRef<engine::Evaluation> evaluation)
+{
+    if (!link.typed())
     {
-        return !outcome.passed;
+        return NodeStatus::OK;
+    }
+    const auto result = linkResultOf(link, evaluation);
+    return result.has_value() ? evaluatedStatus(result->complete(), result->checks) : NodeStatus::UNEVALUATED;
+}
+
+/// @brief Builds the text on the wire of a link: its label or its type's title, then the caption its type
+/// computes, e.g. "H07RN-F 5G4 · 50 m".
+/// @param[in] catalog     the loaded libraries (the type's title).
+/// @param[in] link        the link.
+/// @param[in] evaluation  the evaluation of the flow (the caption), or std::nullopt.
+/// @return the text; the label alone for a link without a type (often empty).
+[[nodiscard]] std::string
+    linkLabel(const model::Catalog & catalog, const model::Link & link, core::OptionalRef<engine::Evaluation> evaluation)
+{
+    if (!link.typed())
+    {
+        return link.label;
+    }
+    const auto type = catalog.findLinkType(link.type);
+    const std::string & title = type.has_value() ? type->title : link.type;
+    const std::string & name = link.label.empty() ? title : link.label;
+    const auto result = linkResultOf(link, evaluation);
+    if (!result.has_value() || result->caption.empty())
+    {
+        return name;
+    }
+    return std::format("{} · {}", name, result->caption);
+}
+
+/// @brief Builds the view of a link, without measuring its label.
+/// @param[in] catalog     the loaded libraries.
+/// @param[in] link        the link.
+/// @param[in] evaluation  the evaluation of the flow, or std::nullopt.
+/// @return the view; its label width is 0.
+[[nodiscard]] LinkView linkView(const model::Catalog & catalog, const model::Link & link, core::OptionalRef<engine::Evaluation> evaluation)
+{
+    LinkView view{
+        .to = link.to,
+        .label = linkLabel(catalog, link, evaluation),
+        .status = linkStatus(link, evaluation),
+        .label_width = 0.0F,
+        .rows = {},
+        .badges = {},
     };
-    for (const engine::CheckOutcome & check : result.checks | std::views::filter(failed))
+    if (const auto result = linkResultOf(link, evaluation); result.has_value())
     {
-        view.badges.push_back({ .severity = check.severity, .message = check.message });
+        for (const engine::NamedValue & value : result->values)
+        {
+            addValueRows(catalog, value, view.rows);
+        }
+        view.badges = resultBadges(result->checks, result->diagnostics);
     }
-    for (const core::Diagnostic & diagnostic : result.diagnostics)
-    {
-        view.badges.push_back({ .severity = diagnostic.severity, .message = diagnostic.message });
-    }
+    return view;
 }
 
 /// Builds the node views of one flow.
@@ -389,6 +502,23 @@ public:
         }
         place(view, measure(view));
         return view;
+    }
+
+    /// @brief Builds the views of all links of a flow: label, width of the label and state.
+    /// @param[in] catalog     the loaded libraries.
+    /// @param[in] flow        the flow.
+    /// @param[in] evaluation  the evaluation of the flow, or std::nullopt if it could not be evaluated.
+    /// @return one view per link, in the order of the flow's links.
+    [[nodiscard]] std::vector<LinkView>
+        buildLinks(const model::Catalog & catalog, const model::Flow & flow, core::OptionalRef<engine::Evaluation> evaluation) const
+    {
+        const auto view_of = [&](const model::Link & link)
+        {
+            LinkView view = linkView(catalog, link, evaluation);
+            view.label_width = textWidth(ui::FontRole::REGULAR, _style.text_size, view.label);
+            return view;
+        };
+        return flow.links | std::views::transform(view_of) | std::ranges::to<std::vector>();
     }
 
     /// @brief Builds the views of all nodes of a flow.

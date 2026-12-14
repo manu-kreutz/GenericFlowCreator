@@ -100,7 +100,8 @@ struct DraggedLink
 /// The pointer interaction of the editor view: a state machine over the gestures Idle, Panning,
 /// DraggingNodes, BoxSelecting and ConnectingPin. Each frame advances the current gesture with the frame's
 /// input. A left drag on the background pans; with Shift or Ctrl it draws a selection box. The arrow keys
-/// pan while no gesture runs.
+/// pan while no gesture runs. A left click without movement selects the link under it, or clears the
+/// selection over the empty background.
 class Interaction
 {
 public:
@@ -187,7 +188,7 @@ private:
         ui::Vec2 last;                     ///< Pointer position of the previous frame (view).
         bool moved{};                      ///< Whether the pointer moved beyond the drag threshold.
         std::optional<std::string> node;   ///< The node under a right-button press.
-        std::optional<model::PinRef> link; ///< The input pin of the link under a right-button press.
+        std::optional<model::PinRef> link; ///< The input pin of the link under a right or left button press.
     };
 
     /// Dragging the selected nodes with the left button.
@@ -272,7 +273,7 @@ private:
         }
 
         /// @brief Continues panning; a right click without movement opens a context menu, a left click
-        /// without movement clears the selection.
+        /// without movement selects the link under it or clears the selection.
         /// @param[in] panning  the gesture.
         /// @param[in,out] state  the editor state.
         /// @return the continued gesture, or Idle on release.
@@ -295,10 +296,9 @@ private:
                 _result.context_link = std::move(panning.link);
                 _result.context_position = state.canvas.toCanvas(panning.start);
             }
-            if (!panning.moved && panning.button == Button::LEFT && !state.selection.empty())
+            if (!panning.moved && panning.button == Button::LEFT)
             {
-                state.selection.clear(); // a plain click on the background
-                _result.selection_changed = true;
+                selectLink(std::move(panning.link), state); // a plain click on a link or the background
             }
             return Idle{};
         }
@@ -357,6 +357,7 @@ private:
             if (next != state.selection)
             {
                 state.selection = std::move(next);
+                state.selected_link.reset();
                 _result.selection_changed = true;
             }
             if (input().isDown(Button::LEFT))
@@ -512,6 +513,21 @@ private:
                 state.selection.clear();
             }
             state.selection.insert(id);
+            state.selected_link.reset(); // nodes or a link are selected, never both
+            _result.selection_changed = true;
+        }
+
+        /// @brief Selects a link instead of the selected nodes, or clears the selection.
+        /// @param[in] link  the input pin of the link, or std::nullopt to select nothing.
+        /// @param[in,out] state  the editor state.
+        void selectLink(std::optional<model::PinRef> link, EditorState & state)
+        {
+            if (state.selection.empty() && state.selected_link == link)
+            {
+                return;
+            }
+            state.selection.clear();
+            state.selected_link = std::move(link);
             _result.selection_changed = true;
         }
 
@@ -531,8 +547,9 @@ private:
             return original;
         }
 
-        /// @brief Handles a left press on the background: pans (a click without movement clears the
-        /// selection on release); with Shift or Ctrl, starts a box selection that adds to the selection.
+        /// @brief Handles a left press on the background: pans (a click without movement selects the link
+        /// under it or clears the selection on release); with Shift or Ctrl, starts a box selection that adds
+        /// to the selection.
         /// @param[in] state  the editor state.
         /// @return the panning or box selection gesture.
         [[nodiscard]] Gesture pressBackground(const EditorState & state) const
@@ -545,7 +562,7 @@ private:
                     .last = input().position,
                     .moved = false,
                     .node = std::nullopt,
-                    .link = std::nullopt,
+                    .link = linkUnderPointer(state),
                 };
             }
             const ui::Vec2 point = state.canvas.toCanvas(input().position);
