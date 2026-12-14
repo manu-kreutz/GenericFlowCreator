@@ -59,6 +59,27 @@ struct NodePath
     return *pin;
 }
 
+/// @brief Writes a pin reference as in flow files: with an index for a pin of a group.
+/// @param[in] catalog  the loaded libraries (to know which pins are groups).
+/// @param[in] flow     the flow containing the node.
+/// @param[in] ref      the pin reference.
+/// @return e.g. "main.outlets[0]" or "stage.supply"; a pin that cannot be resolved is written as a single pin.
+[[nodiscard]] std::string writtenPin(const Catalog & catalog, const Flow & flow, const PinRef & ref)
+{
+    const auto resolved = resolvePin(catalog, flow, ref);
+    return toString(ref, resolved.has_value() ? pinKind(resolved->count) : PinKind::SINGLE);
+}
+
+/// @brief Names a link as it is written in flow files, e.g. "stage.supply -> main.outlets[0]".
+/// @param[in] catalog  the loaded libraries (to know which pins are groups).
+/// @param[in] flow     the flow.
+/// @param[in] link     the link.
+/// @return the name of @p link.
+[[nodiscard]] std::string linkName(const Catalog & catalog, const Flow & flow, const Link & link)
+{
+    return std::format("{} -> {}", writtenPin(catalog, flow, link.from), writtenPin(catalog, flow, link.to));
+}
+
 /// @brief Parses the value of a parameter and checks it against the parameter's kind.
 /// @param[in] catalog    the catalog (units).
 /// @param[in] parameter  the parameter.

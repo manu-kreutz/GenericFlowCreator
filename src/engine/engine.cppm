@@ -581,21 +581,6 @@ void evaluateChecks(const model::Catalog & catalog,
     return result;
 }
 
-/// @brief Names a link as it is written in flow files, e.g. "stage.supply -> main.outlets[0]".
-/// @param[in] catalog  the loaded libraries (to know which pins are groups).
-/// @param[in] flow     the flow.
-/// @param[in] link     the link.
-/// @return the name of @p link.
-[[nodiscard]] std::string linkName(const model::Catalog & catalog, const model::Flow & flow, const model::Link & link)
-{
-    const auto written = [&](const model::PinRef & ref)
-    {
-        const auto pin = model::resolvePin(catalog, flow, ref);
-        return model::toString(ref, pin.has_value() ? model::pinKind(pin->count) : model::PinKind::SINGLE);
-    };
-    return std::format("{} -> {}", written(link.from), written(link.to));
-}
-
 /// @brief Builds the environment of a link: its parameters and the fields that travel over it, by their
 /// plain names.
 /// @param[in] link     the link.
@@ -625,7 +610,7 @@ void evaluateChecks(const model::Catalog & catalog,
     GFC_ASSERT(link.typed());
     LinkResult result{
         .to = link.to,
-        .link = linkName(catalog, flow, link),
+        .link = model::linkName(catalog, flow, link),
         .type = link.type,
         .caption = {},
         .values = {},

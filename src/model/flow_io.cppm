@@ -216,9 +216,7 @@ void encodeLabelAndParameters(data::Object & object, const std::string & label, 
     // A pin that cannot be resolved is written as a single pin; the flow is saved as it is.
     const auto written = [&](const PinRef & ref)
     {
-        const auto resolved = resolvePin(catalog, flow, ref);
-        const PinKind kind = resolved.has_value() ? pinKind(resolved->count) : PinKind::SINGLE;
-        return data::Value{ toString(ref, kind) };
+        return data::Value{ writtenPin(catalog, flow, ref) };
     };
     const auto encode_link = [&](const Link & link)
     {
