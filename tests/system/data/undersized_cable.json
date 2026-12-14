@@ -1,0 +1,11 @@
+{
+  "format": "gfc.flow/1",
+  "libraries": ["power.events"],
+  "nodes": [
+    { "id": "food", "type": "distributor.sub_32a", "label": "Food court distributor" },
+    { "id": "grill", "type": "consumer.three_phase", "label": "Grill", "parameters": { "P_phase": "5 kW" } }
+  ],
+  "links": [
+    { "from": "grill.supply", "to": "food.outlets[0]", "type": "cable.h07rn_f.5g1_5", "parameters": { "length": "100 m" } }
+  ]
+}
