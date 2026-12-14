@@ -113,7 +113,40 @@ struct SetParameter
     }
 };
 
+/// Gives a link a type, changes it, or removes it (an empty type), e.g. makes a link a 5G4 cable.
+struct SetLinkType
+{
+    model::PinRef to; ///< The input pin of the link.
+    std::string type; ///< The link type id; empty for a link without a type.
+
+    /// @brief Checks the type against the linked pins and sets it, keeping the parameters it has too.
+    /// @param[in] catalog  the loaded libraries.
+    /// @param[in] flow     the flow to edit.
+    /// @return the edited flow, or why the type is refused.
+    [[nodiscard]] model::EditResult apply(const model::Catalog & catalog, model::Flow flow) const
+    {
+        return model::setLinkType(catalog, std::move(flow), to, type);
+    }
+};
+
+/// Sets a parameter of a link with a type to a value the user typed.
+struct SetLinkParameter
+{
+    model::PinRef to;             ///< The input pin of the link.
+    model::ParameterInput values; ///< The parameter name and the value text, e.g. "length" and "50 m".
+
+    /// @brief Parses and checks the value and sets it.
+    /// @param[in] catalog  the loaded libraries.
+    /// @param[in] flow     the flow to edit.
+    /// @return the edited flow, or why the value is refused.
+    [[nodiscard]] model::EditResult apply(const model::Catalog & catalog, model::Flow flow) const
+    {
+        return model::setLinkParameter(catalog, std::move(flow), to, values);
+    }
+};
+
 static_assert(FlowEdit<PlaceNode> && FlowEdit<RemoveNodes> && FlowEdit<ConnectPins> && FlowEdit<DisconnectPin> && FlowEdit<SetParameter>);
+static_assert(FlowEdit<SetLinkType> && FlowEdit<SetLinkParameter>);
 
 /// @brief Finds an id for a new node of a type: the last part of the type id and the first free number,
 /// e.g. "three_phase_2" for the type "consumer.three_phase" when "three_phase_1" is taken.

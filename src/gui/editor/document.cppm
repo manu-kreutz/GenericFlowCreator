@@ -28,10 +28,11 @@ export namespace gfc::editor {
 /// A problem to list in the Problems panel.
 struct Problem
 {
-    core::Severity severity{};       ///< Severity.
-    std::string source;              ///< File, or node id for evaluation results.
-    std::string message;             ///< The message.
-    std::optional<std::string> node; ///< The node the problem belongs to, if any.
+    core::Severity severity{};         ///< Severity.
+    std::string source;                ///< File, node id or link name (e.g. "a.out -> b.in") for evaluation results.
+    std::string message;               ///< The message.
+    std::optional<std::string> node;   ///< The node the problem belongs to, if any.
+    std::optional<model::PinRef> link; ///< The input pin of the link the problem belongs to, if any.
 
     /// @brief Compares all members.
     /// @return true if both problems are equal.
@@ -129,6 +130,7 @@ public:
         _evaluation = engine::evaluate(_workspace.catalog, flow);
         _state.positions = readPositions(flow.layout);
         _state.selection.clear();
+        _state.selected_link.reset();
         _views_stale = true;
     }
 
@@ -179,6 +181,14 @@ public:
         return _evaluation.has_value() ? _evaluation->find(id) : std::nullopt;
     }
 
+    /// @brief The evaluation result of one typed link.
+    /// @param[in] to  the input pin of the link.
+    /// @return the result, or std::nullopt if the link has no type or the evaluation does not exist.
+    [[nodiscard]] core::OptionalRef<engine::LinkResult> linkResult(const model::PinRef & to) const
+    {
+        return _evaluation.has_value() ? _evaluation->findLink(to) : std::nullopt;
+    }
+
     /// @brief Tells whether the node views must be rebuilt (after loading, undo, or a style change).
     /// @return true if refreshViews must be called before drawing.
     [[nodiscard]] bool viewsStale() const noexcept
@@ -195,6 +205,7 @@ public:
             _evaluation.has_value() ? core::OptionalRef<engine::Evaluation>{ *_evaluation } : std::nullopt;
         const NodeViewBuilder builder{ _workspace.catalog, measure, style };
         _views = builder.buildAll(_workspace.catalog, flow(), evaluation);
+        _link_views = builder.buildLinks(_workspace.catalog, flow(), evaluation);
         _state.positions = completePositions(flow(), _views, _state.positions);
         _views_stale = false;
     }
@@ -204,6 +215,13 @@ public:
     [[nodiscard]] std::span<const NodeView> views() const noexcept
     {
         return _views;
+    }
+
+    /// @brief The link views of the active flow.
+    /// @return one view per link, in the order of the flow's links.
+    [[nodiscard]] std::span<const LinkView> linkViews() const noexcept
+    {
+        return _link_views;
     }
 
     /// @brief The view state: canvas, positions and selection.
@@ -225,7 +243,7 @@ public:
     [[nodiscard]] Scene scene() const GFC_PRE(hasFlow())
     {
         const std::ranges::ref_view<const Positions> positions{ _state.positions };
-        return { .views = _views, .positions = positions, .links = flow().links };
+        return { .views = _views, .positions = positions, .links = flow().links, .link_views = _link_views };
     }
 
     /// @brief Stores the current positions in the flow's layout as one undo step. The layout keeps whole
@@ -417,13 +435,15 @@ private:
                 .source = diagnostic.location.source,
                 .message = diagnostic.message,
                 .node = std::nullopt,
+                .link = std::nullopt,
             };
         };
         return _workspace.diagnostics | std::views::transform(to_problem) | std::ranges::to<std::vector>();
     }
 
-    /// @brief The problems of the active flow's evaluation: why it failed, or its failed checks and errors.
-    /// @return the problems, in node order.
+    /// @brief The problems of the active flow's evaluation: why it failed, or the failed checks and errors of
+    /// its nodes and typed links.
+    /// @return the problems, nodes first, in flow order.
     [[nodiscard]] std::vector<Problem> evaluationProblems() const
     {
         if (!hasFlow())
@@ -433,30 +453,58 @@ private:
         if (!_evaluation.has_value())
         {
             return {
-                { .severity = core::Severity::ERROR, .source = path().string(), .message = _evaluation.error(), .node = std::nullopt },
+                Problem{
+                    .severity = core::Severity::ERROR,
+                    .source = path().string(),
+                    .message = _evaluation.error(),
+                    .node = std::nullopt,
+                    .link = std::nullopt,
+                },
             };
         }
         std::vector<Problem> problems;
         for (const engine::NodeResult & result : _evaluation->nodes)
         {
-            const auto add = [&](core::Severity severity, const std::string & message)
-            {
-                problems.push_back({ .severity = severity, .source = result.node, .message = message, .node = result.node });
-            };
-            const auto failed = [](const engine::CheckOutcome & outcome)
-            {
-                return !outcome.passed;
-            };
-            for (const engine::CheckOutcome & check : result.checks | std::views::filter(failed))
-            {
-                add(check.severity, check.message);
-            }
-            for (const core::Diagnostic & diagnostic : result.diagnostics)
-            {
-                add(diagnostic.severity, diagnostic.message);
-            }
+            const Problem owner{ .severity = {}, .source = result.node, .message = {}, .node = result.node, .link = std::nullopt };
+            addResultProblems(owner, result.checks, result.diagnostics, problems);
+        }
+        for (const engine::LinkResult & result : _evaluation->links)
+        {
+            const Problem owner{ .severity = {}, .source = result.link, .message = {}, .node = std::nullopt, .link = result.to };
+            addResultProblems(owner, result.checks, result.diagnostics, problems);
         }
         return problems;
+    }
+
+    /// @brief Adds the failed checks and the errors of one node or link result as problems.
+    /// @param[in]     owner        source, node and link of the problems (severity and message are replaced).
+    /// @param[in]     checks       the check outcomes of the result.
+    /// @param[in]     diagnostics  the errors of the result.
+    /// @param[in,out] problems     the list to add to.
+    static void addResultProblems(const Problem & owner,
+                                  std::span<const engine::CheckOutcome> checks,
+                                  std::span<const core::Diagnostic> diagnostics,
+                                  std::vector<Problem> & problems)
+    {
+        const auto add = [&](core::Severity severity, const std::string & message)
+        {
+            Problem problem = owner;
+            problem.severity = severity;
+            problem.message = message;
+            problems.push_back(std::move(problem));
+        };
+        const auto failed = [](const engine::CheckOutcome & outcome)
+        {
+            return !outcome.passed;
+        };
+        for (const engine::CheckOutcome & check : checks | std::views::filter(failed))
+        {
+            add(check.severity, check.message);
+        }
+        for (const core::Diagnostic & diagnostic : diagnostics)
+        {
+            add(diagnostic.severity, diagnostic.message);
+        }
     }
 
     /// @brief The current state of a loaded flow: the history's state for the active flow, the workspace's
@@ -512,6 +560,10 @@ private:
             return !flow().findNode(id).has_value();
         };
         std::erase_if(_state.selection, removed);
+        if (_state.selected_link.has_value() && !flow().findLink(*_state.selected_link).has_value())
+        {
+            _state.selected_link.reset();
+        }
         _views_stale = true;
     }
 
@@ -535,9 +587,10 @@ private:
     std::optional<History<model::Flow>> _history; ///< States of the active flow.
     std::vector<model::Flow> _saved;              ///< Every flow as last read or written, by workspace index.
     std::expected<engine::Evaluation, std::string> _evaluation{ std::unexpected{ std::string{ "no flow loaded" } } }; ///< Its evaluation.
-    std::vector<NodeView> _views; ///< Node views of the active flow.
-    EditorState _state;           ///< Canvas, positions and selection.
-    bool _views_stale{ true };    ///< Whether the views must be rebuilt.
+    std::vector<NodeView> _views;      ///< Node views of the active flow.
+    std::vector<LinkView> _link_views; ///< Link views of the active flow.
+    EditorState _state;                ///< Canvas, positions and selection.
+    bool _views_stale{ true };         ///< Whether the views must be rebuilt.
 };
 
 } // namespace gfc::editor

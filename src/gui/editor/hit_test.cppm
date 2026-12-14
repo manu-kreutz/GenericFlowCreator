@@ -96,6 +96,15 @@ struct Scene
     std::span<const NodeView> views;                  ///< Node views, in the order of `flow.nodes`.
     std::ranges::ref_view<const Positions> positions; ///< Position of every node.
     std::span<const model::Link> links;               ///< The links of the flow.
+    std::span<const LinkView> link_views;             ///< Labels and states of the links, in the order of `links`.
+
+    /// @brief Finds the view of a link.
+    /// @param[in] to  the input pin of the link.
+    /// @return the view, or std::nullopt if the link has none.
+    [[nodiscard]] core::OptionalRef<LinkView> linkView(const model::PinRef & to) const
+    {
+        return core::findFirst(link_views, to, &LinkView::to);
+    }
 
     /// @brief Finds the view of a node.
     /// @param[in] id  the node id.

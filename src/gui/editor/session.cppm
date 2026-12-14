@@ -237,7 +237,36 @@ public:
     {
         if (_document.hasFlow() && _document.flow().findNode(id).has_value())
         {
-            _document.state().selection = { std::string{ id } };
+            selectNodes({ std::string{ id } });
+        }
+    }
+
+    /// @brief Selects one link instead of the selected nodes, e.g. to show it in the Inspector.
+    /// @param[in] to  the input pin of the link; unknown links are ignored.
+    void selectLink(const model::PinRef & to)
+    {
+        if (_document.hasFlow() && _document.flow().findLink(to).has_value())
+        {
+            _document.state().selection.clear();
+            _document.state().selected_link = to;
+        }
+    }
+
+    /// @brief Selects one link and moves the view to the middle of it (e.g. from the problems list).
+    /// @param[in] to  the input pin of the link; unknown links are ignored.
+    void focusLink(const model::PinRef & to)
+    {
+        if (!_document.hasFlow())
+        {
+            return;
+        }
+        const Scene scene = _document.scene();
+        const auto link = _document.flow().findLink(to);
+        const auto curve = link.has_value() ? scene.curve(*link) : std::nullopt;
+        if (curve.has_value())
+        {
+            selectLink(to);
+            _document.state().canvas.centerOn(bezierPoint(*curve, 0.5F), _view_size);
         }
     }
 
@@ -259,20 +288,25 @@ public:
     /// @pre a flow is active.
     void selectAll() GFC_PRE(document().hasFlow())
     {
-        _document.state().selection = _document.flow().nodes | std::views::transform(&model::Node::id) | std::ranges::to<Selection>();
+        selectNodes(_document.flow().nodes | std::views::transform(&model::Node::id) | std::ranges::to<Selection>());
     }
 
-    /// @brief Selects nothing.
+    /// @brief Selects nothing: no node and no link.
     void clearSelection() noexcept
     {
         _document.state().selection.clear();
+        _document.state().selected_link.reset();
     }
 
-    /// @brief Removes the selected nodes with their links, as one undo step.
+    /// @brief Removes the selected nodes with their links, or the selected link, as one undo step.
     /// @return true if they were removed.
-    /// @pre a node is selected.
-    bool deleteSelection() GFC_PRE(!document().state().selection.empty())
+    /// @pre a node or a link is selected.
+    bool deleteSelection() GFC_PRE(document().state().hasSelection())
     {
+        if (const auto link = _document.state().selected_link; link.has_value())
+        {
+            return removeLink(*link);
+        }
         const Selection & selection = _document.state().selection;
         return apply(RemoveNodes{ .ids = { selection.begin(), selection.end() } });
     }
@@ -330,7 +364,7 @@ public:
         {
             return false;
         }
-        _document.state().selection = { std::move(id) };
+        selectNodes({ std::move(id) });
         return true;
     }
 
@@ -376,7 +410,7 @@ public:
         const Scene scene = _document.scene();
         if (const auto index = scene.find(id); index.has_value())
         {
-            _document.state().selection = { std::string{ id } };
+            selectNodes({ std::string{ id } });
             _document.state().canvas.centerOn(scene.rect(*index).center(), _view_size);
         }
     }
@@ -429,6 +463,14 @@ public:
     }
 
 private:
+    /// @brief Selects nodes instead of the selected link: nodes or a link are selected, never both.
+    /// @param[in] nodes  the node ids.
+    void selectNodes(Selection nodes)
+    {
+        _document.state().selection = std::move(nodes);
+        _document.state().selected_link.reset();
+    }
+
     /// @brief Rebuilds stale node views and fits the view once after loading.
     /// @param[in] measure  measures text in the backend's fonts.
     void refresh(ui::TextMeasure measure)
