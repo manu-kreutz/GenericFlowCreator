@@ -89,7 +89,7 @@ gfc_add_test(
 )
 gfc_add_test(
     gfc_model_unit_tests
-    SOURCES unit/model/model_test.cpp
+    SOURCES unit/model/model_test.cpp unit/model/link_type_test.cpp
     LIBRARIES gfc::model gfc::io_json
 )
 gfc_add_test(

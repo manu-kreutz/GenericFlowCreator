@@ -93,7 +93,8 @@ struct DraggedLink
         return pin.direction;
     };
     const bool started_at_input = scene.pin(start).transform(direction_of) == model::Direction::INPUT;
-    return started_at_input ? model::Link{ .from = end, .to = start } : model::Link{ .from = start, .to = end };
+    return started_at_input ? model::Link{ .from = end, .to = start, .type = {}, .label = {}, .parameters = {} }
+                            : model::Link{ .from = start, .to = end, .type = {}, .label = {}, .parameters = {} };
 }
 
 /// The pointer interaction of the editor view: a state machine over the gestures Idle, Panning,

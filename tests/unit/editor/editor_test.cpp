@@ -86,6 +86,9 @@ void expectNear(Vec2 actual, Vec2 expected)
     return {
         .from = { .node = std::move(from), .pin = "out", .index = 0 },
         .to = { .node = std::move(to), .pin = "in", .index = 0 },
+        .type = {},
+        .label = {},
+        .parameters = {},
     };
 }
 
@@ -778,7 +781,7 @@ TEST_F(TwoNodes, DraggingFromAnOutputPinAsksToLinkItToTheTargetPin)
     EXPECT_EQ(interaction.draggedLink()->target, b_in);
 
     const InteractionResult released = frame(at({ .x = 202.0F, .y = 27.0F }));
-    EXPECT_EQ(released.link_request, (gfc::model::Link{ .from = a_out, .to = b_in }));
+    EXPECT_EQ(released.link_request, (gfc::model::Link{ .from = a_out, .to = b_in, .type = {}, .label = {}, .parameters = {} }));
     EXPECT_FALSE(interaction.active());
     EXPECT_EQ(interaction.draggedLink(), std::nullopt);
 }
@@ -822,8 +825,10 @@ TEST_F(TwoNodes, OrientsLinksFromTheOutputAndFindsPins)
     const gfc::model::PinRef b_in{ .node = "b", .pin = "in", .index = 0 };
     const gfc::model::PinRef missing{ .node = "a", .pin = "nope", .index = 0 };
 
-    EXPECT_EQ(gfc::editor::orientedLink(scene(), b_in, a_out), (gfc::model::Link{ .from = a_out, .to = b_in }));
-    EXPECT_EQ(gfc::editor::orientedLink(scene(), a_out, b_in), (gfc::model::Link{ .from = a_out, .to = b_in }));
+    EXPECT_EQ(gfc::editor::orientedLink(scene(), b_in, a_out),
+              (gfc::model::Link{ .from = a_out, .to = b_in, .type = {}, .label = {}, .parameters = {} }));
+    EXPECT_EQ(gfc::editor::orientedLink(scene(), a_out, b_in),
+              (gfc::model::Link{ .from = a_out, .to = b_in, .type = {}, .label = {}, .parameters = {} }));
     ASSERT_TRUE(scene().pin(b_in).has_value());
     EXPECT_EQ(scene().pin(b_in)->direction, gfc::model::Direction::INPUT);
     EXPECT_FALSE(scene().pin(missing).has_value());
@@ -1266,7 +1271,7 @@ TEST(Document, RejectsAnInvalidFlowIndex)
 /// @return the link.
 [[nodiscard]] gfc::model::Link balancingLink()
 {
-    return { .from = pin("kettle", "supply"), .to = pin("food", "outlets", 4) };
+    return { .from = pin("kettle", "supply"), .to = pin("food", "outlets", 4), .type = {}, .label = {}, .parameters = {} };
 }
 
 TEST(Edits, FindFreeIdsForNewNodes)
@@ -1348,8 +1353,8 @@ TEST(Document, RefusesPinsThatDoNotFit)
 {
     Document document = openWithViews({ example() });
 
-    const auto refused =
-        document.apply(gfc::editor::ConnectPins{ .link = { .from = pin("food", "supply"), .to = pin("stage", "outlets", 2) } });
+    const auto refused = document.apply(gfc::editor::ConnectPins{
+        .link = { .from = pin("food", "supply"), .to = pin("stage", "outlets", 2), .type = {}, .label = {}, .parameters = {} } });
 
     ASSERT_FALSE(refused.has_value());
     EXPECT_TRUE(refused.error().contains("connectors do not fit")) << refused.error();

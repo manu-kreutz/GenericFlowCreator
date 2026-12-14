@@ -301,7 +301,10 @@ TEST(Edit, EnforcesConnectionRules)
     }
     const auto connect = [&](std::string_view from, std::string_view to)
     {
-        return gfc::model::connect(loaded, flow, Link{ .from = *gfc::model::parsePinRef(from), .to = *gfc::model::parsePinRef(to) });
+        return gfc::model::connect(
+            loaded,
+            flow,
+            Link{ .from = *gfc::model::parsePinRef(from), .to = *gfc::model::parsePinRef(to), .type = {}, .label = {}, .parameters = {} });
     };
 
     flow = *connect("a.out", "h.in[0]");
@@ -333,6 +336,9 @@ TEST(Edit, ChangesNodes)
                                 Link{
                                     .from = { .node = "a", .pin = "out", .index = 0 },
                                     .to = { .node = "h", .pin = "in", .index = 0 },
+                                    .type = {},
+                                    .label = {},
+                                    .parameters = {},
                                 });
 
     flow = *gfc::model::setParameter(loaded, flow, "a", { .name = "P", .text = "3 kW" });
@@ -367,15 +373,24 @@ TEST(Edit, OrderDetectsBrokenLinks)
     flow.links.push_back(Link{
         .from = { .node = "a", .pin = "out", .index = 0 },
         .to = { .node = "b", .pin = "in", .index = 0 },
+        .type = {},
+        .label = {},
+        .parameters = {},
     });
     flow.links.push_back(Link{
         .from = { .node = "b", .pin = "out", .index = 0 },
         .to = { .node = "a", .pin = "in", .index = 0 },
+        .type = {},
+        .label = {},
+        .parameters = {},
     });
     EXPECT_EQ(gfc::model::evaluationOrder(flow).error(), "the links contain a cycle");
     flow.links.push_back(Link{
         .from = { .node = "x", .pin = "out", .index = 0 },
         .to = { .node = "a", .pin = "in", .index = 0 },
+        .type = {},
+        .label = {},
+        .parameters = {},
     });
     EXPECT_EQ(gfc::model::evaluationOrder(flow).error(), "link x.out -> a.in refers to an unknown node");
 }
@@ -454,6 +469,9 @@ TEST(Flow, CoversDecoderCorners)
     dangling.links.push_back({
         .from = { .node = "x", .pin = "y", .index = 0 },
         .to = { .node = "a", .pin = "b", .index = 0 },
+        .type = {},
+        .label = {},
+        .parameters = {},
     });
     dangling.layout = {};
     const gfc::data::Value encoded = gfc::model::encodeFlow(catalog(), dangling);
@@ -479,7 +497,13 @@ TEST(Edit, CoversRuleCorners)
 
     const auto link = [](std::string_view from, std::string_view to)
     {
-        return Link{ .from = *gfc::model::parsePinRef(from), .to = *gfc::model::parsePinRef(to) };
+        return Link{
+            .from = *gfc::model::parsePinRef(from),
+            .to = *gfc::model::parsePinRef(to),
+            .type = {},
+            .label = {},
+            .parameters = {},
+        };
     };
     // A diamond: h and g both feed k; the cycle search visits k twice.
     flow = *gfc::model::connect(loaded, flow, link("h.out", "k.in[0]"));
@@ -499,6 +523,9 @@ TEST(Edit, CoversRuleCorners)
     broken.links.push_back({
         .from = { .node = "a", .pin = "out", .index = 0 },
         .to = { .node = "zz", .pin = "in", .index = 0 },
+        .type = {},
+        .label = {},
+        .parameters = {},
     });
     EXPECT_EQ(gfc::model::evaluationOrder(broken).error(), "link a.out -> zz.in refers to an unknown node");
 }
@@ -554,6 +581,9 @@ TEST(Edit, ReachesVisitsEveryNodeOnce)
         flow.links.push_back({
             .from = { .node = std::string{ from }, .pin = "out", .index = 0 },
             .to = { .node = std::string{ to }, .pin = "in", .index = 0 },
+            .type = {},
+            .label = {},
+            .parameters = {},
         });
     };
     add("a", "b");
@@ -572,9 +602,14 @@ TEST(Edit, AcceptsTaggedOutputsIntoUntaggedInputs)
     const Catalog loaded = *gfc::model::addLibrary(Catalog{}, parse(text), "test.json");
     Flow flow = *gfc::model::addNode(loaded, Flow{}, Node{ .id = "c", .type = "big", .label = {}, .parameters = {} });
     flow = *gfc::model::addNode(loaded, flow, Node{ .id = "h", .type = "hub", .label = {}, .parameters = {} });
-    EXPECT_TRUE(
-        gfc::model::connect(loaded, flow, Link{ .from = *gfc::model::parsePinRef("c.out"), .to = *gfc::model::parsePinRef("h.in[0]") })
-            .has_value());
+    const Link link{
+        .from = *gfc::model::parsePinRef("c.out"),
+        .to = *gfc::model::parsePinRef("h.in[0]"),
+        .type = {},
+        .label = {},
+        .parameters = {},
+    };
+    EXPECT_TRUE(gfc::model::connect(loaded, flow, link).has_value());
 }
 
 TEST(Library, RequiresFormatAndUniqueValueNames)

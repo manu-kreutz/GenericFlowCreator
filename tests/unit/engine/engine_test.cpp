@@ -139,12 +139,18 @@ TEST(Engine, ReportsEvaluationErrorsPerNode)
                                 {
                                     .from = { .node = "s", .pin = "out", .index = 0 },
                                     .to = { .node = "k", .pin = "in", .index = 0 },
+                                    .type = {},
+                                    .label = {},
+                                    .parameters = {},
                                 });
     flow = *gfc::model::connect(*catalog,
                                 flow,
                                 {
                                     .from = { .node = "b", .pin = "out", .index = 0 },
                                     .to = { .node = "k2", .pin = "in", .index = 0 },
+                                    .type = {},
+                                    .label = {},
+                                    .parameters = {},
                                 });
     flow.nodes.push_back({ .id = "ghost", .type = "vanished", .label = {}, .parameters = {} });
 
@@ -167,6 +173,9 @@ TEST(Engine, ReportsEvaluationErrorsPerNode)
     flow.links.push_back({
         .from = { .node = "k", .pin = "in", .index = 0 },
         .to = { .node = "s", .pin = "out", .index = 0 },
+        .type = {},
+        .label = {},
+        .parameters = {},
     });
     EXPECT_EQ(gfc::engine::evaluate(*catalog, flow).error(), "the links contain a cycle");
 }

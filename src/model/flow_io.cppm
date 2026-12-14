@@ -55,6 +55,27 @@ void decodeLibraries(ObjectReader & root, const Catalog & catalog, Flow & flow)
     }
 }
 
+/// @brief Reads the optional "parameters" member of a node or a link ("name": "value text").
+/// @param[in,out] reader  the node or link object; receives errors.
+/// @return the parameters with their texts, still unparsed.
+[[nodiscard]] ParameterValues decodeParameterTexts(ObjectReader & reader)
+{
+    ParameterValues values;
+    if (const auto parameters = reader.object("parameters", Presence::OPTIONAL))
+    {
+        const core::Location location = reader.at("parameters");
+        for (const data::Member & member : *parameters)
+        {
+            const core::Location here = location.child(member.key);
+            if (const auto text = stringValue(member.value, here, reader.diagnostics()))
+            {
+                values.insert_or_assign(member.key, ParameterValue{ .value = {}, .text = *text });
+            }
+        }
+    }
+    return values;
+}
+
 /// @brief Reads one node object of a flow document (without checking it against the catalog).
 /// @param[in,out] reader  the node object; receives errors.
 /// @return the node, with the parameter texts still unparsed.
@@ -64,18 +85,7 @@ void decodeLibraries(ObjectReader & root, const Catalog & catalog, Flow & flow)
     node.id = reader.string("id", Presence::REQUIRED).value_or("");
     node.type = reader.string("type", Presence::REQUIRED).value_or("");
     node.label = reader.string("label", Presence::OPTIONAL).value_or("");
-    if (const auto parameters = reader.object("parameters", Presence::OPTIONAL))
-    {
-        const core::Location location = reader.at("parameters");
-        for (const data::Member & member : *parameters)
-        {
-            const core::Location here = location.child(member.key);
-            if (const auto text = stringValue(member.value, here, reader.diagnostics()))
-            {
-                node.parameters.insert_or_assign(member.key, ParameterValue{ .value = {}, .text = *text });
-            }
-        }
-    }
+    node.parameters = decodeParameterTexts(reader);
     reader.finish();
     return node;
 }
@@ -106,13 +116,17 @@ void decodeNodes(ObjectReader & root, const Catalog & catalog, Flow & flow)
     }
 }
 
-/// @brief Reads one link object of a flow document.
+/// @brief Reads one link object of a flow document (without checking it against the catalog).
 /// @param[in,out] reader  the link object; receives errors.
-/// @return the link, or std::nullopt if a member is missing or a pin reference is malformed.
+/// @return the link with its parameter texts still unparsed, or std::nullopt if a member is missing or a pin
+///         reference is malformed.
 [[nodiscard]] std::optional<Link> decodeLink(ObjectReader & reader)
 {
     const auto from_text = reader.string("from", Presence::REQUIRED);
     const auto to_text = reader.string("to", Presence::REQUIRED);
+    std::string type = reader.string("type", Presence::OPTIONAL).value_or("");
+    std::string label = reader.string("label", Presence::OPTIONAL).value_or("");
+    ParameterValues parameters = decodeParameterTexts(reader);
     reader.finish();
     if (!from_text.has_value() || !to_text.has_value())
     {
@@ -125,7 +139,7 @@ void decodeNodes(ObjectReader & root, const Catalog & catalog, Flow & flow)
         reader.report(reader.location(), "pins are written as 'node.pin' or 'node.pin[index]'");
         return std::nullopt;
     }
-    return Link{ .from = *from, .to = *to };
+    return Link{ .from = *from, .to = *to, .type = std::move(type), .label = std::move(label), .parameters = std::move(parameters) };
 }
 
 /// @brief Reads the optional "links" member of a flow document and adds each link with `connect`.
@@ -159,6 +173,27 @@ void decodeLinks(ObjectReader & root, const Catalog & catalog, Flow & flow)
     }
 }
 
+/// @brief Appends the label and the parameters of a node or a link to its object, if there are any.
+/// @param[in,out] object  the node or link object.
+/// @param[in] label       the label.
+/// @param[in] values      the parameter values.
+void encodeLabelAndParameters(data::Object & object, const std::string & label, const ParameterValues & values)
+{
+    if (!label.empty())
+    {
+        object.push_back({ .key = "label", .value = data::Value{ label } });
+    }
+    if (!values.empty())
+    {
+        data::Object parameters;
+        for (const auto & [name, parameter] : values)
+        {
+            parameters.push_back({ .key = name, .value = data::Value{ parameter.text } });
+        }
+        object.push_back({ .key = "parameters", .value = data::Value{ std::move(parameters) } });
+    }
+}
+
 /// @brief Encodes one node of a flow.
 /// @param[in] node  the node.
 /// @return the node object; label and parameters only if there are any.
@@ -168,26 +203,14 @@ void decodeLinks(ObjectReader & root, const Catalog & catalog, Flow & flow)
         { .key = "id", .value = data::Value{ node.id } },
         { .key = "type", .value = data::Value{ node.type } },
     };
-    if (!node.label.empty())
-    {
-        object.push_back({ .key = "label", .value = data::Value{ node.label } });
-    }
-    if (!node.parameters.empty())
-    {
-        data::Object parameters;
-        for (const auto & [name, parameter] : node.parameters)
-        {
-            parameters.push_back({ .key = name, .value = data::Value{ parameter.text } });
-        }
-        object.push_back({ .key = "parameters", .value = data::Value{ std::move(parameters) } });
-    }
+    encodeLabelAndParameters(object, node.label, node.parameters);
     return data::Value{ std::move(object) };
 }
 
 /// @brief Encodes the links of a flow.
 /// @param[in] catalog  the loaded libraries (to know which pins are groups).
 /// @param[in] flow     the flow.
-/// @return one object with "from" and "to" per link.
+/// @return one object with "from" and "to" per link, and type, label and parameters if it has them.
 [[nodiscard]] data::Array encodeLinks(const Catalog & catalog, const Flow & flow)
 {
     // A pin that cannot be resolved is written as a single pin; the flow is saved as it is.
@@ -199,10 +222,16 @@ void decodeLinks(ObjectReader & root, const Catalog & catalog, Flow & flow)
     };
     const auto encode_link = [&](const Link & link)
     {
-        return data::object({
+        data::Object object{
             { .key = "from", .value = written(link.from) },
             { .key = "to", .value = written(link.to) },
-        });
+        };
+        if (link.typed())
+        {
+            object.push_back({ .key = "type", .value = data::Value{ link.type } });
+        }
+        encodeLabelAndParameters(object, link.label, link.parameters);
+        return data::Value{ std::move(object) };
     };
     return flow.links | std::views::transform(encode_link) | std::ranges::to<data::Array>();
 }

@@ -138,10 +138,16 @@ TEST(CliPrintEvaluation, PrintsSharedNodesOnceAndCountsProblems)
     flow.links.push_back({
         .from = { .node = "a", .pin = "x", .index = 0 },
         .to = { .node = "b", .pin = "in", .index = 0 },
+        .type = {},
+        .label = {},
+        .parameters = {},
     });
     flow.links.push_back({
         .from = { .node = "a", .pin = "y", .index = 0 },
         .to = { .node = "c", .pin = "in", .index = 0 },
+        .type = {},
+        .label = {},
+        .parameters = {},
     });
 
     gfc::engine::Evaluation evaluation;
