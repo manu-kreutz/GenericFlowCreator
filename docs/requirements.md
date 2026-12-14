@@ -1,6 +1,6 @@
 # GenericFlowCreator (GFC) – Requirements
 
-> **Status:** Draft v0.10 · **Scope:** Global requirements baseline for the entire project.
+> **Status:** Draft v0.11 · **Scope:** Global requirements baseline for the entire project.
 > All design decisions, implementations and tests shall trace back to the requirement IDs in this document.
 
 ## 0. Conventions
@@ -33,6 +33,7 @@
 | GEN-002 | Node types, pin types and flows SHALL be **defined in JSON files**, so new domains can be supported without recompiling the application where possible. |
 | GEN-003 | Every value flowing through a pin that represents a physical quantity SHALL be **dimensionally checked** (see §5). |
 | GEN-004 | The software SHALL be **production-ready**: no hacks, no "temporary" workarounds without a tracked issue, no undefined behaviour. |
+| GEN-005 | A link MAY have a **link type** defined in a library, e.g. a cable with its length and cross section (#13). A link type is generic, like a node type: it carries one pin type and declares parameters, computed values, checks, a caption and optionally the connectors at both of its ends; variants define one type per standard size. Its formulas read its parameters and the fields that travel over the link, so its checks (e.g. a cable's current-carrying capacity, voltage drop and loop impedance) take part in the evaluation. A link type only checks: it changes nothing that flows. A link without a type stays a plain connection (v0.11). |
 
 ---
 
@@ -148,6 +149,7 @@ flowchart TB
 | GUI-005 | Flows SHALL be loadable from and savable to JSON. |
 | GUI-006 | All user input paths (file dialogs, text fields, drag & drop, imported JSON) SHALL be validated and must never crash the application. |
 | GUI-007 | Windowing SHALL use **GLFW** and rendering SHALL use **Vulkan** (macOS via MoltenVK). SFML SHALL NOT be used. |
+| GUI-008 | The node editor SHALL show a typed link's label, caption and state on the link (GEN-005). A link SHALL be selectable; the Inspector SHALL let the user choose its type among the link types that fit its pins (or none) and edit its parameters, and SHALL show its computed values and failed checks (v0.11). |
 
 ---
 
@@ -255,7 +257,7 @@ General rules:
 | D-18 | Stored views for performance | LNG-011 is the baseline, not a reason to copy large data. Views (`std::span`, `std::string_view`, range views) keep lifetimes explicit, unlike raw pointers, so they may be stored by helper objects that never outlive the viewed data, e.g. the `ObjectReader` of the document decoders keeps a `std::span` of the members of the object it reads instead of copying whole subtrees. Such members are documented with the object they borrow from. References and `std::reference_wrapper` are still not stored. |
 | D-12 | Linear algebra | No linear-algebra library (LNG-007, DEP-007 deprecated). Radial trees are evaluated by aggregation and closed formulas; phasors use `std::complex`. A library is re-evaluated (ADR) only if meshed networks or optimisation become a requirement. |
 | D-19 | GUI commands as data | Every GUI action that a menu, the context menu or a shortcut can trigger is a `ui::Command<Target>` value in one `ui::CommandRegistry` per target: presentation (`CommandInfo`: id, label, menu, group, default shortcut) plus a type-erased action with `enabled`, `run` and optionally `checked` (ARC-007). Menus, context menus, shortcut handling, the Shortcuts panel and the saved shortcuts are generated from it, so a new command is one registration. Ids are stable strings `menu.action` (e.g. `edit.undo`); they are stored in the settings file, so renaming an id drops a user's shortcut for it. Commands that need a parameter (place a node type at a position, remove a link) are values built where the parameter is known. |
-| D-20 | One edit path in the GUI | Every change of a flow is a `FlowEdit` value (`PlaceNode`, `RemoveNodes`, `ConnectPins`, `DisconnectPin`, `SetParameter`) built from the `gfc.model` edit operations and applied by `Document::apply`: refused with the model's reason, or recorded in the undo history, re-evaluated and redrawn. Gestures only produce edits. `Document::check` tries an edit without recording it, which the link preview uses to show a refused link and its reason while dragging (GUI-004). |
+| D-20 | One edit path in the GUI | Every change of a flow is a `FlowEdit` value (`PlaceNode`, `RemoveNodes`, `ConnectPins`, `DisconnectPin`, `SetParameter`, `SetLinkType`, `SetLinkParameter`) built from the `gfc.model` edit operations and applied by `Document::apply`: refused with the model's reason, or recorded in the undo history, re-evaluated and redrawn. Gestures only produce edits. `Document::check` tries an edit without recording it, which the link preview uses to show a refused link and its reason while dragging (GUI-004). |
 | D-21 | GUI panels and docking | Panels are values of any type satisfying the `Panel` concept, stored as `AnyPanel` (ARC-007). `PanelInfo` gives an id, a title, a default dock place and whether the panel starts shown. ImGui's docking keeps the user's arrangement in `layout.ini`; the default arrangement is built with `DockBuilder` on the first start and on View > Reset layout. Windows are named `Title###id`, so a changed title keeps the saved place. |
 | D-22 | GUI settings | Theme, recent files, panel visibility and changed shortcuts are stored as `settings.json` (versioned, through `data::FormatSet`) in the user's configuration folder, next to ImGui's `layout.ini`. The file is read leniently: an entry that cannot be read is skipped with a warning, so one bad entry never resets the rest (GUI-006); it is written when the application ends. Only shortcuts that differ from the defaults are stored, so new defaults reach users who never changed them. |
 | D-23 | Contracts in instantiating units | GCC 16.2 also fails to link a translation unit that instantiates an imported template containing `contract_assert` but uses no contract itself (`__tu_has_violation` undefined). Such templates are instantiated behind a non-template function in a unit that uses contracts (e.g. `gui::Workbench::run(const ui::Command<Workbench> &)`), and tests call that function. Documented in `gfc/contracts.hpp`; to be removed when GCC is fixed. |
