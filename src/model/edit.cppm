@@ -59,21 +59,15 @@ struct NodePath
     return *pin;
 }
 
-/// @brief Parses a parameter value for a node type.
-/// @param[in] catalog  the catalog (units).
-/// @param[in] type     the node type.
-/// @param[in] input    the parameter name and the value text.
+/// @brief Parses the value of a parameter and checks it against the parameter's kind.
+/// @param[in] catalog    the catalog (units).
+/// @param[in] parameter  the parameter.
+/// @param[in] text       the value text, e.g. "2 kW".
 /// @return the value, or why it does not fit the parameter.
 [[nodiscard]] std::expected<ParameterValue, std::string>
-    parseParameter(const Catalog & catalog, const NodeType & type, const ParameterInput & input)
+    parseParameterValue(const Catalog & catalog, const Parameter & parameter, std::string_view text)
 {
-    const std::string_view name = input.name;
-    const std::string_view text = input.text;
-    const auto parameter = type.findParameter(name);
-    if (!parameter.has_value())
-    {
-        return std::unexpected{ std::format("node type '{}' has no parameter '{}'", type.id, name) };
-    }
+    const std::string_view name = parameter.name;
     const auto quantity = units::parseQuantity(text, catalog.registry);
     if (!quantity.has_value())
     {
@@ -86,7 +80,7 @@ struct NodePath
         .index_set = std::nullopt,
         .size = 1,
     };
-    const expr::Type wanted = expr::quantityType(catalog.registry, parameter->kind);
+    const expr::Type wanted = expr::quantityType(catalog.registry, parameter.kind);
     if (!expr::isAssignable(given, wanted))
     {
         return std::unexpected{ std::format("parameter '{}' needs {}, got {}",
@@ -95,9 +89,62 @@ struct NodePath
                                             expr::describe(given, catalog.registry)) };
     }
     return ParameterValue{
-        .value = { .value = quantity->value, .dimension = quantity->dimension, .kind = parameter->kind },
+        .value = { .value = quantity->value, .dimension = quantity->dimension, .kind = parameter.kind },
         .text = std::string{ text },
     };
+}
+
+/// A type whose instances have parameters: a node type or a link type.
+template<typename T>
+concept ParameterOwner = requires(const T & type, std::string_view name) {
+    { type.id } -> std::convertible_to<std::string_view>;
+    { type.findParameter(name) } -> std::same_as<core::OptionalRef<Parameter>>;
+};
+
+/// @brief Names the kind of a parameter owner in messages.
+/// @tparam T  NodeType or LinkType.
+/// @return "node type" or "link type".
+template<ParameterOwner T>
+[[nodiscard]] constexpr std::string_view ownerKind() noexcept
+{
+    return std::same_as<T, LinkType> ? "link type" : "node type";
+}
+
+/// @brief Parses a parameter value for a node type or a link type.
+/// @param[in] catalog  the catalog (units).
+/// @param[in] type     the node type or link type.
+/// @param[in] input    the parameter name and the value text.
+/// @return the value, or why it does not fit a parameter of @p type.
+[[nodiscard]] std::expected<ParameterValue, std::string>
+    parseParameter(const Catalog & catalog, const ParameterOwner auto & type, const ParameterInput & input)
+{
+    const auto parameter = type.findParameter(input.name);
+    if (!parameter.has_value())
+    {
+        const std::string_view owner = ownerKind<std::remove_cvref_t<decltype(type)>>();
+        return std::unexpected{ std::format("{} '{}' has no parameter '{}'", owner, type.id, input.name) };
+    }
+    return parseParameterValue(catalog, *parameter, input.text);
+}
+
+/// @brief Parses every parameter text of a node or a link for its type.
+/// @param[in] catalog         the catalog (units).
+/// @param[in] type            the node type or link type.
+/// @param[in,out] parameters  the parameters with their texts; receives the parsed values.
+/// @return nothing, or why the first invalid parameter is refused.
+[[nodiscard]] std::expected<void, std::string>
+    parseParameters(const Catalog & catalog, const ParameterOwner auto & type, ParameterValues & parameters)
+{
+    for (auto & [name, parameter] : parameters)
+    {
+        auto parsed = parseParameter(catalog, type, { .name = name, .text = parameter.text });
+        if (!parsed.has_value())
+        {
+            return std::unexpected{ std::move(parsed.error()) };
+        }
+        parameter = std::move(*parsed);
+    }
+    return {};
 }
 
 /// @brief Adds a node.
@@ -127,14 +174,9 @@ struct NodePath
     {
         return std::unexpected{ std::format("unknown node type '{}'", node.type) };
     }
-    for (auto & [name, parameter] : node.parameters)
+    if (auto parsed = parseParameters(catalog, *type, node.parameters); !parsed.has_value())
     {
-        auto parsed = parseParameter(catalog, *type, { .name = name, .text = parameter.text });
-        if (!parsed.has_value())
-        {
-            return std::unexpected{ std::move(parsed.error()) };
-        }
-        parameter = std::move(*parsed);
+        return std::unexpected{ std::move(parsed.error()) };
     }
     flow.nodes.push_back(std::move(node));
     return flow;
@@ -235,8 +277,68 @@ struct NodePath
     return toString(ref, pinKind(declaration.count));
 }
 
-/// @brief Checks that two pins may be linked: an output into an input of the same pin type, with
-/// connector tags that fit.
+/// The two pins of a link, resolved against the flow's node types.
+struct LinkedPins
+{
+    PinDeclaration from; ///< The declaration of the link's source pin (an output).
+    PinDeclaration to;   ///< The declaration of the link's target pin (an input).
+};
+
+/// @brief Resolves both pins of a link.
+/// @param[in] catalog  the loaded libraries.
+/// @param[in] flow     the flow containing the nodes.
+/// @param[in] link     the link.
+/// @return the pin declarations, or why a reference is invalid.
+[[nodiscard]] std::expected<LinkedPins, std::string> resolvePins(const Catalog & catalog, const Flow & flow, const Link & link)
+{
+    auto from = resolvePin(catalog, flow, link.from);
+    if (!from.has_value())
+    {
+        return std::unexpected{ std::move(from.error()) };
+    }
+    auto to = resolvePin(catalog, flow, link.to);
+    if (!to.has_value())
+    {
+        return std::unexpected{ std::move(to.error()) };
+    }
+    return LinkedPins{ .from = std::move(*from), .to = std::move(*to) };
+}
+
+/// @brief Checks that a connector tag fits the tag of a pin; an untagged side fits everything.
+/// @param[in] pin        the tag of the pin.
+/// @param[in] connector  the tag plugged into it.
+/// @return nothing, or why the connectors do not fit.
+[[nodiscard]] std::expected<void, std::string> checkConnectorFits(const std::optional<std::string> & pin,
+                                                                  const std::optional<std::string> & connector)
+{
+    if (pin.has_value() && connector.has_value() && pin != connector)
+    {
+        return std::unexpected{ std::format("connectors do not fit: {} into {}", *connector, *pin) };
+    }
+    return {};
+}
+
+/// @brief Checks the connector tags of a link. A link type with connectors plugs its own ends into both
+/// pins (e.g. a CEE 16 cable into CEE 16 sockets, or an adapter cable); otherwise the pins' own tags must fit.
+/// @param[in] pins  the linked pins.
+/// @param[in] type  the link's type, or std::nullopt for a link without a type.
+/// @return nothing, or why the connectors do not fit.
+[[nodiscard]] std::expected<void, std::string> checkConnectors(const LinkedPins & pins, core::OptionalRef<LinkType> type)
+{
+    if (!type.has_value() || !type->connectors.has_value())
+    {
+        return checkConnectorFits(pins.to.connector, pins.from.connector);
+    }
+    const LinkConnectors & ends = *type->connectors;
+    return checkConnectorFits(pins.from.connector, ends.from)
+        .and_then(
+            [&]
+            {
+                return checkConnectorFits(pins.to.connector, ends.to);
+            });
+}
+
+/// @brief Checks that two pins may be linked: an output into an input of the same pin type.
 /// @param[in] link  the new link.
 /// @param[in] from  the declaration of the link's source pin.
 /// @param[in] to    the declaration of the link's target pin.
@@ -259,11 +361,48 @@ struct NodePath
                                             describePin(link.to, to),
                                             to.type) };
     }
-    if (from.connector.has_value() && to.connector.has_value() && from.connector != to.connector)
-    {
-        return std::unexpected{ std::format("connectors do not fit: {} into {}", *from.connector, *to.connector) };
-    }
     return {};
+}
+
+/// @brief Checks a link's type and parses its parameters: the type exists, carries the pins' pin type
+/// and its connectors fit the pins. A link without a type only has its pins' connectors checked.
+/// @param[in] catalog  the loaded libraries.
+/// @param[in] link     the link; its parameter texts are parsed.
+/// @param[in] pins     the linked pins.
+/// @return the link with parsed parameters, or why its type or a parameter is refused.
+[[nodiscard]] std::expected<Link, std::string> checkLinkType(const Catalog & catalog, Link link, const LinkedPins & pins)
+{
+    if (!link.typed())
+    {
+        if (!link.parameters.empty())
+        {
+            return std::unexpected{ std::string{ "a link without a type has no parameters" } };
+        }
+        return checkConnectors(pins, std::nullopt)
+            .transform(
+                [&]
+                {
+                    return std::move(link);
+                });
+    }
+    const auto type = catalog.findLinkType(link.type);
+    if (!type.has_value())
+    {
+        return std::unexpected{ std::format("unknown link type '{}'", link.type) };
+    }
+    if (type->carries != pins.from.type)
+    {
+        return std::unexpected{ std::format("link type '{}' carries {}, the pins carry {}", type->id, type->carries, pins.from.type) };
+    }
+    if (auto fits = checkConnectors(pins, type); !fits.has_value())
+    {
+        return std::unexpected{ std::move(fits.error()) };
+    }
+    if (auto parsed = parseParameters(catalog, *type, link.parameters); !parsed.has_value())
+    {
+        return std::unexpected{ std::move(parsed.error()) };
+    }
+    return link;
 }
 
 /// @brief Checks that neither pin of a new link is linked already.
@@ -292,40 +431,39 @@ struct NodePath
 
 /// @brief Connects an output pin to an input pin (UNT-004, GUI-004).
 ///
-/// Both pins exist, the directions fit, the pin types are equal, tagged connectors match, neither
-/// pin is already linked and the link does not create a cycle.
+/// Both pins exist, the directions fit, the pin types are equal, the connectors fit, neither pin is
+/// already linked and the link does not create a cycle. A link with a type must name a link type that
+/// carries the pins' pin type, and its parameters must fit that type.
 /// @param[in] catalog  the loaded libraries.
 /// @param[in] flow     the flow to edit.
 /// @param[in] link     the new link.
 /// @return the new flow, or why the link is refused.
 [[nodiscard]] EditResult connect(const Catalog & catalog, Flow flow, Link link)
 {
-    const auto from = resolvePin(catalog, flow, link.from);
-    if (!from.has_value())
+    const auto pins = resolvePins(catalog, flow, link);
+    if (!pins.has_value())
     {
-        return std::unexpected{ from.error() };
+        return std::unexpected{ pins.error() };
     }
-    const auto to = resolvePin(catalog, flow, link.to);
-    if (!to.has_value())
+    if (auto fits = checkPinsFit(link, pins->from, pins->to); !fits.has_value())
     {
-        return std::unexpected{ to.error() };
+        return std::unexpected{ std::move(fits.error()) };
     }
-    const auto acceptable = checkPinsFit(link, *from, *to)
-                                .and_then(
-                                    [&]
-                                    {
-                                        return checkPinsFree(flow, link, *from, *to);
-                                    });
-    if (!acceptable.has_value())
+    auto checked = checkLinkType(catalog, std::move(link), *pins);
+    if (!checked.has_value())
     {
-        return std::unexpected{ acceptable.error() };
+        return std::unexpected{ std::move(checked.error()) };
+    }
+    if (auto free = checkPinsFree(flow, *checked, pins->from, pins->to); !free.has_value())
+    {
+        return std::unexpected{ std::move(free.error()) };
     }
     // A link from A to B closes a cycle exactly if A can already be reached from B.
-    if (reaches(flow, { .start = link.to.node, .target = link.from.node }))
+    if (reaches(flow, { .start = checked->to.node, .target = checked->from.node }))
     {
-        return std::unexpected{ std::format("linking '{}' to '{}' would create a cycle", link.from.node, link.to.node) };
+        return std::unexpected{ std::format("linking '{}' to '{}' would create a cycle", checked->from.node, checked->to.node) };
     }
-    flow.links.push_back(std::move(link));
+    flow.links.push_back(std::move(*checked));
     return flow;
 }
 
@@ -345,6 +483,135 @@ struct NodePath
         return std::unexpected{ std::format("no link ends at '{}.{}[{}]'", to.node, to.pin, to.index) };
     }
     return flow;
+}
+
+/// @brief Finds the link into an input pin for editing.
+/// @param[in] flow  the flow.
+/// @param[in] to    the input pin.
+/// @return an iterator to the link, or the error if no link ends there.
+[[nodiscard]] std::expected<std::vector<Link>::iterator, std::string> linkInto(Flow & flow, const PinRef & to)
+{
+    const auto link = std::ranges::find(flow.links, to, &Link::to);
+    if (link == flow.links.end())
+    {
+        return std::unexpected{ std::format("no link ends at '{}.{}[{}]'", to.node, to.pin, to.index) };
+    }
+    return link;
+}
+
+/// @brief Builds a link of another type: keeps the pins and the label, and every parameter value that the
+/// new type has too and accepts (e.g. the length when a cable is changed for a thicker one).
+/// @param[in] catalog  the loaded libraries.
+/// @param[in] link     the link.
+/// @param[in] type     the new link type id; empty for a link without a type.
+/// @return the retyped link; its parameters are texts that `checkLinkType` parses.
+[[nodiscard]] Link retyped(const Catalog & catalog, const Link & link, std::string_view type)
+{
+    Link changed{ .from = link.from, .to = link.to, .type = std::string{ type }, .label = link.label, .parameters = {} };
+    const auto new_type = catalog.findLinkType(type);
+    if (!new_type.has_value())
+    {
+        return changed;
+    }
+    for (const auto & [name, value] : link.parameters)
+    {
+        if (parseParameter(catalog, *new_type, { .name = name, .text = value.text }).has_value())
+        {
+            changed.parameters.insert_or_assign(name, value);
+        }
+    }
+    return changed;
+}
+
+/// @brief Gives a link a type, changes it or removes it (an empty type).
+///
+/// The link keeps every parameter value its new type has too; the new type must carry the pins' pin type
+/// and its connectors must fit the pins (as for `connect`).
+/// @param[in] catalog  the loaded libraries.
+/// @param[in] flow     the flow to edit.
+/// @param[in] to       the input pin of the link.
+/// @param[in] type     the link type id; empty for a link without a type.
+/// @return the new flow, or why the type is refused.
+[[nodiscard]] EditResult setLinkType(const Catalog & catalog, Flow flow, const PinRef & to, std::string_view type)
+{
+    const auto link = linkInto(flow, to);
+    if (!link.has_value())
+    {
+        return std::unexpected{ link.error() };
+    }
+    const auto pins = resolvePins(catalog, flow, **link);
+    if (!pins.has_value())
+    {
+        return std::unexpected{ pins.error() };
+    }
+    auto checked = checkLinkType(catalog, retyped(catalog, **link, type), *pins);
+    if (!checked.has_value())
+    {
+        return std::unexpected{ std::move(checked.error()) };
+    }
+    **link = std::move(*checked);
+    return flow;
+}
+
+/// @brief Sets a parameter of a link with a type.
+/// @param[in] catalog  the loaded libraries.
+/// @param[in] flow     the flow to edit.
+/// @param[in] to       the input pin of the link.
+/// @param[in] input    the parameter name and the value text.
+/// @return the new flow, or why the value is refused.
+[[nodiscard]] EditResult setLinkParameter(const Catalog & catalog, Flow flow, const PinRef & to, const ParameterInput & input)
+{
+    const auto link = linkInto(flow, to);
+    if (!link.has_value())
+    {
+        return std::unexpected{ link.error() };
+    }
+    if (!(*link)->typed())
+    {
+        return std::unexpected{ std::string{ "a link without a type has no parameters" } };
+    }
+    const auto type = catalog.findLinkType((*link)->type);
+    if (!type.has_value())
+    {
+        return std::unexpected{ std::format("unknown link type '{}'", (*link)->type) };
+    }
+    auto value = parseParameter(catalog, *type, input);
+    if (!value.has_value())
+    {
+        return std::unexpected{ std::move(value.error()) };
+    }
+    (*link)->parameters.insert_or_assign(input.name, std::move(*value));
+    return flow;
+}
+
+/// @brief Lists the link types a link can be given: those that carry its pins' pin type and whose
+/// connectors fit its pins.
+/// @param[in] catalog  the loaded libraries.
+/// @param[in] flow     the flow.
+/// @param[in] to       the input pin of the link.
+/// @return the ids of the fitting link types, in library order; empty if no link ends at @p to.
+[[nodiscard]] std::vector<std::string> fittingLinkTypes(const Catalog & catalog, const Flow & flow, const PinRef & to)
+{
+    std::vector<std::string> fitting;
+    const auto link = flow.findLink(to);
+    if (!link.has_value())
+    {
+        return fitting;
+    }
+    const auto pins = resolvePins(catalog, flow, *link);
+    if (!pins.has_value())
+    {
+        return fitting;
+    }
+    const auto fits = [&](const LinkType & type)
+    {
+        return type.carries == pins->from.type && checkConnectors(*pins, type).has_value();
+    };
+    for (const Library & library : catalog.libraries)
+    {
+        fitting.append_range(library.link_types | std::views::filter(fits) | std::views::transform(&LinkType::id));
+    }
+    return fitting;
 }
 
 /// The links of a flow as a directed graph over node indices.

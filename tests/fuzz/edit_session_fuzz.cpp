@@ -217,7 +217,9 @@ private:
         {
             gfc::model::PinRef from = readPin(reader, catalog, flow);
             gfc::model::PinRef to = readPin(reader, catalog, flow);
-            return gfc::model::connect(catalog, flow, { .from = std::move(from), .to = std::move(to) });
+            return gfc::model::connect(catalog,
+                                       flow,
+                                       { .from = std::move(from), .to = std::move(to), .type = {}, .label = {}, .parameters = {} });
         }
     case Edit::DISCONNECT:
         {

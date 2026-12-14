@@ -146,7 +146,50 @@ struct NodeType
     [[nodiscard]] bool operator==(const NodeType &) const = default;
 };
 
-/// A versioned set of pin types and node types.
+/// The connector tags at both ends of a link type, e.g. a cable with a CEE 32 plug and a CEE 32 coupler.
+struct LinkConnectors
+{
+    std::string from; ///< Connector at the end plugged into the output pin.
+    std::string to;   ///< Connector at the end plugged into the input pin.
+
+    /// @brief Compares all members.
+    /// @return true if both objects are equal member by member.
+    [[nodiscard]] bool operator==(const LinkConnectors &) const = default;
+};
+
+/// A link type: what a link between two pins is, with parameters, formulas and checks of its own, e.g. a
+/// cable with a cross-section and a length. A link without a type only connects its pins.
+///
+/// The formulas of a link type see its parameters, its earlier values and the fields of the pin type it
+/// carries (e.g. `P` and `S` of "ac3"), i.e. the values that travel over the link. They change nothing that
+/// travels: a link type only computes values of its own and checks them.
+struct LinkType
+{
+    std::string id;                           ///< Unique id, e.g. "cable.h07rn_f.5g4".
+    std::string title;                        ///< Display title.
+    std::string description;                  ///< Description.
+    std::string library;                      ///< Id of the library defining it.
+    std::string carries;                      ///< Id of the pin type of the pins it links.
+    std::optional<LinkConnectors> connectors; ///< Connector tags of its ends; without them the pins' tags must match.
+    std::vector<Parameter> parameters;        ///< Parameters.
+    std::vector<Definition> values;           ///< Named values, evaluated in order.
+    std::vector<Check> checks;                ///< Checks.
+    std::vector<MessagePart> caption;         ///< Short text shown on the link, e.g. "{length}"; empty for none.
+
+    /// @brief Looks up a parameter.
+    /// @param[in] name  the parameter name.
+    /// @return the parameter called @p name, or std::nullopt.
+    [[nodiscard]] core::OptionalRef<Parameter> findParameter(std::string_view name) const
+    {
+        return core::findFirst(parameters, name, &Parameter::name);
+    }
+
+    /// @brief Compares all members.
+    /// @return true if both objects are equal member by member.
+    [[nodiscard]] bool operator==(const LinkType &) const = default;
+};
+
+/// A versioned set of pin types, node types and link types.
 struct Library
 {
     std::string id;                   ///< Unique id, e.g. "power.events".
@@ -155,13 +198,14 @@ struct Library
     std::string source;               ///< File the library was loaded from.
     std::vector<PinType> pin_types;   ///< Pin types.
     std::vector<NodeType> node_types; ///< Node types.
+    std::vector<LinkType> link_types; ///< Link types.
 
     /// @brief Compares all members.
     /// @return true if both objects are equal member by member.
     [[nodiscard]] bool operator==(const Library &) const = default;
 };
 
-/// Everything known from loaded libraries: units, index sets, pin types and node types.
+/// Everything known from loaded libraries: units, index sets, pin types, node types and link types.
 /// A regular value type; loading a library produces a new catalog (see `addLibrary`).
 struct Catalog
 {
@@ -191,6 +235,14 @@ struct Catalog
     [[nodiscard]] core::OptionalRef<PinType> findPinType(std::string_view id) const
     {
         return core::findFirst(libraries | std::views::transform(&Library::pin_types) | std::views::join, id, &PinType::id);
+    }
+
+    /// @brief Looks up a link type in all loaded libraries.
+    /// @param[in] id  the link type id.
+    /// @return the link type with id @p id, or std::nullopt.
+    [[nodiscard]] core::OptionalRef<LinkType> findLinkType(std::string_view id) const
+    {
+        return core::findFirst(libraries | std::views::transform(&Library::link_types) | std::views::join, id, &LinkType::id);
     }
 
     /// @brief Compares all members.

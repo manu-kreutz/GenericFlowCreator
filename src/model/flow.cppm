@@ -19,13 +19,16 @@ struct ParameterValue
     [[nodiscard]] bool operator==(const ParameterValue &) const = default;
 };
 
+/// The parameter values of a node or a link by name; only values that differ from the defaults.
+using ParameterValues = std::map<std::string, ParameterValue, std::less<>>;
+
 /// An instance of a node type in a flow. Only parameters that differ from the defaults are stored.
 struct Node
 {
-    std::string id;                                                ///< Unique id within the flow.
-    std::string type;                                              ///< Node type id.
-    std::string label;                                             ///< Display label (may be empty).
-    std::map<std::string, ParameterValue, std::less<>> parameters; ///< Parameter overrides.
+    std::string id;             ///< Unique id within the flow.
+    std::string type;           ///< Node type id.
+    std::string label;          ///< Display label (may be empty).
+    ParameterValues parameters; ///< Parameter overrides.
 
     /// @brief Compares all members.
     /// @return true if both objects are equal member by member.
@@ -95,11 +98,25 @@ struct PinRef
     return ref;
 }
 
-/// A connection from an output pin to an input pin (the data flows from `from` to `to`).
+/// A connection from an output pin to an input pin (the data flows from `from` to `to`). An input pin takes
+/// one link only, so `to` identifies the link within its flow.
+///
+/// A link may have a type (a `LinkType`, e.g. a cable); then it has parameters and its own values and
+/// checks. A link without a type (empty `type`) only connects its pins.
 struct Link
 {
-    PinRef from; ///< Output pin.
-    PinRef to;   ///< Input pin.
+    PinRef from;                ///< Output pin.
+    PinRef to;                  ///< Input pin.
+    std::string type;           ///< Link type id; empty for a link without a type.
+    std::string label;          ///< Display label (may be empty).
+    ParameterValues parameters; ///< Parameter overrides (only for a link with a type).
+
+    /// @brief Tells whether the link has a type.
+    /// @return true if `type` names a link type.
+    [[nodiscard]] bool typed() const noexcept
+    {
+        return !type.empty();
+    }
 
     /// @brief Compares all members.
     /// @return true if both objects are equal member by member.
@@ -121,6 +138,14 @@ struct Flow
     [[nodiscard]] core::OptionalRef<Node> findNode(std::string_view id) const
     {
         return core::findFirst(nodes, id, &Node::id);
+    }
+
+    /// @brief Looks up a link by its input pin.
+    /// @param[in] to  the input pin.
+    /// @return the link that ends at @p to, or std::nullopt.
+    [[nodiscard]] core::OptionalRef<Link> findLink(const PinRef & to) const
+    {
+        return core::findFirst(links, to, &Link::to);
     }
 
     /// @brief Compares all members.
