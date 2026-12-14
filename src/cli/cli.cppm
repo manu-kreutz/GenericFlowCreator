@@ -190,33 +190,45 @@ struct EvaluationSummary
     return std::views::iota(std::size_t{ 0 }, flow.nodes.size()) | std::views::filter(is_root) | std::ranges::to<std::vector>();
 }
 
-/// @brief Finds the nodes that feed a node, i.e. whose outputs are linked to its inputs.
-/// @param[in] flow   the flow.
-/// @param[in] index  the index of the fed node.
-/// @return the indices of the feeding nodes, in link order.
-[[nodiscard]] std::vector<std::size_t> feedingNodes(const model::Flow & flow, std::size_t index)
+/// A node of the result tree that is still to be printed.
+struct PendingNode
 {
-    const auto position = [&](const model::Link & link)
+    std::size_t node{};              ///< Index of the node in the flow.
+    std::size_t depth{};             ///< Depth in the tree (0 for a root).
+    std::optional<std::size_t> link; ///< Index of the link over which it feeds its parent (none for a root).
+};
+
+/// @brief Finds the nodes that feed a node, i.e. whose outputs are linked to its inputs.
+/// @param[in] flow  the flow.
+/// @param[in] fed   the fed node in the result tree.
+/// @return the feeding nodes one level deeper, with the links they feed over, in link order.
+[[nodiscard]] std::vector<PendingNode> feedingNodes(const model::Flow & flow, const PendingNode & fed)
+{
+    const auto pending = [&](std::size_t link)
     {
-        const auto source = std::ranges::find(flow.nodes, link.from.node, &model::Node::id);
-        return static_cast<std::size_t>(std::distance(flow.nodes.begin(), source));
+        const auto source = std::ranges::find(flow.nodes, flow.links.at(link).from.node, &model::Node::id);
+        const auto node = static_cast<std::size_t>(std::distance(flow.nodes.begin(), source));
+        return PendingNode{ .node = node, .depth = fed.depth + 1, .link = link };
     };
-    const std::string & id = flow.nodes.at(index).id;
-    const auto enters_node = [&id](const model::Link & link)
+    const std::string & id = flow.nodes.at(fed.node).id;
+    const auto enters_node = [&](std::size_t link)
     {
-        return link.to.node == id;
+        return flow.links.at(link).to.node == id;
     };
-    return flow.links | std::views::filter(enters_node) | std::views::transform(position) | std::ranges::to<std::vector>();
+    return std::views::iota(std::size_t{ 0 }, flow.links.size()) | std::views::filter(enters_node) | std::views::transform(pending)
+           | std::ranges::to<std::vector>();
 }
 
-/// @brief Prints the values, failed checks and errors of one node.
+/// @brief Prints the values, failed checks and errors of one node or link.
+/// @tparam Result  engine::NodeResult or engine::LinkResult.
 /// @param[in,out] out      where to print.
-/// @param[in] indent       the indentation of the node's line.
+/// @param[in] indent       the indentation of the node's or link's line.
 /// @param[in] catalog      the loaded libraries (for formatting values).
-/// @param[in] result       the evaluation result of the node.
-/// @return the number of errors and warnings of the node.
-EvaluationSummary
-    printNodeResult(std::ostream & out, std::string_view indent, const model::Catalog & catalog, const engine::NodeResult & result)
+/// @param[in] result       the evaluation result of the node or link.
+/// @return the number of errors and warnings of the node or link.
+template<typename Result>
+    requires std::same_as<Result, engine::NodeResult> || std::same_as<Result, engine::LinkResult>
+EvaluationSummary printResult(std::ostream & out, std::string_view indent, const model::Catalog & catalog, const Result & result)
 {
     EvaluationSummary summary;
     for (const engine::NamedValue & value : result.values)
@@ -242,8 +254,25 @@ EvaluationSummary
     return summary;
 }
 
+/// @brief Prints a link with a type above the node it feeds: its type and pins, then its values, failed
+/// checks and errors.
+/// @param[in,out] out      where to print.
+/// @param[in] indent       the indentation of the link's line.
+/// @param[in] catalog      the loaded libraries.
+/// @param[in] result       the evaluation result of the link.
+/// @return the number of errors and warnings of the link.
+EvaluationSummary printLink(std::ostream & out, std::string_view indent, const model::Catalog & catalog, const engine::LinkResult & result)
+{
+    const auto type = catalog.findLinkType(result.type);
+    const std::string_view title = type.has_value() ? std::string_view{ type->title } : std::string_view{ result.type };
+    const std::string caption = result.caption.empty() ? std::string{} : std::format(" · {}", result.caption);
+    std::println(out, "{}via {}{} ({}: {})", indent, title, caption, result.link, result.type);
+    return printResult(out, indent, catalog, result);
+}
+
 /// @brief Prints the result tree of a flow: every node with its values and failed checks, followed by the
-/// nodes that feed it (indented). Nodes reachable on several paths are printed once.
+/// nodes that feed it (indented), each after the link with a type it feeds over. Nodes reachable on several
+/// paths are printed once.
 /// @param[in,out] out         where to print.
 /// @param[in] catalog     the loaded libraries.
 /// @param[in] flow        the flow.
@@ -255,20 +284,31 @@ EvaluationSummary
     constexpr std::size_t INDENT_WIDTH = 4;
     static constexpr std::size_t ROOT_DEPTH = 0;
     EvaluationSummary summary;
-    // Explicit stack of (node index, depth) instead of recursion; reversed so the first root is printed first.
+    // Explicit stack instead of recursion; reversed so the first root is printed first.
     const auto at_root_depth = [](std::size_t index)
     {
-        return std::pair{ index, ROOT_DEPTH };
+        return PendingNode{ .node = index, .depth = ROOT_DEPTH, .link = std::nullopt };
     };
     auto stack = rootNodes(flow) | std::views::reverse | std::views::transform(at_root_depth) | std::ranges::to<std::vector>();
     std::vector<bool> printed(flow.nodes.size(), false);
     while (!stack.empty())
     {
-        const auto [index, depth] = stack.back();
+        const auto [index, depth, link] = stack.back();
         stack.pop_back();
         const model::Node & node = flow.nodes.at(index);
         const std::size_t indent_width = depth * INDENT_WIDTH;
         const std::string indent(indent_width, ' ');
+        const auto link_result = link.and_then(
+            [&](std::size_t at)
+            {
+                return evaluation.findLink(flow.links.at(at).to);
+            });
+        if (link_result.has_value())
+        {
+            const EvaluationSummary link_summary = printLink(out, indent, catalog, *link_result);
+            summary.errors += link_summary.errors;
+            summary.warnings += link_summary.warnings;
+        }
         const std::string_view label = node.label.empty() ? std::string_view{ node.id } : std::string_view{ node.label };
         if (printed.at(index))
         {
@@ -277,13 +317,10 @@ EvaluationSummary
         }
         printed.at(index) = true;
         std::println(out, "{}{} ({}: {})", indent, label, node.id, node.type);
-        const EvaluationSummary node_summary = printNodeResult(out, indent, catalog, evaluation.nodes.at(index));
+        const EvaluationSummary node_summary = printResult(out, indent, catalog, evaluation.nodes.at(index));
         summary.errors += node_summary.errors;
         summary.warnings += node_summary.warnings;
-        for (const std::size_t child : feedingNodes(flow, index) | std::views::reverse)
-        {
-            stack.emplace_back(child, depth + 1);
-        }
+        stack.append_range(feedingNodes(flow, { .node = index, .depth = depth, .link = link }) | std::views::reverse);
     }
     return summary;
 }
@@ -340,7 +377,9 @@ FlowsOutcome printEvaluations(const app::Workspace & workspace, std::ostream & o
             continue;                                                                                  // GCOVR_EXCL_LINE
         }
         const EvaluationSummary summary = printEvaluation(out, workspace.catalog, flow, *evaluation);
-        std::println(out, "{} node(s), {} error(s), {} warning(s)", flow.nodes.size(), summary.errors, summary.warnings);
+        const auto typed_links = static_cast<std::size_t>(std::ranges::count_if(flow.links, &model::Link::typed));
+        const std::string links = typed_links == 0 ? std::string{} : std::format(", {} link(s) with a type", typed_links);
+        std::println(out, "{} node(s){}, {} error(s), {} warning(s)", flow.nodes.size(), links, summary.errors, summary.warnings);
         outcome.failed = outcome.failed || summary.errors > 0;
     }
     return outcome;
