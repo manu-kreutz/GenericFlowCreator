@@ -1,0 +1,68 @@
+# `gfc.flow/1` reference
+
+Sources: `src/model/flow_io.cppm`, `src/model/edit.cppm`. Flow files are named freely (`*.json`).
+
+## Top level
+
+| Member | | Type | Rules |
+|--------|---|------|-------|
+| `format` | req | string | exactly `"gfc.flow/1"`, first member |
+| `libraries` | req | array of strings | ids of loaded libraries (`"power.events"`); a library not given on the command line is looked for in the flow's own folder |
+| `nodes` | req | array | instances, see below |
+| `links` | opt | array | connections, see below |
+| `layout` | opt | any | owned by the GUI, kept unchanged; write `{}` or leave it out |
+
+## `nodes[]`
+
+`{ "id": "coffee", "type": "consumer.single_phase", "label": "Coffee bar", "parameters": { "P": "2.5 kW", "phase": "1" } }`
+
+| Member | | Rules |
+|--------|---|-------|
+| `id` | req | lowercase identifier with `_`, unique in the flow; never `.`, `[`, `]` |
+| `type` | req | full node type id of a listed library |
+| `label` | opt | text for people |
+| `parameters` | opt | object `name → string`; only names the node type declares; value is a quantity string of the parameter's kind; store **only values that differ from the default** |
+
+Nodes are applied in order; a link may only name nodes that are declared.
+
+## `links[]`
+
+`{ "from": "coffee.supply", "to": "food.outlets[2]" }`
+
+- `from` (req): an **output** pin, `<node>.<pin>`.
+- `to` (req): an **input** pin; members of a group as `<node>.<pin>[<i>]`, zero-based, `i < count`.
+- Both pins have the same pin type.
+- If both pins name a connector, the connectors are equal (`cee32` into `cee32`).
+- Each pin takes at most one link: no fan-out from an output, no two links into one input.
+- The links form no cycle.
+- Unconnected pins are allowed and contribute nothing.
+
+Remember the library's data direction: in `power.events` demand flows from consumers to the supply,
+so links run `consumer.supply → distributor.outlets[i]` and `distributor.supply → generator.outlets[i]`.
+
+## Planning a flow
+
+1. List the libraries' node types with `gfc_catalog.py libraries` and pick one per real object.
+2. For each node collect the parameters that differ from the defaults.
+3. Assign each link to a free group member; count members per group (a 6-outlet distributor takes six
+   consumers at most). Check connectors before choosing a node type: a `cee32` supply only fits a
+   `cee32` outlet.
+4. Order `nodes` from the root (supply) towards the leaves and `links` likewise; GFC keeps the order.
+5. Validate, then evaluate, and show the user the warnings and errors the checks raise.
+
+## Skeleton
+
+```json
+{
+  "format": "gfc.flow/1",
+  "libraries": ["<library id>"],
+  "nodes": [
+    { "id": "<id>", "type": "<category.type>", "label": "<text>" },
+    { "id": "<id>", "type": "<category.type>", "label": "<text>", "parameters": { "<name>": "<number> <unit>" } }
+  ],
+  "links": [
+    { "from": "<id>.<output pin>", "to": "<id>.<input pin>[0]" }
+  ],
+  "layout": {}
+}
+```
