@@ -117,6 +117,10 @@ private:
         {
             session.focus(*problem.node);
         }
+        if (chosen && problem.link.has_value())
+        {
+            session.focusLink(*problem.link);
+        }
     }
 };
 
@@ -227,37 +231,50 @@ private:
     std::string _filter; ///< The filter text.
 };
 
-/// The texts of the parameter fields of one node, independent of the UI library: a field follows the
-/// stored value (also after undo and redo) until the user edits it; Enter applies the text through the
+/// What has parameter fields: nothing, a node (its id) or a link (its input pin).
+using FieldOwner = std::variant<std::monostate, std::string, model::PinRef>;
+
+/// The texts of the parameter fields of one node or link, independent of the UI library: a field follows
+/// the stored value (also after undo and redo) until the user edits it; Enter applies the text through the
 /// session's edit path; a refused text stays in its field with the reason.
 class ParameterFields
 {
 public:
-    /// @brief Shows the fields of a node; switching to another node forgets the texts and errors.
+    /// @brief Shows the fields of a node; switching to another node or a link forgets the texts and errors.
     /// @param[in] node  the node id.
     void follow(std::string_view node)
     {
-        if (_node != node)
-        {
-            clear();
-            _node = node;
-        }
+        followOwner(FieldOwner{ std::string{ node } });
     }
 
-    /// @brief Forgets everything (e.g. when no single node is selected).
+    /// @brief Shows the fields of a link; switching to another link or a node forgets the texts and errors.
+    /// @param[in] link  the input pin of the link.
+    void follow(const model::PinRef & link)
+    {
+        followOwner(FieldOwner{ link });
+    }
+
+    /// @brief Forgets everything (e.g. when no single node or link is selected).
     void clear()
     {
-        _node.clear();
+        _owner = std::monostate{};
         _texts.clear();
         _errors.clear();
         _editing.clear();
     }
 
-    /// @brief The node the fields belong to.
-    /// @return its id; empty if none.
-    [[nodiscard]] const std::string & node() const noexcept
+    /// @brief The node or link the fields belong to.
+    /// @return the owner; std::monostate if none.
+    [[nodiscard]] const FieldOwner & owner() const noexcept
     {
-        return _node;
+        return _owner;
+    }
+
+    /// @brief Tells whether the fields belong to a node or a link.
+    /// @return true if they follow one.
+    [[nodiscard]] bool following() const noexcept
+    {
+        return !std::holds_alternative<std::monostate>(_owner);
     }
 
     /// @brief The text of a field, taken from the stored value unless the field is being edited or holds
@@ -290,15 +307,19 @@ public:
         }
     }
 
-    /// @brief Applies the text of a field to the node, as one undo step.
+    /// @brief Applies the text of a field to the node or the link, as one undo step.
     /// @param[in,out] session    the editor session.
     /// @param[in]     parameter  the parameter name.
     /// @return true if the value was applied; otherwise error() tells why.
-    /// @pre the fields follow a node.
-    bool commit(editor::Session & session, const std::string & parameter) GFC_PRE(!node().empty())
+    /// @pre the fields follow a node or a link.
+    bool commit(editor::Session & session, const std::string & parameter) GFC_PRE(following())
     {
-        const editor::SetParameter edit{ .node = _node, .values = { .name = parameter, .text = _texts[parameter] } };
-        if (session.apply(edit))
+        model::ParameterInput input{ .name = parameter, .text = _texts[parameter] };
+        const bool applied =
+            std::holds_alternative<model::PinRef>(_owner)
+                ? session.apply(editor::SetLinkParameter{ .to = std::get<model::PinRef>(_owner), .values = std::move(input) })
+                : session.apply(editor::SetParameter{ .node = std::get<std::string>(_owner), .values = std::move(input) });
+        if (applied)
         {
             _errors.erase(parameter);
             return true;
@@ -318,14 +339,25 @@ public:
     }
 
 private:
-    std::string _node;                                       ///< The node the fields belong to.
+    /// @brief Switches the fields to a node or a link; switching forgets the texts and errors.
+    /// @param[in] owner  the node or link.
+    void followOwner(FieldOwner owner)
+    {
+        if (_owner != owner)
+        {
+            clear();
+            _owner = std::move(owner);
+        }
+    }
+
+    FieldOwner _owner;                                       ///< The node or link the fields belong to.
     std::map<std::string, std::string, std::less<>> _texts;  ///< Field texts by parameter name.
     std::map<std::string, std::string, std::less<>> _errors; ///< Why a typed value was refused, by parameter.
     std::string _editing;                                    ///< The parameter whose field is being edited.
 };
 
-/// The selected node: its parameters as fields (see ParameterFields), its computed values and its
-/// problems.
+/// The selected node or link: its parameters as fields (see ParameterFields), its computed values and its
+/// problems; for a link also its type, chosen from the link types that fit its pins.
 class InspectorPanel
 {
 public:
@@ -342,16 +374,21 @@ public:
         };
     }
 
-    /// @brief Shows the selected node.
+    /// @brief Shows the selected node or link.
     /// @param[in,out] bench    the workbench.
     /// @param[in]     palette  the colours.
     void draw(Workbench & bench, const ui::Palette & palette)
     {
         const editor::Document & document = bench.session().document();
+        if (const auto link = document.state().selected_link; document.hasFlow() && link.has_value())
+        {
+            drawLink(bench, *link, palette);
+            return;
+        }
         const editor::Selection & selection = document.state().selection;
         if (!document.hasFlow() || selection.size() != 1)
         {
-            mutedText(selection.size() > 1 ? "Several nodes are selected" : "Select a node to see its parameters and values");
+            mutedText(selection.size() > 1 ? "Several nodes are selected" : "Select a node or a link to see its parameters and values");
             _fields.clear();
             return;
         }
@@ -365,8 +402,8 @@ public:
         _fields.follow(id);
         header(*view);
         parameters(bench, *node);
-        values(*view);
-        badges(*view, palette);
+        values(view->rows);
+        badges(view->badges, palette);
     }
 
 private:
@@ -378,33 +415,118 @@ private:
         mutedText(std::format("{} · {}", view.type_title, view.id));
     }
 
+    /// @brief Shows the selected link: its name, its type, its parameters, values and problems.
+    /// @param[in,out] bench    the workbench.
+    /// @param[in]     to       the input pin of the link.
+    /// @param[in]     palette  the colours.
+    void drawLink(Workbench & bench, const model::PinRef & to, const ui::Palette & palette)
+    {
+        const editor::Document & document = bench.session().document();
+        const auto link = document.flow().findLink(to);
+        const auto view = std::ranges::find(document.linkViews(), to, &editor::LinkView::to);
+        if (!link.has_value() || view == document.linkViews().end())
+        {
+            return; // the views are rebuilt in the next frame
+        }
+        _fields.follow(to);
+        const std::string name = model::linkName(document.workspace().catalog, document.flow(), *link);
+        const std::string & title = link->label.empty() ? name : link->label;
+        ImGui::TextUnformatted(ui::imgui::beginOf(title), ui::imgui::endOf(title));
+        if (!link->label.empty())
+        {
+            mutedText(name);
+        }
+        linkType(bench, *link);
+        const auto type = document.workspace().catalog.findLinkType(link->type);
+        if (type.has_value())
+        {
+            parameters(bench, type->parameters, link->parameters);
+        }
+        values(view->rows);
+        badges(view->badges, palette);
+    }
+
+    /// @brief Shows the type of a link as a choice of the types that fit its pins, and "none" for a plain
+    /// connection; choosing one changes the type as one undo step.
+    /// @param[in,out] bench  the workbench.
+    /// @param[in]     link   the link.
+    static void linkType(Workbench & bench, const model::Link & link)
+    {
+        editor::Session & session = bench.session();
+        const model::Catalog & catalog = session.document().workspace().catalog;
+        const auto title_of = [&catalog](std::string_view id)
+        {
+            if (id.empty())
+            {
+                return std::string{ "none (plain connection)" };
+            }
+            const auto type = catalog.findLinkType(id);
+            return type.has_value() ? type->title : std::string{ id };
+        };
+        ImGui::SeparatorText("Type");
+        ImGui::BeginDisabled(!session.idle());
+        ImGui::SetNextItemWidth(-1.0F);
+        const std::string current = title_of(link.type);
+        if (ImGui::BeginCombo("##link_type", current.c_str()))
+        {
+            std::vector<std::string> choices = model::fittingLinkTypes(catalog, session.document().flow(), link.to);
+            choices.insert(choices.begin(), std::string{});
+            for (const std::string & id : choices)
+            {
+                const std::string label = std::format("{}##{}", title_of(id), id);
+                if (ImGui::Selectable(label.c_str(), id == link.type) && id != link.type)
+                {
+                    session.apply(editor::SetLinkType{ .to = link.to, .type = id });
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        if (const auto type = catalog.findLinkType(link.type); type.has_value())
+        {
+            itemTooltip(type->description);
+        }
+    }
+
     /// @brief Shows the parameters as fields.
     /// @param[in,out] bench  the workbench.
     /// @param[in]     node   the node.
     void parameters(Workbench & bench, const model::Node & node)
     {
         const auto type = bench.session().document().workspace().catalog.findNodeType(node.type);
-        if (!type.has_value() || type->parameters.empty())
+        if (type.has_value())
+        {
+            parameters(bench, type->parameters, node.parameters);
+        }
+    }
+
+    /// @brief Shows the parameters of a node or a link as fields.
+    /// @param[in,out] bench       the workbench.
+    /// @param[in]     parameters  the parameters its type declares.
+    /// @param[in]     stored      the values stored in the flow.
+    void parameters(Workbench & bench, std::span<const model::Parameter> parameters, const model::ParameterValues & stored)
+    {
+        if (parameters.empty())
         {
             return;
         }
         ImGui::SeparatorText("Parameters");
         ImGui::BeginDisabled(!bench.session().idle());
-        for (const model::Parameter & parameter : type->parameters)
+        for (const model::Parameter & parameter : parameters)
         {
-            parameterField(bench.session(), node, parameter);
+            parameterField(bench.session(), stored, parameter);
         }
         ImGui::EndDisabled();
     }
 
     /// @brief Shows one parameter field and applies what the user enters.
     /// @param[in,out] session    the editor session.
-    /// @param[in]     node       the node.
+    /// @param[in]     values     the values stored in the flow.
     /// @param[in]     parameter  the parameter.
-    void parameterField(editor::Session & session, const model::Node & node, const model::Parameter & parameter)
+    void parameterField(editor::Session & session, const model::ParameterValues & values, const model::Parameter & parameter)
     {
-        const auto current = node.parameters.find(parameter.name);
-        const std::string & stored = current == node.parameters.end() ? parameter.default_text : current->second.text;
+        const auto current = values.find(parameter.name);
+        const std::string & stored = current == values.end() ? parameter.default_text : current->second.text;
         std::string & text = _fields.text(parameter.name, stored);
         const std::string label = std::format("{}##parameter", parameter.name);
         constexpr float LABEL_COLUMN_IN_EMS = 6.0F;
@@ -424,14 +546,14 @@ private:
     }
 
     /// @brief Shows the computed values.
-    /// @param[in] view  the node view.
-    static void values(const editor::NodeView & view)
+    /// @param[in] rows  the rows of the node or link view.
+    static void values(std::span<const editor::RowView> rows)
     {
         const auto is_value = [](const editor::RowView & row)
         {
             return row.kind == editor::RowKind::VALUE;
         };
-        if (std::ranges::none_of(view.rows, is_value))
+        if (std::ranges::none_of(rows, is_value))
         {
             return;
         }
@@ -441,7 +563,7 @@ private:
         {
             return;
         }
-        for (const editor::RowView & row : view.rows | std::views::filter(is_value))
+        for (const editor::RowView & row : rows | std::views::filter(is_value))
         {
             ImGui::TableNextRow();
             for (const std::string_view cell :
@@ -454,17 +576,17 @@ private:
         ImGui::EndTable();
     }
 
-    /// @brief Shows the failed checks and errors of the node.
-    /// @param[in] view     the node view.
+    /// @brief Shows the failed checks and errors of the node or link.
+    /// @param[in] badges   the badges of the node or link view.
     /// @param[in] palette  the colours.
-    static void badges(const editor::NodeView & view, const ui::Palette & palette)
+    static void badges(std::span<const editor::BadgeView> badges, const ui::Palette & palette)
     {
-        if (view.badges.empty())
+        if (badges.empty())
         {
             return;
         }
         ImGui::SeparatorText("Problems");
-        for (const editor::BadgeView & badge : view.badges)
+        for (const editor::BadgeView & badge : badges)
         {
             ImGui::PushStyleColor(ImGuiCol_Text, ui::imgui::toVec4(severityColor(badge.severity, palette)));
             wrappedText(badge.message);

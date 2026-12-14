@@ -1341,6 +1341,61 @@ TEST_F(ExampleLayer, FocusesTheNodeOfAProblem)
     EXPECT_EQ(layer.session().document().state().selection, (gfc::editor::Selection{ "three_phase_1" }));
 }
 
+/// @brief The input pin of the cable to the food court in the example.
+/// @return the pin.
+[[nodiscard]] gfc::model::PinRef foodFeed()
+{
+    return { .node = "main", .pin = "outlets", .index = 1 };
+}
+
+TEST_F(ExampleLayer, SelectsAClickedLinkAndInspectsIt)
+{
+    const auto [into, middle] = freeLinkMiddle(layer);
+
+    leftButtonAt(layer, context, inView(layer, middle), true);
+    leftButtonAt(layer, context, inView(layer, middle), false);
+    settle(layer, context);
+
+    EXPECT_EQ(layer.session().document().state().selected_link, into);
+    EXPECT_TRUE(layer.session().document().state().selection.empty());
+    EXPECT_TRUE(panelDrawn(gfc::gui::InspectorPanel::info()));
+}
+
+TEST_F(ExampleLayer, EditsTheParametersOfACableInTheInspector)
+{
+    bench().session().focusLink(foodFeed());
+    settle(layer, context);
+
+    focusPanel(layer, context, gfc::gui::InspectorPanel::info());
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_DownArrow, ImGuiKey_Enter }); // past the type into the length
+    ImGui::GetIO().AddInputCharactersUTF8("60 m");
+    HeadlessImGui::frame(layer, context);
+    pressKeys(layer, context, { ImGuiKey_Enter });
+
+    EXPECT_EQ(flow().findLink(foodFeed())->parameters.at("length").text, "60 m");
+}
+
+TEST_F(ExampleLayer, ChangesTheTypeOfALinkInTheInspector)
+{
+    bench().session().focusLink(foodFeed());
+    settle(layer, context);
+
+    focusPanel(layer, context, gfc::gui::InspectorPanel::info());
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_Enter }); // opens the choice of types
+    pressKeys(layer, context, { ImGuiKey_UpArrow, ImGuiKey_Enter });   // the type before H07RN-F 5G4
+
+    EXPECT_NE(flow().findLink(foodFeed())->type, "cable.h07rn_f.5g4");
+    EXPECT_TRUE(layer.session().document().canUndo());
+}
+
+TEST_F(ExampleLayer, FocusesTheLinkOfAProblem)
+{
+    focusPanel(layer, context, gfc::gui::ProblemsPanel::info());
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_DownArrow, ImGuiKey_Enter }); // the cable's voltage drop
+
+    EXPECT_EQ(layer.session().document().state().selected_link, foodFeed());
+}
+
 TEST_F(ExampleLayer, ShowsWhyAShortcutIsTaken)
 {
     bench().setPanelVisible("shortcuts", true);
