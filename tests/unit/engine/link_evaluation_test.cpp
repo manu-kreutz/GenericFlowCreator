@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 import std;
+import gfc.app;
 import gfc.core;
 import gfc.data;
 import gfc.engine;
@@ -121,6 +122,37 @@ TEST(LinkEvaluation, ReportsWhatCannotBeComputed)
     EXPECT_EQ(unloaded->links.front().diagnostics.front().message, "unknown link type 'wire'");
     // Without the library the pins cannot be resolved, so the group index is not written.
     EXPECT_EQ(unloaded->links.front().link, "a.out -> s.in");
+}
+
+TEST(LinkEvaluation, ChecksTheCablesOfTheFestival)
+{
+    const gfc::data::FormatSet formats{ { gfc::io::json::format() } };
+    const std::vector<std::filesystem::path> paths{ GFC_EXAMPLES_DIR "/power" };
+    const gfc::app::Workspace workspace = gfc::app::load(paths, formats);
+    ASSERT_TRUE(workspace.diagnostics.empty());
+    const auto & [path, flow] = workspace.flows.front();
+    const auto evaluation = gfc::engine::evaluate(workspace.catalog, flow);
+    ASSERT_TRUE(evaluation.has_value());
+    EXPECT_EQ(evaluation->links.size(), 8U);
+
+    // The food court feed: 75 m of 5G4 for up to 28 A drops too much voltage, but carries the current.
+    const gfc::engine::LinkResult feed = evaluation->findLink(pin("main.outlets[1]")).value();
+    EXPECT_TRUE(feed.complete());
+    const auto is_failed = [](const gfc::engine::CheckOutcome & check)
+    {
+        return !check.passed;
+    };
+    const auto failed = feed.checks | std::views::filter(is_failed) | std::ranges::to<std::vector>();
+    ASSERT_EQ(failed.size(), 1U);
+    EXPECT_EQ(failed.front().severity, gfc::core::Severity::WARNING);
+    EXPECT_EQ(failed.front().message, "voltage drop of 7.831 % exceeds 3 %");
+
+    // A balanced load has no neutral current; the stage feed passes every check.
+    const gfc::engine::LinkResult stage = evaluation->findLink(pin("main.outlets[0]")).value();
+    const auto neutral = std::ranges::find(stage.values, std::string_view{ "I_N" }, &gfc::engine::NamedValue::name);
+    ASSERT_NE(neutral, stage.values.end());
+    EXPECT_NEAR(neutral->value.elements.front(), 0.0, 1e-6);
+    EXPECT_TRUE(std::ranges::all_of(stage.checks, &gfc::engine::CheckOutcome::passed));
 }
 
 } // namespace

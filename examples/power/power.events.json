@@ -8,6 +8,10 @@
   "index_sets": {
     "phases": ["L1", "L2", "L3"]
   },
+  "kinds": [
+    { "name": "impedance_per_length", "unit": "ohm/km" },
+    { "name": "temperature_coefficient", "unit": "1/K" }
+  ],
   "pin_types": [
     {
       "id": "ac3",
@@ -133,6 +137,65 @@
       "checks": [
         { "condition": "max(S_phase) <= S_rated / 3", "message": "a phase draws {max(S_phase)}, more than a third of {S_rated}" },
         { "condition": "load <= 0.8", "severity": "warning", "message": "generator load {load * 100} % is above 80 %" }
+      ]
+    }
+  ],
+  "link_types": [
+    {
+      "id": "cable.h07rn_f",
+      "title": "H07RN-F (any size)",
+      "description": "Five-core rubber cable (L1, L2, L3, N, PE) for temporary installations. The variants hold the data of the standard sizes; this type takes any data.",
+      "carries": "ac3",
+      "parameters": [
+        { "name": "length", "kind": "length", "default": "25 m", "description": "Cable length" },
+        { "name": "A", "kind": "area", "default": "2.5 mm2", "description": "Conductor cross-section" },
+        { "name": "R_20", "kind": "impedance_per_length", "default": "7.98 ohm/km", "description": "Conductor resistance per length at 20 °C (IEC 60228, class 5)" },
+        { "name": "X_l", "kind": "impedance_per_length", "default": "0.08 ohm/km", "description": "Reactance per length" },
+        { "name": "alpha", "kind": "temperature_coefficient", "default": "0.00393 1/K", "description": "Temperature coefficient of the resistance (copper)" },
+        { "name": "dT", "kind": "temperature", "default": "40 K", "description": "Conductor temperature above 20 °C in operation (60 °C for H07RN-F)" },
+        { "name": "I_z", "kind": "current", "default": "26 A", "description": "Current-carrying capacity, three loaded cores in free air at 30 °C (DIN VDE 0298-4)" },
+        { "name": "f_derating", "kind": "dimensionless", "default": "1", "description": "Product of the reduction factors: cable drum, ambient temperature, grouping" },
+        { "name": "U_phase", "kind": "voltage", "default": "230 V", "description": "Phase voltage" },
+        { "name": "dU_max", "kind": "dimensionless", "default": "3 %", "description": "Largest allowed voltage drop over this cable" },
+        { "name": "I_n", "kind": "current", "default": "16 A", "description": "Rated current of the protective device that feeds the cable" },
+        { "name": "k_trip", "kind": "dimensionless", "default": "5", "description": "Multiple of I_n at which the protective device trips at once (B: 5, C: 10)" },
+        { "name": "Z_upstream", "kind": "resistance", "default": "0.2 ohm", "description": "Fault loop impedance at the outlet that feeds the cable (measured or calculated)" },
+        { "name": "c_min", "kind": "dimensionless", "default": "0.95", "description": "Voltage factor for the smallest fault current (IEC 60909)" }
+      ],
+      "values": [
+        { "name": "R", "kind": "resistance", "formula": "R_20 * length * (1 + alpha * dT)" },
+        { "name": "X", "kind": "resistance", "formula": "X_l * length" },
+        { "name": "I", "kind": "current", "formula": "S / U_phase" },
+        { "name": "I_N", "kind": "current", "formula": "sqrt(abs(3 * sum(I * I) - sum(I) * sum(I)) / 2)" },
+        { "name": "cos_phi", "formula": "if(S > 0 VA, P / if(S > 0 VA, S, 1 VA), 1)" },
+        { "name": "sin_phi", "formula": "sqrt(1 - cos_phi * cos_phi)" },
+        { "name": "dU", "kind": "voltage", "formula": "(I + I_N) * (R * cos_phi + X * sin_phi)" },
+        { "name": "dU_rel", "formula": "max(dU) / U_phase" },
+        { "name": "I_z_eff", "kind": "current", "formula": "f_derating * I_z" },
+        { "name": "Z_loop", "kind": "resistance", "formula": "2 * sqrt(R * R + X * X)" },
+        { "name": "I_k", "kind": "current", "formula": "c_min * U_phase / (Z_upstream + Z_loop)" },
+        { "name": "I_a", "kind": "current", "formula": "k_trip * I_n" }
+      ],
+      "checks": [
+        { "condition": "max(I) <= I_z_eff", "message": "phase current {max(I)} exceeds the current-carrying capacity of {I_z_eff}" },
+        { "condition": "I_n <= I_z_eff", "message": "the {I_n} protective device does not protect the cable ({I_z_eff}) against overload" },
+        { "condition": "I_k >= I_a", "message": "fault current {I_k} at the end of the cable is below the trip current {I_a}: the protective device does not switch off in time" },
+        { "condition": "dU_rel <= dU_max", "severity": "warning", "message": "voltage drop of {dU_rel * 100} % exceeds {dU_max * 100} %" }
+      ],
+      "caption": "{length}",
+      "variants": [
+        { "id": "cable.h07rn_f.5g1_5", "title": "H07RN-F 5G1.5", "connectors": { "from": "cee16", "to": "cee16" },
+          "defaults": { "A": "1.5 mm2", "R_20": "13.3 ohm/km", "I_z": "18 A", "I_n": "16 A" } },
+        { "id": "cable.h07rn_f.5g2_5", "title": "H07RN-F 5G2.5", "connectors": { "from": "cee16", "to": "cee16" },
+          "defaults": { "A": "2.5 mm2", "R_20": "7.98 ohm/km", "I_z": "26 A", "I_n": "16 A" } },
+        { "id": "cable.h07rn_f.5g4", "title": "H07RN-F 5G4", "connectors": { "from": "cee32", "to": "cee32" },
+          "defaults": { "A": "4 mm2", "R_20": "4.95 ohm/km", "I_z": "34 A", "I_n": "32 A" } },
+        { "id": "cable.h07rn_f.5g6", "title": "H07RN-F 5G6", "connectors": { "from": "cee32", "to": "cee32" },
+          "defaults": { "A": "6 mm2", "R_20": "3.30 ohm/km", "I_z": "44 A", "I_n": "32 A" } },
+        { "id": "cable.h07rn_f.5g16", "title": "H07RN-F 5G16", "connectors": { "from": "cee63", "to": "cee63" },
+          "defaults": { "A": "16 mm2", "R_20": "1.21 ohm/km", "I_z": "82 A", "I_n": "63 A" } },
+        { "id": "cable.h07rn_f.5g35", "title": "H07RN-F 5G35", "connectors": { "from": "cee125", "to": "cee125" },
+          "defaults": { "A": "35 mm2", "R_20": "0.554 ohm/km", "I_z": "135 A", "I_n": "125 A" } }
       ]
     }
   ]
