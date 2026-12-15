@@ -1361,6 +1361,29 @@ TEST_F(ExampleLayer, SelectsAClickedLinkAndInspectsIt)
     EXPECT_TRUE(panelDrawn(gfc::gui::InspectorPanel::info()));
 }
 
+TEST_F(ExampleLayer, OpensADoubleClickedCableLabelInTheInspector)
+{
+    bench().setPanelVisible("inspector", false);
+    bench().run(gfc::editor::command_id::RESET_ZOOM); // labels are drawn from DETAIL_ZOOM on
+    settle(layer, context);
+    const gfc::editor::Scene scene = layer.session().document().scene();
+    const auto label = scene.labelRect(*flow().findLink(foodFeed()));
+    ASSERT_TRUE(label.has_value());
+    // A corner of the label, off the curve through its middle.
+    const gfc::ui::Vec2 corner = inView(layer, label->min + gfc::ui::Vec2{ .x = 3.0F, .y = 3.0F });
+
+    leftButtonAt(layer, context, corner, true);
+    leftButtonAt(layer, context, corner, false);
+    settle(layer, context);
+    EXPECT_EQ(layer.session().document().state().selected_link, foodFeed());
+
+    leftButtonAt(layer, context, corner, true);
+    leftButtonAt(layer, context, corner, false);
+    settle(layer, context);
+    EXPECT_TRUE(bench().panelVisible("inspector"));
+    EXPECT_TRUE(panelDrawn(gfc::gui::InspectorPanel::info()));
+}
+
 TEST_F(ExampleLayer, EditsTheParametersOfACableInTheInspector)
 {
     bench().session().focusLink(foodFeed());

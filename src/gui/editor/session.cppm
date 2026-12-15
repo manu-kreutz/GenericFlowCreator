@@ -438,13 +438,19 @@ public:
         {
             apply(ConnectPins{ .link = *result.link_request });
         }
+        if (result.rewire_request.has_value() && apply(RewireLink{ .to = result.rewire_request->to, .link = result.rewire_request->link }))
+        {
+            selectLink(result.rewire_request->link.to); // the moved link stays selected
+        }
         refresh(measure); // an edit of this frame is shown in this frame's painting
+        const auto dragged = _interaction.draggedLink();
         _overlay = {
             .hovered_node = result.hovered_node,
             .hovered_link = result.hovered_link,
             .hovered_pin = result.hovered_pin,
             .selection_box = _interaction.selectionBox(),
             .dragged_link = linkPreview(),
+            .rewired_link = dragged.has_value() && dragged->rewiring.has_value() ? std::optional{ dragged->rewiring->to } : std::nullopt,
         };
         return result;
     }
@@ -495,8 +501,9 @@ private:
         _fit_pending = false;
     }
 
-    /// @brief Checks the link being dragged against the model rules and describes it for painting. The
-    /// check runs only when the pair of pins changes, not every frame.
+    /// @brief Checks the link being dragged (a new link, or the selected link with a moved end) against the
+    /// model rules and describes it for painting. The check runs only when the pair of pins changes, not
+    /// every frame.
     /// @return the preview, or std::nullopt if no link is dragged.
     [[nodiscard]] std::optional<LinkPreview> linkPreview()
     {
@@ -514,10 +521,14 @@ private:
             _link_hint.reset();
             return LinkPreview{ .from = from, .to = dragged->pointer, .verdict = LinkVerdict::OPEN };
         }
-        const model::Link link = orientedLink(scene, dragged->from, *dragged->target);
+        const model::Link link = dragged->rewiring.has_value()
+                                     ? rewiredLink(*dragged->rewiring, { .fixed = dragged->from, .target = *dragged->target })
+                                     : orientedLink(scene, dragged->from, *dragged->target);
         if (_link_check != link)
         {
-            const std::expected<void, std::string> fits = _document.check(ConnectPins{ .link = link });
+            const std::expected<void, std::string> fits = dragged->rewiring.has_value()
+                                                              ? _document.check(RewireLink{ .to = dragged->rewiring->to, .link = link })
+                                                              : _document.check(ConnectPins{ .link = link });
             _link_hint = fits.has_value() ? std::nullopt : std::optional{ fits.error() };
             _link_check = link;
         }

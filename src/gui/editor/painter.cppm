@@ -36,15 +36,14 @@ struct LinkPreview
 /// Pointer feedback drawn on top of the scene.
 struct Overlay
 {
-    std::optional<std::size_t> hovered_node;  ///< Node view under the pointer.
-    std::optional<std::size_t> hovered_link;  ///< Link under the pointer.
-    std::optional<model::PinRef> hovered_pin; ///< Pin under the pointer.
-    std::optional<ui::Rect> selection_box;    ///< Rubber band in canvas coordinates.
-    std::optional<LinkPreview> dragged_link;  ///< The link being dragged out of a pin.
+    std::optional<std::size_t> hovered_node;   ///< Node view under the pointer.
+    std::optional<std::size_t> hovered_link;   ///< Link under the pointer.
+    std::optional<model::PinRef> hovered_pin;  ///< Pin under the pointer.
+    std::optional<ui::Rect> selection_box;     ///< Rubber band in canvas coordinates.
+    std::optional<LinkPreview> dragged_link;   ///< The link being dragged out of a pin or re-wired.
+    std::optional<model::PinRef> rewired_link; ///< The input pin of the link whose end is being moved: drawn only as the preview.
 };
 
-/// Zoom below which rows, pin labels and badges are not drawn (they would be unreadable).
-inline constexpr float DETAIL_ZOOM = 0.45F;
 
 /// @brief Picks the colour of a severity.
 /// @param[in] severity  the severity.
@@ -177,12 +176,16 @@ public:
         list().pushClip(view_rect);
         list().fillRect(view_rect, { .color = _palette.background });
         paintGrid(state.canvas, view_size);
-        paintLinks(scene, state, overlay.hovered_link);
+        paintLinks(scene, state, overlay);
         if (state.canvas.zoom() >= DETAIL_ZOOM)
         {
-            paintLinkLabels(scene, state);
+            paintLinkLabels(scene, state, overlay.rewired_link);
         }
         paintNodes(scene, state, overlay, state.canvas.visible(view_size));
+        if (!overlay.rewired_link.has_value())
+        {
+            paintLinkHandles(scene, state);
+        }
         if (overlay.dragged_link.has_value())
         {
             paintLinkPreview(*overlay.dragged_link, state.canvas);
@@ -211,8 +214,7 @@ private:
     static constexpr float LINKED_PIN_BORDER = 2.0F;      ///< Width of the surface-coloured border of a linked pin.
     static constexpr float OPEN_PIN_RING = 1.5F;          ///< Width of the ring of an open (unlinked) pin.
     static constexpr float SELECTION_BOX_ROUNDING = 2.0F; ///< Corner radius of the rubber band.
-    static constexpr float LINK_LABEL_PADDING = 6.0F;     ///< Horizontal padding inside a link label.
-    static constexpr float LINK_LABEL_MARGIN = 3.0F;      ///< Vertical padding inside a link label.
+    static constexpr float HANDLE_GROWTH = 1.5F;          ///< Size factor of the end handles of the selected link.
 
     /// How a link is drawn.
     enum class LinkLook : std::uint8_t
@@ -302,17 +304,17 @@ private:
     /// highlighted, and a typed link whose checks fail takes the colour of its state.
     /// @param[in] scene    the drawn flow.
     /// @param[in] state    canvas and selection.
-    /// @param[in] hovered  the link under the pointer.
-    void paintLinks(const Scene & scene, const EditorState & state, std::optional<std::size_t> hovered)
+    /// @param[in] overlay  the link under the pointer and the link being re-wired (not drawn).
+    void paintLinks(const Scene & scene, const EditorState & state, const Overlay & overlay)
     {
         for (const auto & [index, link] : std::views::enumerate(scene.links))
         {
             const auto curve = scene.curve(link);
-            if (!curve.has_value())
+            if (!curve.has_value() || overlay.rewired_link == link.to)
             {
                 continue;
             }
-            const bool highlighted = hovered == static_cast<std::size_t>(index) || state.selection.contains(link.from.node)
+            const bool highlighted = overlay.hovered_link == static_cast<std::size_t>(index) || state.selection.contains(link.from.node)
                                      || state.selection.contains(link.to.node);
             const LinkLook look = linkLook(state.selected_link == link.to, highlighted);
             list().bezier(state.canvas.toView(*curve), linkStroke(look, linkColor(scene.linkView(link.to)), state.canvas.zoom()));
@@ -350,34 +352,60 @@ private:
 
     /// @brief Paints the labels of the links as pills in the middle of their curves, e.g. the cable type
     /// and length; the border takes the colour of the link's state.
-    /// @param[in] scene  the drawn flow.
-    /// @param[in] state  canvas and selection.
-    void paintLinkLabels(const Scene & scene, const EditorState & state)
+    /// @param[in] scene    the drawn flow.
+    /// @param[in] state    canvas and selection.
+    /// @param[in] rewired  the link being re-wired, whose label is not drawn.
+    void paintLinkLabels(const Scene & scene, const EditorState & state, const std::optional<model::PinRef> & rewired)
     {
         const float zoom = state.canvas.zoom();
         for (const model::Link & link : scene.links)
         {
-            const auto view = scene.linkView(link.to);
-            const auto curve = scene.curve(link);
-            if (!view.has_value() || view->label.empty() || !curve.has_value())
+            const auto rect = scene.labelRect(link);
+            if (!rect.has_value() || rewired == link.to)
             {
                 continue;
             }
-            // The pill is centred on the curve's midpoint B(½); its size is the label plus padding, in canvas
-            // units scaled by the zoom: width = label + 2·padding, height = text + 2·margin.
-            const ui::Vec2 centre = state.canvas.toView(bezierPoint(*curve, 0.5F));
-            const ui::Vec2 half{
-                .x = ((view->label_width * 0.5F) + LINK_LABEL_PADDING) * zoom,
-                .y = ((_style.text_size * 0.5F) + LINK_LABEL_MARGIN) * zoom,
-            };
-            const ui::Rect pill = ui::Rect::fromCorners(centre - half, centre + half);
-            const bool selected = state.selected_link == link.to;
-            const ui::Color border = selected ? _palette.accent : linkColor(view);
-            list().fillRect(pill, { .color = _palette.surface, .rounding = half.y });
-            list().strokeRect(pill, { .color = border }, half.y);
-            const ui::Vec2 text = pill.min + (ui::Vec2{ .x = LINK_LABEL_PADDING, .y = LINK_LABEL_MARGIN } * zoom);
+            const auto view = scene.linkView(link.to);
+            const ui::Rect pill = state.canvas.toView(*rect);
+            const float rounding = pill.size().y * 0.5F; // fully round ends
+            const ui::Color border = state.selected_link == link.to ? _palette.accent : linkColor(view);
+            list().fillRect(pill, { .color = _palette.surface, .rounding = rounding });
+            list().strokeRect(pill, { .color = border }, rounding);
+            const ui::Vec2 text = pill.min + (ui::Vec2{ .x = _style.link_label_padding, .y = _style.link_label_margin } * zoom);
             list().text(text, { .font = ui::FontRole::REGULAR, .size = _style.text_size * zoom, .color = _palette.text }, view->label);
         }
+    }
+
+    /// @brief Paints handles on both ends of the selected link, which can be dragged to another pin. They
+    /// cover the pins, so they are drawn after the nodes.
+    /// @param[in] scene  the drawn flow.
+    /// @param[in] state  canvas and selection.
+    void paintLinkHandles(const Scene & scene, const EditorState & state)
+    {
+        if (!state.selected_link.has_value())
+        {
+            return;
+        }
+        const float radius = _style.pin_radius * HANDLE_GROWTH * state.canvas.zoom();
+        for (const auto & end : { scene.pinCenter(state.selected_link.value()), selectedSource(scene, *state.selected_link) })
+        {
+            if (end.has_value())
+            {
+                const ui::Circle handle{ .center = state.canvas.toView(*end), .radius = radius };
+                list().fillCircle(handle, _palette.accent);
+                list().strokeCircle(handle, { .color = _palette.surface, .thickness = LINKED_PIN_BORDER * state.canvas.zoom() });
+            }
+        }
+    }
+
+    /// @brief The output end of a link.
+    /// @param[in] scene  the drawn flow.
+    /// @param[in] to     the input pin of the link.
+    /// @return the centre of its output pin, or std::nullopt if the link or the pin does not exist.
+    [[nodiscard]] static std::optional<ui::Vec2> selectedSource(const Scene & scene, const model::PinRef & to)
+    {
+        const auto link = std::ranges::find(scene.links, to, &model::Link::to);
+        return link == scene.links.end() ? std::nullopt : scene.pinCenter(link->from);
     }
 
     /// @brief Paints a link being dragged: in the link colour while open, in the success colour over a pin it
