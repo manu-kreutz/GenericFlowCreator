@@ -15,23 +15,28 @@ export namespace gfc::editor {
 /// Sizes of the node drawing in canvas units (at 100 % zoom).
 struct NodeStyle
 {
-    float min_width{ 200.0F };     ///< Narrowest node.
-    float max_width{ 400.0F };     ///< Widest node; longer text is clipped.
-    float header_height{ 30.0F };  ///< Height of the coloured title bar.
-    float row_height{ 20.0F };     ///< Height of a value row.
-    float pin_row_height{ 20.0F }; ///< Height of a pin row.
-    float padding{ 12.0F };        ///< Inner horizontal padding.
-    float section_gap{ 6.0F };     ///< Space between the sections of a node.
-    float label_gap{ 16.0F };      ///< Least space between a label and its value.
-    float badge_height{ 22.0F };   ///< Height of a failed-check badge.
-    float rounding{ 8.0F };        ///< Corner radius.
-    float pin_radius{ 5.5F };      ///< Radius of a pin.
-    float title_size{ 14.0F };     ///< Font size of the title.
-    float text_size{ 12.5F };      ///< Font size of rows, pins and badges.
-    float link_thickness{ 2.5F };  ///< Width of links.
-    float grid_spacing{ 24.0F };   ///< Distance between grid dots.
+    float min_width{ 200.0F };        ///< Narrowest node.
+    float max_width{ 400.0F };        ///< Widest node; longer text is clipped.
+    float header_height{ 30.0F };     ///< Height of the coloured title bar.
+    float row_height{ 20.0F };        ///< Height of a value row.
+    float pin_row_height{ 20.0F };    ///< Height of a pin row.
+    float padding{ 12.0F };           ///< Inner horizontal padding.
+    float section_gap{ 6.0F };        ///< Space between the sections of a node.
+    float label_gap{ 16.0F };         ///< Least space between a label and its value.
+    float badge_height{ 22.0F };      ///< Height of a failed-check badge.
+    float rounding{ 8.0F };           ///< Corner radius.
+    float pin_radius{ 5.5F };         ///< Radius of a pin.
+    float title_size{ 14.0F };        ///< Font size of the title.
+    float text_size{ 12.5F };         ///< Font size of rows, pins and badges.
+    float link_thickness{ 2.5F };     ///< Width of links.
+    float grid_spacing{ 24.0F };      ///< Distance between grid dots.
+    float link_label_padding{ 6.0F }; ///< Horizontal padding inside the label of a link.
+    float link_label_margin{ 3.0F };  ///< Vertical padding inside the label of a link.
 };
 // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
+
+/// Zoom below which rows, pin labels, badges and link labels are not drawn (they would be unreadable).
+inline constexpr float DETAIL_ZOOM = 0.45F;
 
 /// The overall state of a node after evaluation.
 enum class NodeStatus : std::uint8_t
@@ -361,7 +366,7 @@ struct LinkView
     model::PinRef to;              ///< The link's input pin, which identifies it.
     std::string label;             ///< Text on the wire, e.g. "H07RN-F 5G4 · 50 m"; empty for none.
     NodeStatus status{};           ///< Overall state; OK for a link without a type.
-    float label_width{};           ///< Width of the label in canvas units.
+    ui::Vec2 label_size;           ///< Size of the label's pill in canvas units: text plus padding; zero without a label.
     std::vector<RowView> rows;     ///< Computed values of a typed link.
     std::vector<BadgeView> badges; ///< Failed checks and errors of a typed link.
 
@@ -432,7 +437,7 @@ struct LinkView
         .to = link.to,
         .label = linkLabel(catalog, link, evaluation),
         .status = linkStatus(link, evaluation),
-        .label_width = 0.0F,
+        .label_size = {},
         .rows = {},
         .badges = {},
     };
@@ -515,7 +520,15 @@ public:
         const auto view_of = [&](const model::Link & link)
         {
             LinkView view = linkView(catalog, link, evaluation);
-            view.label_width = textWidth(ui::FontRole::REGULAR, _style.text_size, view.label);
+            if (!view.label.empty())
+            {
+                // The pill holds the text with padding on every side: text + 2·padding by text size + 2·margin.
+                const float text = textWidth(ui::FontRole::REGULAR, _style.text_size, view.label);
+                view.label_size = {
+                    .x = text + (2.0F * _style.link_label_padding),
+                    .y = _style.text_size + (2.0F * _style.link_label_margin),
+                };
+            }
             return view;
         };
         return flow.links | std::views::transform(view_of) | std::ranges::to<std::vector>();

@@ -140,6 +140,7 @@ class TwoNodes : public ::testing::Test
 protected:
     std::vector<NodeView> views{ view("a"), view("b") };
     std::vector<gfc::model::Link> links{ link("a", "b") };
+    std::vector<gfc::editor::LinkView> link_views;
     EditorState state{
         .canvas = {},
         .positions = { { "a", { .x = 0.0F, .y = 0.0F } }, { "b", { .x = 200.0F, .y = 0.0F } } },
@@ -152,7 +153,7 @@ protected:
     /// @return the scene.
     [[nodiscard]] Scene scene() const
     {
-        return { .views = views, .positions = std::ranges::ref_view{ state.positions }, .links = links, .link_views = {} };
+        return { .views = views, .positions = std::ranges::ref_view{ state.positions }, .links = links, .link_views = link_views };
     }
 
     /// @brief Runs one frame of interaction.
@@ -862,18 +863,106 @@ TEST_F(TwoNodes, SelectingNodesOrClickingTheBackgroundDeselectsTheLink)
     EXPECT_EQ(state.selected_link, std::nullopt);
 }
 
+/// @brief A link view with a label of 40 × 18 canvas units.
+/// @param[in] to  the input pin of the link.
+/// @return the view.
+[[nodiscard]] gfc::editor::LinkView labelled(const gfc::model::PinRef & to)
+{
+    return {
+        .to = to,
+        .label = "cable",
+        .status = gfc::editor::NodeStatus::OK,
+        .label_size = { .x = 40.0F, .y = 18.0F },
+        .rows = {},
+        .badges = {},
+    };
+}
+
+TEST_F(TwoNodes, AClickOnALinkLabelSelectsTheLink)
+{
+    const gfc::model::PinRef b_in{ .node = "b", .pin = "in", .index = 0 };
+    const Vec2 on_label{ .x = 165.0F, .y = 40.0F }; // inside the label around (150, 25), 15 below the curve
+
+    EXPECT_EQ(frame(at(on_label)).hovered_link, std::nullopt);
+
+    link_views = { labelled(b_in) };
+    link_views.front().label_size = { .x = 40.0F, .y = 40.0F };
+    EXPECT_EQ(scene().labelRect(links.front()), Rect::fromCorners({ .x = 130.0F, .y = 5.0F }, { .x = 170.0F, .y = 45.0F }));
+    EXPECT_EQ(frame(at(on_label)).hovered_link, 0U);
+    frame(press(on_label));
+    frame(at(on_label));
+    EXPECT_EQ(state.selected_link, b_in);
+
+    state.canvas.zoomAt({}, 0.4F); // labels are not drawn, so they are not hit (the curve's tolerance is 12.5)
+    EXPECT_EQ(frame(at(state.canvas.toView(on_label))).hovered_link, std::nullopt);
+}
+
+TEST_F(TwoNodes, ADoubleClickOnALinkActivatesIt)
+{
+    PointerInput double_click = press({ .x = 150.0F, .y = 25.0F });
+    double_click.double_clicked = true;
+
+    const InteractionResult result = frame(double_click);
+
+    EXPECT_EQ(result.activated_link, (gfc::model::PinRef{ .node = "b", .pin = "in", .index = 0 }));
+    EXPECT_EQ(state.selected_link, result.activated_link);
+    EXPECT_TRUE(result.selection_changed);
+
+    frame(at({ .x = 150.0F, .y = 25.0F }));               // release without panning
+    double_click.position = { .x = 150.0F, .y = 120.0F }; // the background
+    EXPECT_EQ(frame(double_click).activated_link, std::nullopt);
+}
+
+TEST_F(TwoNodes, DraggingAnEndOfTheSelectedLinkMovesIt)
+{
+    views.push_back(view("c"));
+    state.positions.insert_or_assign("c", Vec2{ .x = 200.0F, .y = 100.0F });
+    const gfc::model::PinRef a_out{ .node = "a", .pin = "out", .index = 0 };
+    const gfc::model::PinRef b_in{ .node = "b", .pin = "in", .index = 0 };
+    const gfc::model::PinRef c_in{ .node = "c", .pin = "in", .index = 0 };
+    state.selected_link = b_in;
+
+    frame(press({ .x = 200.0F, .y = 25.0F })); // the input end
+    frame(hold({ .x = 200.0F, .y = 125.0F }));
+    const auto dragged = interaction.draggedLink();
+    ASSERT_TRUE(dragged.has_value());
+    EXPECT_EQ(dragged->from, a_out); // the end that stays
+    EXPECT_EQ(dragged->target, c_in);
+    EXPECT_EQ(dragged->rewiring, links.front());
+    const InteractionResult released = frame(at({ .x = 200.0F, .y = 125.0F }));
+
+    ASSERT_TRUE(released.rewire_request.has_value());
+    EXPECT_EQ(released.rewire_request->to, b_in);
+    EXPECT_EQ(released.rewire_request->link.from, a_out);
+    EXPECT_EQ(released.rewire_request->link.to, c_in);
+    EXPECT_EQ(released.link_request, std::nullopt);
+
+    // The output end; dropped back where it was, nothing changes.
+    frame(press({ .x = 100.0F, .y = 25.0F }));
+    EXPECT_EQ(interaction.draggedLink()->from, b_in);
+    EXPECT_EQ(frame(at({ .x = 100.0F, .y = 25.0F })).rewire_request, std::nullopt);
+    EXPECT_EQ(gfc::editor::rewiredLink(links.front(), { .fixed = b_in, .target = a_out }), links.front());
+}
+
+TEST_F(TwoNodes, DraggingFromAPinOfALinkThatIsNotSelectedStartsANewLink)
+{
+    frame(press({ .x = 200.0F, .y = 25.0F }));
+
+    const auto dragged = interaction.draggedLink();
+    ASSERT_TRUE(dragged.has_value());
+    EXPECT_EQ(dragged->rewiring, std::nullopt);
+    frame(at({ .x = 200.0F, .y = 25.0F }));
+}
+
 TEST_F(TwoNodes, FindsTheViewOfALink)
 {
     const gfc::model::PinRef b_in{ .node = "b", .pin = "in", .index = 0 };
-    const std::vector<gfc::editor::LinkView> link_views{
-        { .to = b_in, .label = "cable", .status = gfc::editor::NodeStatus::WARNING, .label_width = 30.0F, .rows = {}, .badges = {} },
-    };
-    Scene with_labels = scene();
-    with_labels.link_views = link_views;
-
-    ASSERT_TRUE(with_labels.linkView(b_in).has_value());
-    EXPECT_EQ(with_labels.linkView(b_in)->label, "cable");
     EXPECT_FALSE(scene().linkView(b_in).has_value());
+
+    link_views = { labelled(b_in) };
+
+    ASSERT_TRUE(scene().linkView(b_in).has_value());
+    EXPECT_EQ(scene().linkView(b_in)->label, "cable");
 }
 
 TEST_F(TwoNodes, OrientsLinksFromTheOutputAndFindsPins)
@@ -1148,7 +1237,7 @@ TEST(Document, ShowsTheLabelCaptionAndStateOfEveryLink)
     const gfc::editor::LinkView food = linkViewOf(document, foodFeed());
     EXPECT_EQ(food.label, "Food court feed · 75 m");
     EXPECT_EQ(food.status, gfc::editor::NodeStatus::WARNING);
-    EXPECT_GT(food.label_width, 0.0F);
+    EXPECT_GT(food.label_size.x, 0.0F);
     EXPECT_TRUE(document.linkResult(foodFeed()).has_value());
     EXPECT_FALSE(food.rows.empty());
     ASSERT_EQ(food.badges.size(), 1U);
@@ -1834,6 +1923,54 @@ TEST_F(OpenSession, SelectsFocusesAndDeletesALink)
 
     session().focusLink(food_feed); // removed: ignored
     EXPECT_FALSE(session().document().state().hasSelection());
+}
+
+TEST_F(OpenSession, MovesTheEndOfTheSelectedCableToAnotherOutlet)
+{
+    run(gfc::editor::command_id::RESET_ZOOM);
+    const gfc::model::PinRef free_outlet{ .node = "main", .pin = "outlets", .index = 2 };
+    session().selectLink(foodFeed());
+    frame(at({ .x = -1.0F, .y = -1.0F }));
+
+    frame(press(pinOf(foodFeed())));
+    frame(hold(pinOf(free_outlet)));
+    ASSERT_TRUE(session().overlay().dragged_link.has_value());
+    EXPECT_EQ(session().overlay().dragged_link->verdict, gfc::editor::LinkVerdict::FITS);
+    EXPECT_EQ(session().overlay().rewired_link, foodFeed());
+    EXPECT_FALSE(session().paint(gfc::ui::DARK_PALETTE).commands().empty());
+    frame(at(pinOf(free_outlet)));
+
+    EXPECT_FALSE(session().document().flow().findLink(foodFeed()).has_value());
+    const auto moved = session().document().flow().findLink(free_outlet);
+    ASSERT_TRUE(moved.has_value());
+    EXPECT_EQ(moved->type, "cable.h07rn_f.5g4");
+    EXPECT_EQ(moved->label, "Food court feed");
+    EXPECT_EQ(moved->parameters.at("length").text, "75 m");
+    EXPECT_EQ(session().document().state().selected_link, free_outlet);
+    EXPECT_EQ(session().overlay().rewired_link, std::nullopt);
+
+    run(gfc::editor::command_id::UNDO);
+    EXPECT_TRUE(session().document().flow().findLink(foodFeed()).has_value());
+}
+
+TEST_F(OpenSession, TellsWhyAnEndOfTheSelectedCableCannotMoveThere)
+{
+    run(gfc::editor::command_id::RESET_ZOOM);
+    const gfc::model::PinRef stage_outlet{ .node = "stage", .pin = "outlets", .index = 2 };
+    session().selectLink(foodFeed());
+    frame(at({ .x = -1.0F, .y = -1.0F }));
+    const gfc::model::Flow before = session().document().flow();
+
+    frame(press(pinOf(foodFeed())));
+    frame(hold(pinOf(stage_outlet)));
+    ASSERT_TRUE(session().overlay().dragged_link.has_value());
+    EXPECT_EQ(session().overlay().dragged_link->verdict, gfc::editor::LinkVerdict::REFUSED);
+    ASSERT_TRUE(session().linkHint().has_value());
+    frame(at(pinOf(stage_outlet)));
+
+    EXPECT_EQ(session().document().flow(), before);
+    ASSERT_TRUE(session().notice().has_value());
+    EXPECT_EQ(session().notice()->severity, gfc::core::Severity::WARNING);
 }
 
 TEST_F(OpenSession, PaintsTheLabelOfACableOnItsWire)

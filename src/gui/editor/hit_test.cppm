@@ -175,6 +175,22 @@ struct Scene
         }
         return linkCurve(*from, *to);
     }
+
+    /// @brief The pill of a link's label, centred on the middle B(½) of its curve.
+    /// @param[in] link  the link.
+    /// @return the rectangle in canvas coordinates, or std::nullopt if the link has no label or no curve.
+    [[nodiscard]] std::optional<ui::Rect> labelRect(const model::Link & link) const
+    {
+        const auto view = linkView(link.to);
+        const auto points = curve(link);
+        if (!view.has_value() || view->label.empty() || !points.has_value())
+        {
+            return std::nullopt;
+        }
+        const ui::Vec2 centre = bezierPoint(*points, 0.5F);
+        const ui::Vec2 half = view->label_size * 0.5F;
+        return ui::Rect::fromCorners(centre - half, centre + half);
+    }
 };
 
 /// @brief Computes the drawing order: selected nodes last, so they are on top.
@@ -263,6 +279,24 @@ struct Scene
         }
     }
     return best;
+}
+
+/// @brief Finds the topmost link label under a point (labels are drawn in link order, so the last one is
+/// on top).
+/// @param[in] scene  the drawn flow.
+/// @param[in] point  the canvas point.
+/// @return the index of the link, or std::nullopt.
+[[nodiscard]] std::optional<std::size_t> linkLabelAt(const Scene & scene, ui::Vec2 point)
+{
+    for (const auto & [index, link] : std::views::enumerate(scene.links) | std::views::reverse)
+    {
+        const auto rect = scene.labelRect(link);
+        if (rect.has_value() && rect->contains(point))
+        {
+            return static_cast<std::size_t>(index);
+        }
+    }
+    return std::nullopt;
 }
 
 /// @brief Finds all nodes that overlap a rectangle.

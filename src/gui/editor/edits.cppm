@@ -82,6 +82,22 @@ struct ConnectPins
     }
 };
 
+/// Moves the ends of a link; its type, label and parameters move with it.
+struct RewireLink
+{
+    model::PinRef to; ///< The input pin of the link before the move, which identifies it.
+    model::Link link; ///< The link with its new ends.
+
+    /// @brief Replaces the link if its new ends fit.
+    /// @param[in] catalog  the loaded libraries.
+    /// @param[in] flow     the flow to edit.
+    /// @return the edited flow, or why the link cannot end there.
+    [[nodiscard]] model::EditResult apply(const model::Catalog & catalog, model::Flow flow) const
+    {
+        return model::reconnect(catalog, std::move(flow), to, link);
+    }
+};
+
 /// Removes the link into an input pin.
 struct DisconnectPin
 {
@@ -146,7 +162,7 @@ struct SetLinkParameter
 };
 
 static_assert(FlowEdit<PlaceNode> && FlowEdit<RemoveNodes> && FlowEdit<ConnectPins> && FlowEdit<DisconnectPin> && FlowEdit<SetParameter>);
-static_assert(FlowEdit<SetLinkType> && FlowEdit<SetLinkParameter>);
+static_assert(FlowEdit<SetLinkType> && FlowEdit<SetLinkParameter> && FlowEdit<RewireLink>);
 
 /// @brief Finds an id for a new node of a type: the last part of the type id and the first free number,
 /// e.g. "three_phase_2" for the type "consumer.three_phase" when "three_phase_1" is taken.
