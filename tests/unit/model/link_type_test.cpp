@@ -313,4 +313,30 @@ TEST(LinkTypes, TravelWithConnectedLinks)
     EXPECT_EQ(gfc::model::connect(loaded, edited, wrong).error(), "link type 'wire' carries dc, the pins carry ac3");
 }
 
+TEST(LinkTypes, MoveWithTheirEnds)
+{
+    const Catalog loaded = catalog();
+    Flow edited = gfc::model::disconnect(flow(loaded), pin("h.in[1]")).value();
+    Link moved = *edited.findLink(pin("h.in[0]"));
+    moved.to = pin("h.in[1]");
+
+    edited = gfc::model::reconnect(loaded, edited, pin("h.in[0]"), moved).value();
+
+    EXPECT_FALSE(edited.findLink(pin("h.in[0]")).has_value());
+    const Link & first = edited.links.front(); // keeps its place
+    EXPECT_EQ(first.to, pin("h.in[1]"));
+    EXPECT_EQ(first.type, "cable.c16");
+    EXPECT_EQ(first.label, "Feed A");
+    EXPECT_EQ(first.parameters.at("length").text, "25 m");
+
+    // The same rules as for a new link; a refused move leaves the flow as it was.
+    Link into_itself = first;
+    into_itself.from = pin("h.out");
+    EXPECT_EQ(gfc::model::reconnect(loaded, edited, pin("h.in[1]"), into_itself).error(), "linking 'h' to 'h' would create a cycle");
+    Link taken = first;
+    taken.to = pin("h.in[2]");
+    EXPECT_TRUE(gfc::model::reconnect(loaded, edited, pin("h.in[1]"), taken).error().contains("already"));
+    EXPECT_EQ(gfc::model::reconnect(loaded, edited, pin("h.dc_in"), first).error(), "no link ends at 'h.dc_in[0]'");
+}
+
 } // namespace

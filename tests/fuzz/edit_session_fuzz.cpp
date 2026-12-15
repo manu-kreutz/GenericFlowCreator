@@ -36,6 +36,7 @@ enum class Edit : std::uint8_t
     DISCONNECT,
     SET_LINK_TYPE,
     SET_LINK_PARAMETER,
+    RECONNECT,
     COUNT, ///< Number of edits (not an edit).
 };
 
@@ -283,6 +284,22 @@ private:
             const gfc::model::PinRef to = readLinkEnd(reader, catalog, flow);
             std::string name = reader.name(linkParameterNames(catalog, flow, to));
             return gfc::model::setLinkParameter(catalog, flow, to, { .name = std::move(name), .text = reader.text() });
+        }
+    case Edit::RECONNECT:
+        {
+            const gfc::model::PinRef to = readLinkEnd(reader, catalog, flow);
+            const auto existing = flow.findLink(to);
+            gfc::model::Link moved =
+                existing.has_value() ? *existing : gfc::model::Link{ .from = {}, .to = to, .type = {}, .label = {}, .parameters = {} };
+            if (reader.byte() % 2 == 0)
+            {
+                moved.from = readPin(reader, catalog, flow);
+            }
+            else
+            {
+                moved.to = readPin(reader, catalog, flow);
+            }
+            return gfc::model::reconnect(catalog, flow, to, std::move(moved));
         }
     case Edit::COUNT:
         break;
