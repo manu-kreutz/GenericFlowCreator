@@ -506,6 +506,32 @@ struct LinkedPins
     return flow;
 }
 
+/// @brief Moves the ends of a link, e.g. a cable to another outlet: the link into @p to is replaced by
+/// @p link with the same rules as connect, and keeps its place among the links. The new link usually
+/// keeps the type, label and parameters of the old one.
+/// @param[in] catalog  the loaded libraries.
+/// @param[in] flow     the flow to edit.
+/// @param[in] to       the input pin of the link to move.
+/// @param[in] link     the link with its new ends.
+/// @return the new flow, or why the link cannot end there (the flow is then unchanged).
+[[nodiscard]] EditResult reconnect(const Catalog & catalog, Flow flow, const PinRef & to, Link link)
+{
+    const auto old = std::ranges::find(flow.links, to, &Link::to);
+    if (old == flow.links.end())
+    {
+        return std::unexpected{ std::format("no link ends at '{}.{}[{}]'", to.node, to.pin, to.index) };
+    }
+    const auto position = old - flow.links.begin();
+    flow.links.erase(old);
+    EditResult connected = connect(catalog, std::move(flow), std::move(link));
+    if (connected.has_value())
+    {
+        // connect appends the link; rotating it back keeps the order of the links in the file.
+        std::ranges::rotate(connected->links.begin() + position, connected->links.end() - 1, connected->links.end());
+    }
+    return connected;
+}
+
 /// @brief Finds the link into an input pin for editing.
 /// @param[in] flow  the flow.
 /// @param[in] to    the input pin.
