@@ -148,6 +148,7 @@ flowchart TB
 | GUI-005 | Flows SHALL be loadable from and savable to JSON. |
 | GUI-006 | All user input paths (file dialogs, text fields, drag & drop, imported JSON) SHALL be validated and must never crash the application. |
 | GUI-007 | Windowing SHALL use **GLFW** and rendering SHALL use **Vulkan** (macOS via MoltenVK). SFML SHALL NOT be used. |
+| GUI-009 | The GUI SHALL NOT redraw while nothing changes. It SHALL draw a frame on input (plus the few frames the UI toolkit needs to settle), continuously while an interaction runs (a held mouse button or key), and when a timer or a layer asks for one (tooltips, text cursor blink, `AppContext::requestRedraw`); otherwise the main loop SHALL sleep, so that an editor at rest uses close to no CPU or GPU, also with a software renderer. |
 
 ---
 
