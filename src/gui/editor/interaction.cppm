@@ -108,6 +108,9 @@ public:
     static constexpr float PIN_HIT_RADIUS = 8.0F;     ///< Pin hit radius in canvas units.
     static constexpr float LINK_HIT_TOLERANCE = 5.0F; ///< Link hit distance in view pixels.
     static constexpr float KEY_PAN_SPEED = 800.0F;    ///< Arrow key panning in view pixels per second.
+    /// Longest time one frame pans for, in seconds. The GUI draws no frames while nothing changes (GUI-009),
+    /// so the first frame after a pause reports the whole pause, which must not make the view jump.
+    static constexpr float MAX_KEY_PAN_STEP = 0.1F;
 
     /// @brief Processes the input of one frame.
     /// @param[in]     input  the pointer state.
@@ -367,7 +370,9 @@ private:
         /// @param[in,out] state  the editor state.
         void panWithArrows(EditorState & state)
         {
-            const ui::Vec2 delta = input().arrows * (-KEY_PAN_SPEED * input().delta_time);
+            const float time = input().delta_time;
+            const float step = std::isfinite(time) ? std::min(time, MAX_KEY_PAN_STEP) : time; // a broken clock stays broken
+            const ui::Vec2 delta = input().arrows * (-KEY_PAN_SPEED * step);
             if (ui::isFinite(delta) && ui::lengthSquared(delta) > 0.0F)
             {
                 state.canvas.pan(delta);

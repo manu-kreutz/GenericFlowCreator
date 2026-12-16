@@ -637,17 +637,29 @@ TEST_F(TwoNodes, TheArrowKeysPanTowardsTheArrow)
     PointerInput right_and_up = at({ .x = 10.0F, .y = 10.0F });
     right_and_up.hovered = false; // the keys pan wherever the pointer is
     right_and_up.arrows = { .x = 1.0F, .y = -1.0F };
-    right_and_up.delta_time = 0.5F;
+    right_and_up.delta_time = 0.05F;
 
     frame(right_and_up);
 
     // The view moves right and up, so the canvas moves left and down by speed · time in view pixels.
-    constexpr float DISTANCE = Interaction::KEY_PAN_SPEED * 0.5F;
+    constexpr float DISTANCE = Interaction::KEY_PAN_SPEED * 0.05F;
     EXPECT_EQ(state.canvas.offset(), (Vec2{ .x = -DISTANCE, .y = DISTANCE }));
 
     right_and_up.delta_time = std::numeric_limits<float>::infinity(); // a broken clock does not pan
     frame(right_and_up);
     EXPECT_EQ(state.canvas.offset(), (Vec2{ .x = -DISTANCE, .y = DISTANCE }));
+}
+
+TEST_F(TwoNodes, TheArrowKeysPanAtMostOneStepAfterAPause)
+{
+    PointerInput right = at({ .x = 10.0F, .y = 10.0F });
+    right.arrows = { .x = 1.0F, .y = 0.0F };
+    right.delta_time = 5.0F; // the first frame after five seconds without frames (GUI-009)
+
+    frame(right);
+
+    constexpr float DISTANCE = Interaction::KEY_PAN_SPEED * Interaction::MAX_KEY_PAN_STEP;
+    EXPECT_EQ(state.canvas.offset(), (Vec2{ .x = -DISTANCE, .y = 0.0F }));
 }
 
 TEST_F(TwoNodes, TheArrowKeysWaitForAGestureToEnd)
