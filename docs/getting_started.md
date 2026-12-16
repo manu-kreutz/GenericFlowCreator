@@ -30,6 +30,25 @@ The node editor opens the given files and folders; more can be opened with File 
 the window. Its settings and panel layout are kept in `~/.config/GenericFlowCreator/` (see
 `src/gui/README.md`). The `gcc-coverage` and `gcc-fuzz` builds contain no GUI executable.
 
+## GPU
+
+The container gets the host's GPU (`--device=/dev/dri` in `.devcontainer/devcontainer.json`), so Vulkan
+renders on the GPU with Mesa's Intel or AMD driver. `.devcontainer/post_start.sh` makes the render
+nodes usable for the container user on every start. Check which device Vulkan uses:
+
+```bash
+vulkaninfo --summary | grep -E 'deviceType|deviceName'
+```
+
+`PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU` or `DISCRETE_GPU` is the host's GPU. If only
+`PHYSICAL_DEVICE_TYPE_CPU` (`llvmpipe`) is listed, Vulkan renders in software on every core. The
+editor works, but it is slow and keeps the CPU busy.
+
+- **NVIDIA GPUs** need the proprietary driver in the container. Install the NVIDIA Container Toolkit on
+  the host and replace `--device=/dev/dri` with `--gpus=all` in `runArgs`.
+- **A host without `/dev/dri`** (e.g. a virtual machine without a GPU) cannot start the container with
+  `--device=/dev/dri`. Remove that line there; Vulkan then uses `llvmpipe`.
+
 ## Further targets
 
 ```bash
