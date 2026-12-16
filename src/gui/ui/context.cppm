@@ -2,11 +2,12 @@ module;
 
 #include "gfc/contracts.hpp"
 
-// The services of the running application that layers use: the window, the theme, closing, and the
-// frame rate. A concrete value type, so layers can be tested with a context on a fake window.
+// The services of the running application that layers use: the window, the theme, closing, redrawing
+// and the frame rate. A concrete value type, so layers can be tested with a context on a fake window.
 export module gfc.ui:context;
 
 import std;
+import :frames;
 import :theme;
 import :window;
 
@@ -63,6 +64,27 @@ public:
     void requestClose() noexcept
     {
         _close_requested = true;
+    }
+
+    /// @brief Asks for another frame although no input arrives, e.g. while something moves on its own or
+    /// when a result is ready (GUI-009). Asking in every frame draws continuously.
+    void requestRedraw() noexcept
+    {
+        _frames.requestFrame();
+    }
+
+    /// @brief Asks for a frame after a delay, e.g. when a timed message ends; the earliest request wins.
+    /// @param[in] delay  the time from the end of the current frame.
+    void requestRedrawIn(FrameClock::duration delay) noexcept
+    {
+        _frames.requestFrameIn(delay);
+    }
+
+    /// @brief When the next frame is drawn (used by the main loop).
+    /// @return the frame scheduler.
+    [[nodiscard]] FrameScheduler & frames() noexcept
+    {
+        return _frames;
     }
 
     /// @brief Tells whether a layer or the window requested to close.
@@ -132,6 +154,7 @@ private:
     ThemeKind _theme;                        ///< The active theme.
     std::optional<ThemeKind> _pending_theme; ///< Theme to activate after the frame.
     FrameTimer _timer;                       ///< Frame rate measurement.
+    FrameScheduler _frames;                  ///< When the next frame is drawn.
     bool _close_requested{};                 ///< True once closing was requested.
 };
 

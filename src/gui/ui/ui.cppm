@@ -11,6 +11,7 @@ export import :command;
 export import :context;
 export import :draw;
 export import :event;
+export import :frames;
 export import :geometry;
 export import :layer;
 export import :layer_stack;

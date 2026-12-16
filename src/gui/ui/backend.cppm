@@ -7,6 +7,7 @@ export module gfc.ui:backend;
 import std;
 import :color;
 import :event;
+import :frames;
 import :geometry;
 import :theme;
 import :window;
@@ -15,9 +16,10 @@ export namespace gfc::ui {
 
 /// A window system: creates the window, reports its events and its framebuffer size (e.g. GLFW, SDL).
 template<typename P>
-concept PlatformBackend = requires(P & platform, const P & const_platform) {
+concept PlatformBackend = requires(P & platform, const P & const_platform, FrameWait wait) {
     { platform.pollEvents() } -> std::same_as<std::vector<Event>>;
-    { platform.waitEvents() } -> std::same_as<void>;
+    { platform.waitEvents(wait) } -> std::same_as<void>;
+    { platform.takeInput() } -> std::same_as<bool>;
     { const_platform.framebufferSize() } -> std::same_as<Extent>;
     { const_platform.contentScale() } -> std::same_as<float>;
     { platform.controls() } -> WindowReference;
@@ -32,9 +34,16 @@ concept RenderBackend = requires(R & renderer, Color clear, Extent size) {
 };
 
 /// The complete backend the application runs on: platform, renderer and UI toolkit wired together.
+/// Between frames the main loop sleeps in `waitEvents` for as long as gfc::ui::FrameScheduler says
+/// (GUI-009); `takeInput` tells whether input arrived since the last call, and `nextFrameIn` when the
+/// UI toolkit itself needs the next frame (zero: at once, e.g. while a button is held; a delay, e.g. for
+/// a tooltip or the text cursor; std::nullopt: not without input).
 template<typename B>
-concept Backend = requires(B & backend, const B & const_backend, Color clear, ThemeKind theme) {
+concept Backend = requires(B & backend, const B & const_backend, Color clear, ThemeKind theme, FrameWait wait) {
     { backend.pollEvents() } -> std::same_as<std::vector<Event>>;
+    { backend.waitEvents(wait) } -> std::same_as<void>;
+    { backend.takeInput() } -> std::same_as<bool>;
+    { const_backend.nextFrameIn() } -> std::same_as<FrameWait>;
     { backend.beginFrame() } -> std::same_as<bool>;
     { backend.endFrame(clear) } -> std::same_as<void>;
     { backend.applyTheme(theme) } -> std::same_as<void>;

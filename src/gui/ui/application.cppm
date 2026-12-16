@@ -10,6 +10,7 @@ import gfc.core;
 import :backend;
 import :context;
 import :event;
+import :frames;
 import :layer;
 import :layer_stack;
 import :theme;
@@ -100,7 +101,7 @@ public:
     }
 
     /// @brief Runs one frame: events, update, user interface, render, then the window requests and a
-    /// pending theme switch of the layers.
+    /// pending theme switch of the layers. Finally it schedules the next frame (GUI-009).
     /// @tparam B  the backend type.
     /// @param[in,out] backend  the backend.
     /// @return false once the application should end.
@@ -109,15 +110,25 @@ public:
     {
         _context.window().observe(stateOf(backend.controls()));
         dispatchEvents(backend);
+        if (backend.takeInput())
+        {
+            _context.frames().inputArrived();
+        }
         const Timestep step = advanceClock(backend);
         updateLayers(step);
         drawFrame(backend);
+        if (const FrameWait toolkit = backend.nextFrameIn(); toolkit.has_value())
+        {
+            _context.requestRedrawIn(*toolkit);
+        }
         applyWindowRequests(backend);
         applyThemeChange(backend);
+        _context.frames().frameDrawn(_last_frame.value_or(FrameClock::time_point{}));
         return !_context.closeRequested();
     }
 
-    /// @brief Runs frames until a layer or the window requests to close.
+    /// @brief Runs frames until a layer or the window requests to close. Between frames it sleeps until
+    /// input arrives or a frame is due, so a window at rest uses no CPU or GPU (GUI-009).
     /// @tparam B  the backend type.
     /// @param[in,out] backend  the backend.
     template<Backend B>
@@ -126,6 +137,7 @@ public:
         log::info("main loop started with {} layer(s)", _layers.size());
         while (frame(backend))
         {
+            backend.waitEvents(_context.frames().wait(backend.clock()));
         }
         log::info("main loop ended");
     }
@@ -224,6 +236,7 @@ private:
         if (const std::optional<ThemeKind> theme = _context.takeThemeChange())
         {
             backend.applyTheme(*theme);
+            _context.requestRedraw(); // the frame just drawn still shows the old theme
         }
     }
 

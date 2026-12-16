@@ -6,6 +6,7 @@ module;
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_vulkan.h>
+#include <imgui_internal.h> // the text cursor's blink timer (GUI-009)
 #include <vulkan/vulkan.h>
 
 /// The Dear ImGui backend (GUI-001): the ImGui context with GFC's fonts and theme, the replay of gfc.ui
@@ -405,6 +406,47 @@ void applyStyle(const Palette & palette, float scale)
     ImGui::GetStyle() = style;
 }
 
+/// @brief The time until Dear ImGui's text cursor next appears or disappears. ImGui shows it while
+/// fmod(timer, 1.2 s) <= 0.8 s, and always while the timer is not positive (it starts at −0.3 s after input).
+/// @param[in] timer  the blink timer of the active text field, in seconds.
+/// @return the seconds until the cursor changes, at least 0.
+[[nodiscard]] float cursorBlinkChangeIn(float timer) noexcept
+{
+    constexpr float VISIBLE = 0.8F; // visible part of a blink period
+    constexpr float PERIOD = 1.2F;  // one blink: visible, then hidden
+    if (timer < VISIBLE)
+    {
+        return VISIBLE - timer; // still in the first visible part, or in the pause after input
+    }
+    const float phase = std::fmod(timer, PERIOD);
+    return phase <= VISIBLE ? VISIBLE - phase : PERIOD - phase;
+}
+
+/// @brief Tells whether a key or mouse button is held that keeps an interaction running: a drag, a pan,
+/// a box selection or held arrow keys. Modifier keys alone do not count.
+/// @return true if such a button or key is down.
+[[nodiscard]] bool interactionHeld()
+{
+    if (ImGui::IsAnyMouseDown())
+    {
+        return true;
+    }
+    const auto is_modifier = [](ImGuiKey key)
+    {
+        return (key >= ImGuiKey_LeftCtrl && key <= ImGuiKey_RightSuper)
+               || (key >= ImGuiKey_ReservedForModCtrl && key <= ImGuiKey_ReservedForModSuper);
+    };
+    for (int index = ImGuiKey_NamedKey_BEGIN; index < ImGuiKey_NamedKey_END; ++index)
+    {
+        const auto key = static_cast<ImGuiKey>(index);
+        if (!is_modifier(key) && ImGui::IsKeyDown(key))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// Interface font size in pixels at 100 % display scale: the size the theme's spacing is designed for.
 inline constexpr float DEFAULT_FONT_SIZE = 15.0F;
 
@@ -461,13 +503,65 @@ public:
         return events;
     }
 
+    /// @brief Sleeps until input arrives or the wait ends (GUI-009).
+    /// @param[in] wait  zero: return at once; a duration: wait at most that long; std::nullopt: wait for input.
+    static void waitEvents(FrameWait wait)
+    {
+        glfw::Platform::waitEvents(wait);
+    }
+
+    /// @brief Tells once whether input arrived since the last call, and remembers when for the hover delays.
+    /// @return true if the window system reported input.
+    [[nodiscard]] bool takeInput()
+    {
+        const bool input = _platform.takeInput();
+        if (input)
+        {
+            _last_input = clock();
+        }
+        return input;
+    }
+
+    /// @brief When Dear ImGui itself needs the next frame: at once while a button or key is held; else
+    /// once the hover delays after the last input have passed (tooltips), or when the text cursor blinks.
+    /// @return zero, a delay, or std::nullopt if ImGui needs no frame without input.
+    [[nodiscard]] FrameWait nextFrameIn() const
+    {
+        if (interactionHeld())
+        {
+            return FrameClock::duration::zero();
+        }
+        // One frame late enough for every hover delay, plus a little, so the frame lands after it.
+        constexpr std::chrono::milliseconds MARGIN{ 20 };
+        const auto to_duration = [](float seconds)
+        {
+            return std::chrono::duration_cast<FrameClock::duration>(std::chrono::duration<float>{ seconds });
+        };
+        FrameWait wait;
+        const ImGuiStyle & style = ImGui::GetStyle();
+        const FrameClock::duration hover_delay =
+            to_duration(std::max({ style.HoverDelayNormal, style.HoverDelayShort, style.HoverStationaryDelay })) + MARGIN;
+        if (const FrameClock::duration since_input = clock() - _last_input; since_input < hover_delay)
+        {
+            wait = hover_delay - since_input;
+        }
+        const ImGuiContext & context = *ImGui::GetCurrentContext();
+        const ImGuiInputTextState & text = context.InputTextState;
+        if (ImGui::GetIO().ConfigInputTextCursorBlink && text.ID != 0 && text.ID == context.ActiveId)
+        {
+            const FrameClock::duration blink = to_duration(cursorBlinkChangeIn(text.CursorAnim)) + MARGIN;
+            wait = wait.has_value() ? std::min(*wait, blink) : blink;
+        }
+        return wait;
+    }
+
     /// @brief Starts an ImGui frame.
     /// @return false if the window is minimised (then nothing is drawn and the call waits for events).
     [[nodiscard]] bool beginFrame()
     {
         if (_platform.framebufferSize().empty())
         {
-            glfw::Platform::waitEvents();
+            glfw::Platform::waitEvents(std::nullopt);
             return false;
         }
         ImGuiIO & io = ImGui::GetIO();
@@ -691,6 +785,7 @@ private:
     GlfwBinding _glfw;                                              ///< ImGui ↔ GLFW.
     VulkanBinding _vulkan;                                          ///< ImGui ↔ Vulkan.
     ThemeKind _theme{ ThemeKind::DARK };                            ///< The active theme.
+    FrameClock::time_point _last_input{ clock() };                  ///< When input last arrived (hover delays).
 };
 
 static_assert(Backend<GlfwVulkanBackend>);
