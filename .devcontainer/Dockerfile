@@ -20,7 +20,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # --- Base tools, debugger, Python tooling, GLFW/Vulkan development packages (GUI-007) ---
-# Vulkan: loader, headers, validation layers, shader compiler, lavapipe software driver.
+# Vulkan: loader, headers, validation layers, shader compiler, Mesa drivers: the hardware drivers for
+#         Intel and AMD GPUs (passed in with --device=/dev/dri) and the software driver lavapipe.
 # GLFW:   X11 + Wayland development headers.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \

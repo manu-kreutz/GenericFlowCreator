@@ -18,6 +18,7 @@
 		"--name=vscode_${localEnv:USER}_gfc_devcontainer",
 		"--network=host",
 		"--ipc=host",
+		"--device=/dev/dri",
 		"--cap-add=SYS_PTRACE",
 		"--security-opt=seccomp=unconfined",
 		"--ulimit=core=0"
@@ -66,5 +67,6 @@
 			}
 		}
 	},
-	"postCreateCommand": "sudo chown flow:flow /home/flow/.cache/cpm && pre-commit install --install-hooks"
+	"postCreateCommand": "sudo chown flow:flow /home/flow/.cache/cpm && pre-commit install --install-hooks",
+	"postStartCommand": ".devcontainer/post_start.sh"
 }
