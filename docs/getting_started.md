@@ -32,22 +32,17 @@ the window. Its settings and panel layout are kept in `~/.config/GenericFlowCrea
 
 ## GPU
 
-The container gets the host's GPU (`--device=/dev/dri` in `.devcontainer/devcontainer.json`), so Vulkan
-renders on the GPU with Mesa's Intel or AMD driver. `.devcontainer/post_start.sh` makes the render
-nodes usable for the container user on every start. Check which device Vulkan uses:
+The container starts on every host. Vulkan renders on the host's GPU if Mesa has a driver for it
+(Intel, AMD, NVIDIA with the open driver), and otherwise in software (`llvmpipe`) on the CPU, which is
+much slower. `.devcontainer/setup_gpu.sh` adds the host's GPUs on every start; the comment in
+`.devcontainer/devcontainer.json` explains why. Check which device Vulkan uses:
 
 ```bash
 vulkaninfo --summary | grep -E 'deviceType|deviceName'
 ```
 
-`PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU` or `DISCRETE_GPU` is the host's GPU. If only
-`PHYSICAL_DEVICE_TYPE_CPU` (`llvmpipe`) is listed, Vulkan renders in software on every core. The
-editor works, but it is slow and keeps the CPU busy.
-
-- **NVIDIA GPUs** need the proprietary driver in the container. Install the NVIDIA Container Toolkit on
-  the host and replace `--device=/dev/dri` with `--gpus=all` in `runArgs`.
-- **A host without `/dev/dri`** (e.g. a virtual machine without a GPU) cannot start the container with
-  `--device=/dev/dri`. Remove that line there; Vulkan then uses `llvmpipe`.
+A message such as `MESA: error: ... requires INTEL_FORCE_PROBE` means the container's Mesa is older
+than the GPU: rebuild the container.
 
 ## Further targets
 

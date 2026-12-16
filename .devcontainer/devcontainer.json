@@ -18,7 +18,10 @@
 		"--name=vscode_${localEnv:USER}_gfc_devcontainer",
 		"--network=host",
 		"--ipc=host",
-		"--device=/dev/dri",
+		// GPU (Intel, AMD, ...): allow the container to use GPU devices (Linux device class 226, /dev/dri),
+		// without requiring the host to have one. setup_gpu.sh then adds the host's GPUs on every start.
+		// Not "--device=/dev/dri": with it, the container does not start on hosts without a GPU.
+		"--device-cgroup-rule=c 226:* rmw",
 		"--cap-add=SYS_PTRACE",
 		"--security-opt=seccomp=unconfined",
 		"--ulimit=core=0"
@@ -68,5 +71,5 @@
 		}
 	},
 	"postCreateCommand": "sudo chown flow:flow /home/flow/.cache/cpm && pre-commit install --install-hooks",
-	"postStartCommand": ".devcontainer/post_start.sh"
+	"postStartCommand": ".devcontainer/setup_gpu.sh"
 }
