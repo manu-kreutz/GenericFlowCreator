@@ -12,6 +12,9 @@ using gfc::ui::AppContext;
 using gfc::ui::Application;
 using gfc::ui::ChromeRegion;
 using gfc::ui::Event;
+using gfc::ui::FrameClock;
+using gfc::ui::FrameScheduler;
+using gfc::ui::FrameWait;
 using gfc::ui::LayerId;
 using gfc::ui::LayerStack;
 using gfc::ui::ThemeKind;
@@ -173,6 +176,34 @@ struct UiOnlyLayer
 static_assert(gfc::ui::Layer<UiOnlyLayer>);
 static_assert(!gfc::ui::HandlesEvents<UiOnlyLayer> && !gfc::ui::Updates<UiOnlyLayer>);
 
+/// A layer that closes the application after a number of frames and may ask for redraws.
+struct ClosingLayer
+{
+    int frames_left{}; ///< Frames to draw before closing.
+    bool redraw{};     ///< Whether every frame asks for another one.
+
+    /// @brief Counts down, asks for a redraw if wanted and closes after the last frame.
+    /// @param[in,out] context  the application services.
+    void onUi(AppContext & context) noexcept
+    {
+        if (redraw)
+        {
+            context.requestRedraw();
+        }
+        if (--frames_left <= 0)
+        {
+            context.requestClose();
+        }
+    }
+
+    /// @brief The layer's name.
+    /// @return "closing".
+    [[nodiscard]] static std::string_view name() noexcept
+    {
+        return "closing";
+    }
+};
+
 /// A type with a name but no hook is no layer.
 struct NoHooks
 {
@@ -192,6 +223,9 @@ class FakeBackend
 {
 public:
     std::vector<Event> events;     ///< Events of the next pollEvents call.
+    bool input{};                  ///< Result of the next takeInput call.
+    FrameWait toolkit;             ///< Result of nextFrameIn: when the UI toolkit needs a frame.
+    std::vector<FrameWait> waits;  ///< Waits passed to waitEvents, in order.
     bool drawable{ true };         ///< Result of beginFrame.
     int frames{};                  ///< Completed frames (endFrame calls).
     std::vector<ThemeKind> themes; ///< Themes passed to applyTheme.
@@ -202,6 +236,27 @@ public:
     [[nodiscard]] std::vector<Event> pollEvents()
     {
         return std::exchange(events, {});
+    }
+
+    /// @brief Records the wait instead of sleeping.
+    /// @param[in] wait  how long the main loop would sleep.
+    void waitEvents(FrameWait wait)
+    {
+        waits.push_back(wait);
+    }
+
+    /// @brief Hands out the scripted input flag once.
+    /// @return input.
+    [[nodiscard]] bool takeInput() noexcept
+    {
+        return std::exchange(input, false);
+    }
+
+    /// @brief When the UI toolkit needs the next frame.
+    /// @return toolkit.
+    [[nodiscard]] FrameWait nextFrameIn() const noexcept
+    {
+        return toolkit;
     }
 
     /// @brief Starts a frame.
@@ -515,6 +570,167 @@ TEST(Application, MeasuresTheFrameRate)
     static_cast<void>(application.frame(backend));
     // The fake clock advances 20 ms per frame: 1 / 0.02 s = 50 frames per second.
     EXPECT_NEAR(application.context().framesPerSecond(), 50.0F, 0.01F);
+}
+
+// --- FrameScheduler (GUI-009) ---------------------------------------------------------------------
+
+/// A fixed time for the scheduler tests.
+constexpr FrameClock::time_point START{ std::chrono::seconds{ 100 } };
+
+/// Zero: the next frame is due at once.
+constexpr FrameWait AT_ONCE{ FrameClock::duration::zero() };
+
+/// @brief Draws frames until the scheduler would wait, at a fixed time.
+/// @param[in,out] frames  the scheduler.
+/// @param[in]     now     the time of the frames.
+/// @return the number of frames drawn at once.
+int drawDueFrames(FrameScheduler & frames, FrameClock::time_point now)
+{
+    int drawn = 0;
+    while (frames.wait(now) == AT_ONCE && drawn < 100) // the limit stops a scheduler that never waits
+    {
+        frames.frameDrawn(now);
+        ++drawn;
+    }
+    return drawn;
+}
+
+TEST(FrameScheduler, SettlesTheFirstFramesThenWaitsForInput)
+{
+    FrameScheduler frames;
+    EXPECT_EQ(drawDueFrames(frames, START), FrameScheduler::SETTLE_FRAMES);
+    EXPECT_EQ(frames.wait(START), std::nullopt);
+}
+
+TEST(FrameScheduler, DrawsTheSettleFramesAfterInput)
+{
+    FrameScheduler frames;
+    static_cast<void>(drawDueFrames(frames, START));
+    frames.inputArrived();
+    EXPECT_EQ(drawDueFrames(frames, START), FrameScheduler::SETTLE_FRAMES);
+    EXPECT_EQ(frames.wait(START), std::nullopt);
+}
+
+TEST(FrameScheduler, DrawsOneMoreFramePerRequest)
+{
+    FrameScheduler frames;
+    static_cast<void>(drawDueFrames(frames, START));
+    frames.requestFrame();
+    EXPECT_EQ(frames.wait(START), std::nullopt) << "a request counts for the frames after the current one";
+    frames.frameDrawn(START);
+    EXPECT_EQ(drawDueFrames(frames, START), 1);
+}
+
+TEST(FrameScheduler, DrawsContinuouslyWhileEveryFrameRequestsOne)
+{
+    FrameScheduler frames;
+    for (int frame = 0; frame < 10; ++frame)
+    {
+        frames.requestFrame();
+        frames.frameDrawn(START);
+        EXPECT_EQ(frames.wait(START), AT_ONCE);
+    }
+}
+
+TEST(FrameScheduler, WaitsUntilTheEarliestRequestedDelay)
+{
+    using std::chrono::milliseconds;
+    FrameScheduler frames;
+    static_cast<void>(drawDueFrames(frames, START));
+    frames.requestFrameIn(milliseconds{ 500 });
+    frames.requestFrameIn(milliseconds{ 200 });
+    frames.frameDrawn(START);
+    EXPECT_EQ(frames.wait(START), FrameWait{ milliseconds{ 200 } });
+    EXPECT_EQ(frames.wait(START + milliseconds{ 150 }), FrameWait{ milliseconds{ 50 } });
+    EXPECT_EQ(frames.wait(START + milliseconds{ 300 }), AT_ONCE) << "an overdue frame is drawn at once";
+    frames.frameDrawn(START + milliseconds{ 300 });
+    EXPECT_EQ(frames.wait(START + milliseconds{ 300 }), std::nullopt) << "the delayed frame was drawn";
+}
+
+TEST(FrameScheduler, KeepsAnEarlierDeadlineWhenALaterOneIsRequested)
+{
+    using std::chrono::milliseconds;
+    FrameScheduler frames;
+    static_cast<void>(drawDueFrames(frames, START));
+    frames.requestFrameIn(milliseconds{ 100 });
+    frames.frameDrawn(START);
+    frames.inputArrived();
+    frames.requestFrameIn(milliseconds{ 900 });
+    frames.frameDrawn(START + milliseconds{ 10 });
+    static_cast<void>(drawDueFrames(frames, START + milliseconds{ 10 }));
+    EXPECT_EQ(frames.wait(START + milliseconds{ 10 }), FrameWait{ milliseconds{ 90 } });
+}
+
+TEST(FrameScheduler, TreatsANonPositiveDelayAsARequestForTheNextFrame)
+{
+    FrameScheduler frames;
+    static_cast<void>(drawDueFrames(frames, START));
+    frames.requestFrameIn(FrameClock::duration::zero());
+    frames.frameDrawn(START);
+    EXPECT_EQ(frames.wait(START), AT_ONCE);
+}
+
+TEST(Application, WaitsForInputOnceTheFirstFramesHaveSettled)
+{
+    FakeBackend backend;
+    Application application{ backend };
+    static_cast<void>(application.emplaceLayer<ClosingLayer>(5));
+    application.run(backend);
+    // Five frames; between them the loop waits zero after the first two (settling), then for input.
+    const std::vector<FrameWait> expected{ AT_ONCE, AT_ONCE, std::nullopt, std::nullopt };
+    EXPECT_EQ(backend.waits, expected);
+}
+
+TEST(Application, DrawsContinuouslyWhileALayerAsksForRedraws)
+{
+    FakeBackend backend;
+    Application application{ backend };
+    static_cast<void>(application.emplaceLayer<ClosingLayer>(6, true));
+    application.run(backend);
+    EXPECT_EQ(backend.waits, std::vector<FrameWait>(5, AT_ONCE));
+}
+
+TEST(Application, SettlesAgainAfterInput)
+{
+    FakeBackend backend;
+    Application application{ backend };
+    for (int frame = 0; frame < FrameScheduler::SETTLE_FRAMES; ++frame)
+    {
+        EXPECT_TRUE(application.frame(backend));
+    }
+    EXPECT_EQ(application.context().frames().wait(backend.clock()), std::nullopt);
+    backend.input = true;
+    EXPECT_TRUE(application.frame(backend));
+    EXPECT_EQ(application.context().frames().wait(backend.clock()), AT_ONCE);
+}
+
+TEST(Application, DrawsTheFramesTheToolkitAsksFor)
+{
+    FakeBackend backend;
+    Application application{ backend };
+    for (int frame = 0; frame < FrameScheduler::SETTLE_FRAMES; ++frame)
+    {
+        EXPECT_TRUE(application.frame(backend));
+    }
+    backend.toolkit = std::chrono::seconds{ 1 };
+    EXPECT_TRUE(application.frame(backend));
+    const FrameWait wait = application.context().frames().wait(backend.clock());
+    ASSERT_TRUE(wait.has_value());
+    EXPECT_GT(*wait, FrameClock::duration::zero());
+    EXPECT_LE(*wait, std::chrono::seconds{ 1 });
+}
+
+TEST(Application, RedrawsAfterAThemeSwitch)
+{
+    FakeBackend backend;
+    Application application{ backend };
+    for (int frame = 0; frame < FrameScheduler::SETTLE_FRAMES; ++frame)
+    {
+        EXPECT_TRUE(application.frame(backend));
+    }
+    application.context().setTheme(ThemeKind::LIGHT);
+    EXPECT_TRUE(application.frame(backend));
+    EXPECT_EQ(application.context().frames().wait(backend.clock()), AT_ONCE);
 }
 
 TEST(Application, ExposesItsWindowToLayers)

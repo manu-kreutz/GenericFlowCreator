@@ -122,10 +122,26 @@ public:
         return std::exchange(_events, {});
     }
 
-    /// @brief Sleeps until the window system reports an event (used while minimised).
-    static void waitEvents()
+    /// @brief Sleeps until the window system reports an event or the wait ends (GUI-009).
+    /// @param[in] wait  zero: return at once; a duration: wait at most that long; std::nullopt: wait for an event.
+    static void waitEvents(FrameWait wait)
     {
-        glfwWaitEvents();
+        if (!wait.has_value())
+        {
+            glfwWaitEvents();
+            return;
+        }
+        if (*wait > FrameWait::value_type::zero())
+        {
+            glfwWaitEventsTimeout(std::chrono::duration<double>{ *wait }.count());
+        }
+    }
+
+    /// @brief Tells once whether the window system reported input or a window change since the last call.
+    /// @return true if any GLFW callback ran.
+    [[nodiscard]] bool takeInput() noexcept
+    {
+        return std::exchange(_input, false);
     }
 
     /// @brief The size of the framebuffer.
@@ -452,6 +468,8 @@ private:
 
     /// @brief Registers the GLFW callbacks that turn window events into gfc::ui events. UI toolkits that
     /// install their own callbacks afterwards (Dear ImGui) chain to these.
+    /// Every callback marks input, so the main loop draws the frames that show it (GUI-009); the ones that
+    /// only mark it exist for that.
     void installCallbacks()
     {
         GLFWwindow * window = _window.get();
@@ -462,6 +480,40 @@ private:
         glfwSetDropCallback(window, &onDrop);
         glfwSetCursorPosCallback(window, &onCursorPosition);
         glfwSetMouseButtonCallback(window, &onMouseButton);
+        glfwSetKeyCallback(window, &onInput<int, int, int, int>);
+        glfwSetCharCallback(window, &onInput<unsigned int>);
+        glfwSetScrollCallback(window, &onInput<double, double>);
+        glfwSetCursorEnterCallback(window, &onInput<int>);
+        glfwSetWindowRefreshCallback(window, &onInput<>);
+        glfwSetWindowIconifyCallback(window, &onInput<int>);
+        glfwSetWindowMaximizeCallback(window, &onInput<int>);
+    }
+
+    /// @brief Records input or a window change.
+    /// @param[in] window  the window.
+    static void markInput(GLFWwindow * window) noexcept
+    {
+        of(window)._input = true;
+    }
+
+    /// @brief GLFW callback for events that need only a new frame (keys, text, wheel, expose, ...).
+    /// @tparam Details  the types of the callback's further parameters.
+    /// @param[in] window   the window.
+    /// @param[in] details  what happened (unused: the UI toolkit reads it through its own callbacks).
+    template<typename... Details>
+    static void onInput(GLFWwindow * window, [[maybe_unused]] Details... details) noexcept
+    {
+        markInput(window);
+    }
+
+    /// @brief Records an application event, which is also input.
+    /// @param[in] window  the window.
+    /// @param[in] event   the event.
+    static void report(GLFWwindow * window, Event event)
+    {
+        Platform & platform = of(window);
+        platform._events.push_back(std::move(event));
+        platform._input = true;
     }
 
     /// @brief GLFW callback: the user asked to close the window; the layers decide whether it closes.
@@ -469,7 +521,7 @@ private:
     static void onClose(GLFWwindow * window)
     {
         glfwSetWindowShouldClose(window, GLFW_FALSE);
-        of(window)._events.emplace_back(WindowCloseRequested{});
+        report(window, WindowCloseRequested{});
     }
 
     /// @brief GLFW callback: the framebuffer size changed.
@@ -478,7 +530,7 @@ private:
     /// @param[in] height  new height in pixels.
     static void onFramebufferSize(GLFWwindow * window, int width, int height)
     {
-        of(window)._events.emplace_back(WindowResized{ .size = { .width = width, .height = height } });
+        report(window, WindowResized{ .size = { .width = width, .height = height } });
     }
 
     /// @brief GLFW callback: the window gained or lost the focus.
@@ -486,7 +538,7 @@ private:
     /// @param[in] focused  GLFW_TRUE if it has the focus now.
     static void onFocus(GLFWwindow * window, int focused)
     {
-        of(window)._events.emplace_back(WindowFocusChanged{ .focused = focused == GLFW_TRUE });
+        report(window, WindowFocusChanged{ .focused = focused == GLFW_TRUE });
     }
 
     /// @brief GLFW callback: the display scale changed.
@@ -496,7 +548,7 @@ private:
     static void onContentScale(GLFWwindow * window, float x_scale, float y_scale)
     {
         static_cast<void>(y_scale);
-        of(window)._events.emplace_back(ContentScaleChanged{ .scale = x_scale });
+        report(window, ContentScaleChanged{ .scale = x_scale });
     }
 
     /// @brief GLFW callback: files were dropped onto the window (untrusted paths, GUI-006).
@@ -515,7 +567,7 @@ private:
             return std::filesystem::path{ path };
         };
         auto files = dropped | std::views::filter(is_given) | std::views::transform(to_path) | std::ranges::to<std::vector>();
-        of(window)._events.emplace_back(FilesDropped{ .paths = std::move(files) });
+        report(window, FilesDropped{ .paths = std::move(files) });
     }
 
     /// @brief GLFW callback: the cursor moved.
@@ -524,6 +576,7 @@ private:
     /// @param[in] y       vertical position in window coordinates.
     static void onCursorPosition(GLFWwindow * window, double x, double y)
     {
+        markInput(window);
         of(window).updateHoveredRegion({ .x = static_cast<float>(x), .y = static_cast<float>(y) });
     }
 
@@ -536,6 +589,7 @@ private:
     static void onMouseButton(GLFWwindow * window, int button, int action, int mods)
     {
         static_cast<void>(mods);
+        markInput(window);
         Platform & platform = of(window);
         if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && isResize(platform._hovered_region))
         {
@@ -563,6 +617,7 @@ private:
     bool _custom_title_bar{};                             ///< Whether the UI draws the title bar.
     bool _native_drag{};                                  ///< Whether the window manager moves the window.
     bool _released_by_drag{};                             ///< The window manager took the mouse.
+    bool _input{};                                        ///< A callback ran since the last takeInput.
 };
 
 static_assert(WindowControls<Platform>, "layers control the window through the platform");

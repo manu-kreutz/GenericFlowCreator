@@ -29,6 +29,7 @@ target_sources(
            context.cppm
            draw.cppm
            event.cppm
+           frames.cppm
            geometry.cppm
            layer.cppm
            layer_stack.cppm
