@@ -20,6 +20,8 @@ repos:
         args: [--maxkb=512]
       - id: check-yaml
       - id: check-json
+        # JSON with comments (JSONC), which the dev container spec allows; check-json accepts only JSON.
+        exclude: ^\.devcontainer/devcontainer\.json$
       - id: check-executables-have-shebangs
       - id: detect-private-key
 

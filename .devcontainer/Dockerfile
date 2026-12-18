@@ -20,16 +20,28 @@ ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # --- Base tools, debugger, Python tooling, GLFW/Vulkan development packages (GUI-007) ---
-# Vulkan: loader, headers, validation layers, shader compiler, lavapipe software driver.
+# Vulkan: loader, headers, validation layers, shader compiler (Mesa drivers: next step, from backports).
 # GLFW:   X11 + Wayland development headers.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         sudo git curl wget gnupg ca-certificates lsb-release xz-utils unzip \
         ninja-build gdb ccache graphviz flex bison \
         python3 python3-pip python3-venv pipx \
-        libvulkan-dev vulkan-tools vulkan-validationlayers glslang-tools spirv-tools mesa-vulkan-drivers \
+        libvulkan-dev vulkan-tools vulkan-validationlayers glslang-tools spirv-tools \
         libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxkbcommon-dev \
         libwayland-dev wayland-protocols extra-cmake-modules pkg-config \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# --- Current Mesa Vulkan drivers from Debian backports ---
+# The Mesa of the Debian release is older than many current GPUs: it does not drive them (e.g. Intel
+# Panther Lake: "requires INTEL_FORCE_PROBE") and Vulkan falls back to llvmpipe on the CPU. Backports
+# carry the current Mesa release with the open drivers of every vendor that has one: Intel (anv),
+# AMD (radv), NVIDIA with the open kernel driver (nvk), virtual machines (venus) and lavapipe.
+RUN BACKPORTS="$(. /etc/os-release && echo "${VERSION_CODENAME}")-backports" \
+    && echo "deb http://deb.debian.org/debian ${BACKPORTS} main" > /etc/apt/sources.list.d/backports.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends -t "${BACKPORTS}" mesa-vulkan-drivers \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 

@@ -30,6 +30,20 @@ The node editor opens the given files and folders; more can be opened with File 
 the window. Its settings and panel layout are kept in `~/.config/GenericFlowCreator/` (see
 `src/gui/README.md`). The `gcc-coverage` and `gcc-fuzz` builds contain no GUI executable.
 
+## GPU
+
+The container starts on every host. Vulkan renders on the host's GPU if Mesa has a driver for it
+(Intel, AMD, NVIDIA with the open driver), and otherwise in software (`llvmpipe`) on the CPU, which is
+much slower. `.devcontainer/setup_gpu.sh` adds the host's GPUs on every start; the comment in
+`.devcontainer/devcontainer.json` explains why. Check which device Vulkan uses:
+
+```bash
+vulkaninfo --summary | grep -E 'deviceType|deviceName'
+```
+
+A message such as `MESA: error: ... requires INTEL_FORCE_PROBE` means the container's Mesa is older
+than the GPU: rebuild the container.
+
 ## Further targets
 
 ```bash
