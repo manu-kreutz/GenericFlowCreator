@@ -1148,6 +1148,18 @@ TEST_F(ExampleLayer, SavesUnderAnotherNameAndCancelsDialogs)
     return window != nullptr && window->Active;
 }
 
+/// @brief A point inside a button of the "Replace file" dialog, whose last row is "Replace" and "Cancel".
+/// @param[in] cancel  whether Cancel is meant.
+/// @return the screen point.
+[[nodiscard]] ImVec2 replaceDialogButton(bool cancel)
+{
+    const ImGuiWindow * dialog = ImGui::FindWindowByName(gfc::gui::REPLACE_DIALOG_ID);
+    const ImGuiStyle & style = ImGui::GetStyle();
+    const float replace_width = ImGui::CalcTextSize("Replace").x + (2.0F * style.FramePadding.x) + style.ItemSpacing.x;
+    const float bottom = dialog->Pos.y + dialog->Size.y - dialog->WindowPadding.y - (ImGui::GetFrameHeight() * 0.5F);
+    return { dialog->DC.CursorStartPos.x + (cancel ? replace_width : 0.0F) + 5.0F, bottom };
+}
+
 TEST_F(ExampleLayer, AsksBeforeReplacingAFile)
 {
     const std::filesystem::path existing = folder.path() / "existing.json";
@@ -1174,10 +1186,14 @@ TEST_F(ExampleLayer, AsksBeforeReplacingAFile)
 
     save_as_existing();
     ASSERT_TRUE(dialogDrawn(gfc::gui::REPLACE_DIALOG_ID));
-    // The first button of the last row.
-    const ImGuiWindow * dialog = ImGui::FindWindowByName(gfc::gui::REPLACE_DIALOG_ID);
-    const float bottom = dialog->Pos.y + dialog->Size.y - dialog->WindowPadding.y - (ImGui::GetFrameHeight() * 0.5F);
-    click(layer, context, { dialog->DC.CursorStartPos.x + 5.0F, bottom });
+    click(layer, context, replaceDialogButton(true)); // Cancel does the same as Esc
+    settle(layer, context);
+    EXPECT_TRUE(dialogDrawn("Path"));
+    EXPECT_EQ(std::filesystem::file_size(existing), size);
+
+    save_as_existing();
+    ASSERT_TRUE(dialogDrawn(gfc::gui::REPLACE_DIALOG_ID));
+    click(layer, context, replaceDialogButton(false));
     settle(layer, context);
 
     EXPECT_FALSE(dialogOpen());

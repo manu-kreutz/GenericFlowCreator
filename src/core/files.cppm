@@ -7,28 +7,31 @@ namespace gfc::core::detail {
 /// Most names tried for a temporary file; more than one is only needed if earlier ones were left behind.
 inline constexpr int MAX_TEMPORARY_NAMES = 100;
 
-/// A new file that is open for writing.
-struct TemporaryFile
-{
-    std::filesystem::path path; ///< The file.
-    std::ofstream stream;       ///< Writes to it.
-};
-
-/// @brief Creates a new, empty file in a folder. Existing files are never opened or changed.
-/// @param[in] folder  the folder; empty for the working directory.
-/// @return the file, or std::nullopt if none can be created there.
-[[nodiscard]] std::optional<TemporaryFile> createTemporaryFile(const std::filesystem::path & folder)
+/// @brief Creates a new, empty file in a folder and opens it. Existing files are never opened or changed.
+/// @param[in] folder   the folder; empty for the working directory.
+/// @param[out] stream  writes to the new file.
+/// @return the path of the file, or std::nullopt if none can be created there.
+[[nodiscard]] std::optional<std::filesystem::path> openTemporaryFile(const std::filesystem::path & folder, std::ofstream & stream)
 {
     for (const int number : std::views::iota(1, MAX_TEMPORARY_NAMES + 1))
     {
         std::filesystem::path path = folder / std::format(".gfc-save-{}.tmp", number);
-        std::ofstream stream{ path, std::ios::binary | std::ios::noreplace };
+        stream.open(path, std::ios::binary | std::ios::noreplace);
         if (stream.is_open())
         {
-            return TemporaryFile{ .path = std::move(path), .stream = std::move(stream) };
+            return path;
         }
     }
     return std::nullopt;
+}
+
+/// @brief Tells whether an existing file may be written, without changing it.
+/// @param[in] path  the file.
+/// @return false for a read-only file and for a folder.
+[[nodiscard]] bool isWritable(const std::filesystem::path & path)
+{
+    const std::ofstream stream{ path, std::ios::binary | std::ios::app };
+    return stream.is_open();
 }
 
 } // namespace gfc::core::detail
@@ -47,31 +50,31 @@ export namespace gfc::core {
     std::error_code error;
     const std::filesystem::path target = std::filesystem::weakly_canonical(path, error);
     const bool exists = std::filesystem::exists(target, error);
-    // Renaming would replace a read-only file; opening it to append tells whether it may be written.
-    if (exists && !std::ofstream{ target, std::ios::binary | std::ios::app }.is_open())
+    if (exists && !detail::isWritable(target)) // renaming would replace a read-only file, too
     {
         return false;
     }
-    auto temporary = detail::createTemporaryFile(target.parent_path());
+    std::ofstream stream;
+    const auto temporary = detail::openTemporaryFile(target.parent_path(), stream);
     if (!temporary.has_value())
     {
         return false;
     }
     if (exists)
     {
-        std::filesystem::permissions(temporary->path, std::filesystem::status(target, error).permissions(), error);
+        std::filesystem::permissions(*temporary, std::filesystem::status(target, error).permissions(), error);
     }
-    temporary->stream << content;
-    temporary->stream.close();
-    if (temporary->stream.good())
+    stream << content;
+    stream.close();
+    if (stream.good())
     {
-        std::filesystem::rename(temporary->path, target, error);
+        std::filesystem::rename(*temporary, target, error);
         if (!error)
         {
             return true;
         }
     }
-    std::filesystem::remove(temporary->path, error);
+    std::filesystem::remove(*temporary, error);
     return false;
 }
 

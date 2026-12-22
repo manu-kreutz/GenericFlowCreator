@@ -276,6 +276,23 @@ TEST_F(AppTest, ReportsAFolderItCannotRead)
 #endif
 }
 
+TEST_F(AppTest, DoesNotFollowLinksToFolders)
+{
+    std::error_code error;
+    fs::create_directory_symlink(directory, directory / "loop", error);
+    if (error)
+    {
+        GTEST_SKIP() << "cannot create links here: " << error.message(); // e.g. Windows without the right to
+    }
+    const std::vector<fs::path> paths{ directory };
+
+    const gfc::app::Workspace workspace = gfc::app::load(paths, formats);
+
+    EXPECT_TRUE(workspace.diagnostics.empty());
+    EXPECT_EQ(workspace.library_count, 1U); // each file once, not again through the link
+    EXPECT_EQ(workspace.flows.size(), 1U);
+}
+
 TEST_F(AppTest, LoadsTheReadableFoldersNextToAnUnreadableOne)
 {
 #ifdef __unix__
@@ -284,7 +301,6 @@ TEST_F(AppTest, LoadsTheReadableFoldersNextToAnUnreadableOne)
         GTEST_SKIP() << "permissions do not lock a folder for root";
     }
     fs::create_directories(directory / "locked");
-    fs::create_directory_symlink(directory, directory / "loop"); // links to folders are not followed
     fs::permissions(directory / "locked", fs::perms::none);
     const std::vector<fs::path> paths{ directory };
     const gfc::app::Workspace workspace = gfc::app::load(paths, formats);

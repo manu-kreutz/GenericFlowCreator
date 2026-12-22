@@ -172,7 +172,8 @@ struct Document
     filesBelow(const std::filesystem::path & directory, const data::FormatSet & formats, core::Diagnostics & diagnostics)
 {
     std::vector<std::filesystem::path> found;
-    std::vector<std::filesystem::path> pending{ directory };
+    std::vector<std::filesystem::path> pending;
+    pending.push_back(directory);
     while (!pending.empty())
     {
         const std::filesystem::path folder = std::move(pending.back());
@@ -281,7 +282,8 @@ void addLibraryDocument(Workspace & workspace, const Document & document)
 /// @param[in] flow           the flow decoded from it.
 void reportUnnamedLibraries(Workspace & workspace, const Document & document, const model::Flow & flow)
 {
-    const core::Location location{ .source = document.path.string(), .pointer = "/libraries", .column = std::nullopt };
+    const core::Location whole_document{ .source = document.path.string(), .pointer = {}, .column = std::nullopt };
+    const core::Location location = whole_document.child("libraries");
     const std::vector<std::string> named = namedLibraries(document);
     for (const std::string & id : flow.libraries)
     {

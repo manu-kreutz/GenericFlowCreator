@@ -8,6 +8,8 @@ export module gfc.gui.app:replace_dialog;
 import std;
 import gfc.editor;
 
+import :widgets;
+
 export namespace gfc::gui {
 
 /// Title and ImGui id of the dialog.
@@ -19,16 +21,7 @@ inline constexpr const char * REPLACE_DIALOG_ID = "Replace file";
 /// @param[in,out] session  the editor session.
 void replaceDialog(editor::Session & session)
 {
-    if (!session.replacing().has_value() || session.pending().has_value())
-    {
-        return;
-    }
-    if (!ImGui::IsPopupOpen(REPLACE_DIALOG_ID))
-    {
-        ImGui::OpenPopup(REPLACE_DIALOG_ID);
-    }
-    constexpr ImGuiWindowFlags FLAGS = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
-    if (!ImGui::BeginPopupModal(REPLACE_DIALOG_ID, nullptr, FLAGS))
+    if (!session.replacing().has_value() || session.pending().has_value() || !beginQuestion(REPLACE_DIALOG_ID))
     {
         return;
     }
