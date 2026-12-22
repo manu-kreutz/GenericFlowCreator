@@ -84,6 +84,7 @@ public:
     /// @param[in] paths  files and directories.
     void open(std::span<const std::filesystem::path> paths)
     {
+        _replacing.reset(); // the flow that was to be saved is gone
         _document = Document::open(paths, _formats);
         _interaction.cancel();
         _fit_pending = true;
@@ -178,7 +179,7 @@ public:
     /// @return true if commands may run.
     [[nodiscard]] bool idle() const noexcept
     {
-        return !_interaction.active() && !_pending.has_value();
+        return !_interaction.active() && !_pending.has_value() && !_replacing.has_value();
     }
 
     /// @brief Loads the same paths again, unless that would lose unsaved changes (see requestOpen).
@@ -223,8 +224,48 @@ public:
                                       : Notice{ .severity = core::Severity::ERROR, .text = core::format(written.error()) };
     }
 
-    /// @brief Tells whether Save was chosen for a flow without a file since the last call, so the front-end
-    /// asks for a file name.
+    /// @brief Writes the active flow to another file (see saveAs) unless that would replace a file other than
+    /// the flow's own; then saving waits for the user's answer (see replacing()).
+    /// @param[in] path  the file (untrusted).
+    /// @pre a flow is active.
+    void requestSaveAs(const std::filesystem::path & path) GFC_PRE(document().hasFlow())
+    {
+        std::error_code error;
+        const bool exists = std::filesystem::is_regular_file(path, error);
+        const bool own_file = _document.hasFile() && std::filesystem::equivalent(path, _document.path(), error);
+        if (exists && !own_file)
+        {
+            _replacing = path;
+            return;
+        }
+        saveAs(path);
+    }
+
+    /// @brief The existing file that Save as would replace, while it waits for the user's answer.
+    /// @return the file, or std::nullopt if nothing waits.
+    [[nodiscard]] const std::optional<std::filesystem::path> & replacing() const noexcept
+    {
+        return _replacing;
+    }
+
+    /// @brief Replaces the existing file with the active flow, as the user confirmed.
+    /// @pre a file waits to be replaced.
+    void confirmReplace() GFC_PRE(replacing().has_value())
+    {
+        const std::filesystem::path path = *std::exchange(_replacing, std::nullopt);
+        saveAs(path);
+    }
+
+    /// @brief Keeps the existing file and asks the front-end for another file name (see takeSaveAsRequest).
+    /// @pre a file waits to be replaced.
+    void cancelReplace() GFC_PRE(replacing().has_value())
+    {
+        _replacing.reset();
+        _save_as_requested = true;
+    }
+
+    /// @brief Tells whether a file name is needed since the last call, because Save was chosen for a flow
+    /// without a file or an existing file is not to be replaced, so the front-end asks for one.
     /// @return true once per request.
     [[nodiscard]] bool takeSaveAsRequest() noexcept
     {
@@ -594,18 +635,19 @@ private:
         };
     }
 
-    data::FormatSet _formats;               ///< Supported file formats.
-    NodeStyle _style;                       ///< Node sizes.
-    Document _document;                     ///< The open document.
-    Interaction _interaction;               ///< Pointer interaction.
-    Overlay _overlay;                       ///< Pointer feedback of the last update.
-    ui::Vec2 _view_size;                    ///< Size of the editor view in the last update.
-    bool _fit_pending{};                    ///< Fit the view at the next update.
-    std::optional<Notice> _notice;          ///< Last status message.
-    std::optional<GuardedAction> _pending;  ///< Action waiting for the answer about unsaved changes.
-    std::optional<model::Link> _link_check; ///< The dragged link checked last.
-    std::optional<std::string> _link_hint;  ///< Why it is refused, if it is.
-    bool _save_as_requested{};              ///< Save was chosen for a flow without a file.
+    data::FormatSet _formats;                        ///< Supported file formats.
+    NodeStyle _style;                                ///< Node sizes.
+    Document _document;                              ///< The open document.
+    Interaction _interaction;                        ///< Pointer interaction.
+    Overlay _overlay;                                ///< Pointer feedback of the last update.
+    ui::Vec2 _view_size;                             ///< Size of the editor view in the last update.
+    bool _fit_pending{};                             ///< Fit the view at the next update.
+    std::optional<Notice> _notice;                   ///< Last status message.
+    std::optional<GuardedAction> _pending;           ///< Action waiting for the answer about unsaved changes.
+    std::optional<model::Link> _link_check;          ///< The dragged link checked last.
+    std::optional<std::string> _link_hint;           ///< Why it is refused, if it is.
+    bool _save_as_requested{};                       ///< The front-end is to ask for a file name.
+    std::optional<std::filesystem::path> _replacing; ///< Existing file waiting for the answer whether to replace it.
 };
 
 } // namespace gfc::editor

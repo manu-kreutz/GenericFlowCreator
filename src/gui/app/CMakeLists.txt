@@ -30,6 +30,7 @@ target_sources(
            panel.cppm
            panels.cppm
            path_dialog.cppm
+           replace_dialog.cppm
            shortcuts_panel.cppm
            title_bar.cppm
            unsaved_dialog.cppm

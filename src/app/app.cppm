@@ -72,6 +72,10 @@ struct Document
         return std::unexpected{ fileError(path, std::format("file is larger than {} bytes", MAX_FILE_SIZE)) };
     }
     std::ifstream file{ path, std::ios::binary };
+    if (!file.is_open())
+    {
+        return std::unexpected{ fileError(path, "cannot open file for reading") };
+    }
     std::string content{ std::istreambuf_iterator<char>{ file }, std::istreambuf_iterator<char>{} };
     if (file.bad()) // GCOVR_EXCL_BR_LINE: I/O errors after a successful open cannot be provoked in tests
     {
@@ -104,7 +108,8 @@ struct Document
     return readFile(path).and_then(parse).transform(to_document);
 }
 
-/// @brief Writes a flow with the format matching the file extension.
+/// @brief Writes a flow with the format matching the file extension. If that fails, an existing file keeps
+/// its content (see core::replaceFile).
 /// @param[in] path     the target file.
 /// @param[in] catalog  the loaded libraries.
 /// @param[in] flow     the flow.
@@ -120,29 +125,75 @@ struct Document
     }
     const data::Value document = model::encodeFlow(catalog, flow);
     const std::string text = format->write(document);
-    std::ofstream file{ path, std::ios::binary | std::ios::trunc };
-    file << text;
-    file.close();
-    if (!file)
+    if (!core::replaceFile(path, text))
     {
         return std::unexpected{ fileError(path, "cannot write file") };
     }
     return {};
 }
 
-/// @brief Lists the files with a supported extension below a directory.
-/// @param[in] directory  the directory, searched recursively.
-/// @param[in] formats    the supported formats.
-/// @return the files, sorted.
-[[nodiscard]] std::vector<std::filesystem::path> filesBelow(const std::filesystem::path & directory, const data::FormatSet & formats)
+/// @brief Lists what a folder contains, without its sub-folders' content.
+/// @param[in] folder  the folder.
+/// @return the entries, sorted by path, or why the folder cannot be read.
+[[nodiscard]] std::expected<std::vector<std::filesystem::directory_entry>, std::error_code> entriesOf(const std::filesystem::path & folder)
 {
     std::error_code error;
-    std::vector<std::filesystem::path> found;
-    for (const auto & entry : std::filesystem::recursive_directory_iterator{ directory, error })
+    std::vector<std::filesystem::directory_entry> entries;
+    // increment(error) instead of a range-for, whose ++ throws when reading the folder fails.
+    for (std::filesystem::directory_iterator entry{ folder, error }; !error && entry != std::filesystem::directory_iterator{};
+         entry.increment(error))
     {
-        if (entry.is_regular_file() && formats.forPath(entry.path()).has_value())
+        entries.push_back(*entry);
+    }
+    if (error)
+    {
+        return std::unexpected{ error };
+    }
+    std::ranges::sort(entries);
+    return entries;
+}
+
+/// @brief Tells whether a folder entry is a file with a supported extension.
+/// @param[in] entry    the folder entry.
+/// @param[in] formats  the supported formats.
+/// @return true for such a file, or a link to one.
+[[nodiscard]] bool isSupportedFile(const std::filesystem::directory_entry & entry, const data::FormatSet & formats)
+{
+    std::error_code error;
+    return entry.is_regular_file(error) && formats.forPath(entry.path()).has_value();
+}
+
+/// @brief Lists the files with a supported extension below a directory. Links to folders are not followed.
+/// @param[in] directory        the directory, searched recursively.
+/// @param[in] formats          the supported formats.
+/// @param[in,out] diagnostics  receives an error for every folder that cannot be read.
+/// @return the files of all readable folders, sorted.
+[[nodiscard]] std::vector<std::filesystem::path>
+    filesBelow(const std::filesystem::path & directory, const data::FormatSet & formats, core::Diagnostics & diagnostics)
+{
+    std::vector<std::filesystem::path> found;
+    std::vector<std::filesystem::path> pending{ directory };
+    while (!pending.empty())
+    {
+        const std::filesystem::path folder = std::move(pending.back());
+        pending.pop_back();
+        const auto entries = entriesOf(folder);
+        if (!entries.has_value())
         {
-            found.push_back(entry.path());
+            diagnostics.push_back(fileError(folder, std::format("cannot read folder: {}", entries.error().message())));
+            continue;
+        }
+        for (const std::filesystem::directory_entry & entry : *entries)
+        {
+            std::error_code error;
+            if (entry.is_directory(error) && !entry.is_symlink(error))
+            {
+                pending.push_back(entry.path());
+            }
+            else if (isSupportedFile(entry, formats))
+            {
+                found.push_back(entry.path());
+            }
         }
     }
     std::ranges::sort(found);
@@ -152,7 +203,8 @@ struct Document
 /// @brief Expands files and directories (recursively) into the sorted list of files with a supported extension.
 /// @param[in] paths        files and directories.
 /// @param[in] formats      the supported formats.
-/// @param[in,out] diagnostics  receives an error for every path that does not exist.
+/// @param[in,out] diagnostics  receives an error for every path that does not exist and every folder
+///                             that cannot be read.
 /// @return the files.
 [[nodiscard]] std::vector<std::filesystem::path>
     collectFiles(std::span<const std::filesystem::path> paths, const data::FormatSet & formats, core::Diagnostics & diagnostics)
@@ -163,7 +215,7 @@ struct Document
         std::error_code error;
         if (std::filesystem::is_directory(path, error))
         {
-            files.append_range(filesBelow(path, formats));
+            files.append_range(filesBelow(path, formats, diagnostics));
         }
         else if (std::filesystem::is_regular_file(path, error))
         {
@@ -202,51 +254,6 @@ void addLibraryDocument(Workspace & workspace, const Document & document)
     workspace.catalog = std::move(*catalog);
 }
 
-/// @brief Decodes a flow document against the workspace's catalog and adds the flow, or its errors.
-/// @param[in,out] workspace  the workspace.
-/// @param[in] document       the flow document.
-void addFlowDocument(Workspace & workspace, const Document & document)
-{
-    auto flow = model::decodeFlow(workspace.catalog, document.content, document.path.string());
-    if (!flow.has_value())
-    {
-        std::ranges::move(flow.error(), std::back_inserter(workspace.diagnostics));
-        return;
-    }
-    workspace.flows.emplace_back(document.path, std::move(*flow));
-}
-
-/// @brief Lists the files with a supported extension directly in a folder (not in its sub-folders).
-/// @param[in] folder   the folder.
-/// @param[in] formats  the supported formats.
-/// @return the files, sorted; those read before an error if the folder cannot be read completely.
-[[nodiscard]] std::vector<std::filesystem::path> filesIn(const std::filesystem::path & folder, const data::FormatSet & formats)
-{
-    std::error_code error;
-    std::vector<std::filesystem::path> found;
-    // increment(error) instead of a range-for, whose ++ throws when reading the folder fails.
-    for (std::filesystem::directory_iterator entry{ folder, error }; !error && entry != std::filesystem::directory_iterator{};
-         entry.increment(error))
-    {
-        if (entry->is_regular_file(error) && formats.forPath(entry->path()).has_value())
-        {
-            found.push_back(entry->path());
-        }
-    }
-    std::ranges::sort(found);
-    return found;
-}
-
-/// @brief The path that identifies a file however it was named (relative, with "..", through links).
-/// @param[in] file  the file.
-/// @return its canonical path, or its absolute normal path if that cannot be determined.
-[[nodiscard]] std::filesystem::path fileIdentity(const std::filesystem::path & file)
-{
-    std::error_code error;
-    std::filesystem::path canonical = std::filesystem::weakly_canonical(file, error);
-    return error ? std::filesystem::absolute(file, error).lexically_normal() : canonical;
-}
-
 /// @brief The ids of the libraries a flow document names in its "libraries" member.
 /// @param[in] document  the flow document.
 /// @return the ids; members that are no strings are left out (decoding the flow reports them).
@@ -264,6 +271,69 @@ void addFlowDocument(Workspace & workspace, const Document & document)
         }
     }
     return ids;
+}
+
+/// @brief Warns about libraries whose types a flow uses although its document does not name them: such a flow
+/// loads only together with these libraries, not on its own. The loaded flow names them, so saving it
+/// repairs the file.
+/// @param[in,out] workspace  the workspace; receives one warning per library.
+/// @param[in] document       the flow document.
+/// @param[in] flow           the flow decoded from it.
+void reportUnnamedLibraries(Workspace & workspace, const Document & document, const model::Flow & flow)
+{
+    const core::Location location{ .source = document.path.string(), .pointer = "/libraries", .column = std::nullopt };
+    const std::vector<std::string> named = namedLibraries(document);
+    for (const std::string & id : flow.libraries)
+    {
+        if (!std::ranges::contains(named, id))
+        {
+            std::string message = std::format("library '{}' is used but not listed", id);
+            workspace.diagnostics.push_back(core::warning(location, std::move(message)));
+        }
+    }
+}
+
+/// @brief Decodes a flow document against the workspace's catalog and adds the flow, or its errors.
+/// @param[in,out] workspace  the workspace.
+/// @param[in] document       the flow document.
+void addFlowDocument(Workspace & workspace, const Document & document)
+{
+    auto flow = model::decodeFlow(workspace.catalog, document.content, document.path.string());
+    if (!flow.has_value())
+    {
+        std::ranges::move(flow.error(), std::back_inserter(workspace.diagnostics));
+        return;
+    }
+    reportUnnamedLibraries(workspace, document, *flow);
+    workspace.flows.emplace_back(document.path, std::move(*flow));
+}
+
+/// @brief Lists the files with a supported extension directly in a folder (not in its sub-folders).
+/// @param[in] folder   the folder.
+/// @param[in] formats  the supported formats.
+/// @return the files, sorted; none if the folder cannot be read.
+[[nodiscard]] std::vector<std::filesystem::path> filesIn(const std::filesystem::path & folder, const data::FormatSet & formats)
+{
+    const auto supported = [&formats](const std::filesystem::directory_entry & entry)
+    {
+        return isSupportedFile(entry, formats);
+    };
+    const auto path_of = [](const std::filesystem::directory_entry & entry)
+    {
+        return entry.path();
+    };
+    const auto entries = entriesOf(folder).value_or({});
+    return entries | std::views::filter(supported) | std::views::transform(path_of) | std::ranges::to<std::vector>();
+}
+
+/// @brief The path that identifies a file however it was named (relative, with "..", through links).
+/// @param[in] file  the file.
+/// @return its canonical path, or its absolute normal path if that cannot be determined.
+[[nodiscard]] std::filesystem::path fileIdentity(const std::filesystem::path & file)
+{
+    std::error_code error;
+    std::filesystem::path canonical = std::filesystem::weakly_canonical(file, error);
+    return error ? std::filesystem::absolute(file, error).lexically_normal() : canonical;
 }
 
 /// @brief The id of a library document.

@@ -175,7 +175,7 @@ private:
         }
         if (bench.session().document().hasFlow())
         {
-            bench.session().saveAs(path);
+            bench.session().requestSaveAs(path);
         }
     }
 

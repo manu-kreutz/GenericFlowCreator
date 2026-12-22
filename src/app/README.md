@@ -6,6 +6,12 @@ but that none of the given paths holds is looked for in the flow's own folder (n
 flow file opened on its own finds the library next to it. `gfc.app` depends on no file format;
 front-ends pass a `data::FormatSet`. Files larger than 16 MiB are rejected before reading.
 
+- **Saving** never damages a file: `saveFlow` writes with `core::replaceFile`, so a failed save (e.g. a full
+  disk) leaves the old content in place.
+- **Folders that cannot be read** are errors in the diagnostics; the files of all other folders are loaded.
+- **A library that a flow uses but does not list** is a warning: the flow loads, but only together with that
+  library. The loaded flow lists it, so saving the flow repairs the file.
+
 ## Component diagram
 
 ```mermaid

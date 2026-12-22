@@ -245,6 +245,25 @@ TEST(LinkTypes, AreCheckedWhenAFlowIsDecoded)
     EXPECT_EQ(flowError(R"(, "type": "cable.c16")", ""), "a link without a type has no parameters");
 }
 
+TEST(LinkTypes, AddTheirLibraryToTheFlow)
+{
+    const auto both = gfc::model::addLibrary(catalog(),
+                                             parse(R"({"format": "gfc.library/1", "library": {"id": "cables", "version": "1"},
+        "link_types": [{"id": "other_cable", "carries": "ac3"}]})"),
+                                             "cables.json");
+    ASSERT_TRUE(both.has_value());
+    const Flow plain = flow(*both);
+    ASSERT_EQ(plain.libraries, std::vector<std::string>{ "test" });
+    const std::vector<std::string> expected{ "test", "cables" };
+
+    EXPECT_EQ(gfc::model::setLinkType(*both, plain, pin("h.in[0]"), "other_cable")->libraries, expected);
+
+    Link link = *plain.findLink(pin("h.in[1]"));
+    link.type = "other_cable";
+    const Flow unlinked = gfc::model::disconnect(plain, link.to).value();
+    EXPECT_EQ(gfc::model::connect(*both, unlinked, link)->libraries, expected);
+}
+
 TEST(LinkTypes, CanBeSetChangedAndRemoved)
 {
     const Catalog loaded = catalog();
