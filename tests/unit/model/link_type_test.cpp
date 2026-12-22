@@ -146,8 +146,22 @@ TEST(LinkTypes, RejectInvalidDefinitions)
     EXPECT_EQ(libraryError(R"("defaults": { "I_z": "20 A" })", R"("defaults": { "I_z": "A" })"), "number expected");
     EXPECT_EQ(libraryError(R"("defaults": { "I_z": "20 A" })", R"("defaults": { "I_z": 20 })"), "expected a string, got number");
     EXPECT_EQ(libraryError(R"({ "from": "C16", "to": "C16" })", R"({ "from": "C16" })"), "missing member 'to'");
+    EXPECT_EQ(libraryError(R"({ "from": "C16", "to": "C16" })", R"({ "to": "C16" })"), "missing member 'from'");
     EXPECT_EQ(libraryError(R"("description": "thick",)", R"("colour": "red",)"), "unknown member 'colour'");
     EXPECT_EQ(libraryError(R"("title": "Cable",)", R"("pins": [],)"), "unknown member 'pins'");
+}
+
+TEST(LinkTypes, AreUniqueAcrossLibraries)
+{
+    const auto twice = gfc::model::addLibrary(catalog(),
+                                              parse(R"({
+      "format": "gfc.library/1",
+      "library": { "id": "other", "version": "1" },
+      "link_types": [ { "id": "wire", "carries": "dc" } ]
+    })"),
+                                              "other.json");
+    ASSERT_FALSE(twice.has_value());
+    EXPECT_EQ(twice.error().front().message, "link type 'wire' is already defined");
 }
 
 constexpr std::string_view FLOW = R"({
@@ -266,6 +280,22 @@ TEST(LinkTypes, CanBeSetChangedAndRemoved)
                       return node.id == "b";
                   });
     EXPECT_EQ(gfc::model::setLinkType(loaded, broken, pin("h.in[1]"), "cable").error(), "unknown node 'b'");
+}
+
+TEST(LinkTypes, DropAParameterTheNewTypeRefuses)
+{
+    // Another link type for ac3 pins whose "length" is no length.
+    std::string text{ LIBRARY };
+    const std::string_view wire = R"("carries": "dc", "parameters": [ { "name": "gauge", "kind": "area", "default": "1 mm2" } ])";
+    text.replace(text.find(wire),
+                 wire.size(),
+                 R"("carries": "ac3", "parameters": [ { "name": "length", "kind": "current", "default": "1 A" } ])");
+    const Catalog loaded = gfc::model::addLibrary(Catalog{}, parse(text), "test.json").value();
+
+    const Flow edited = gfc::model::setLinkType(loaded, flow(loaded), pin("h.in[0]"), "wire").value();
+
+    EXPECT_EQ(edited.findLink(pin("h.in[0]"))->type, "wire");
+    EXPECT_TRUE(edited.findLink(pin("h.in[0]"))->parameters.empty()); // "25 m" is no current
 }
 
 TEST(LinkTypes, ParametersCanBeSet)

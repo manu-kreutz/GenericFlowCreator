@@ -433,14 +433,10 @@ struct LinkView
 /// @return the view; its label width is 0.
 [[nodiscard]] LinkView linkView(const model::Catalog & catalog, const model::Link & link, core::OptionalRef<engine::Evaluation> evaluation)
 {
-    LinkView view{
-        .to = link.to,
-        .label = linkLabel(catalog, link, evaluation),
-        .status = linkStatus(link, evaluation),
-        .label_size = {},
-        .rows = {},
-        .badges = {},
-    };
+    LinkView view;
+    view.to = link.to;
+    view.label = linkLabel(catalog, link, evaluation);
+    view.status = linkStatus(link, evaluation);
     if (const auto result = linkResultOf(link, evaluation); result.has_value())
     {
         for (const engine::NamedValue & value : result->values)

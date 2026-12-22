@@ -315,10 +315,15 @@ public:
     bool commit(editor::Session & session, const std::string & parameter) GFC_PRE(following())
     {
         model::ParameterInput input{ .name = parameter, .text = _texts[parameter] };
-        const bool applied =
-            std::holds_alternative<model::PinRef>(_owner)
-                ? session.apply(editor::SetLinkParameter{ .to = std::get<model::PinRef>(_owner), .values = std::move(input) })
-                : session.apply(editor::SetParameter{ .node = std::get<std::string>(_owner), .values = std::move(input) });
+        bool applied = false;
+        if (const auto * link = std::get_if<model::PinRef>(&_owner); link != nullptr)
+        {
+            applied = session.apply(editor::SetLinkParameter{ .to = *link, .values = std::move(input) });
+        }
+        else
+        {
+            applied = session.apply(editor::SetParameter{ .node = std::get<std::string>(_owner), .values = std::move(input) });
+        }
         if (applied)
         {
             _errors.erase(parameter);

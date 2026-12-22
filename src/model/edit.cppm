@@ -554,7 +554,9 @@ struct LinkedPins
 /// @return the retyped link; its parameters are texts that `checkLinkType` parses.
 [[nodiscard]] Link retyped(const Catalog & catalog, const Link & link, std::string_view type)
 {
-    Link changed{ .from = link.from, .to = link.to, .type = std::string{ type }, .label = link.label, .parameters = {} };
+    Link changed = link;
+    changed.type = type;
+    changed.parameters.clear();
     const auto new_type = catalog.findLinkType(type);
     if (!new_type.has_value())
     {

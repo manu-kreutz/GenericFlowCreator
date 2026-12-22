@@ -139,7 +139,13 @@ void decodeNodes(ObjectReader & root, const Catalog & catalog, Flow & flow)
         reader.report(reader.location(), "pins are written as 'node.pin' or 'node.pin[index]'");
         return std::nullopt;
     }
-    return Link{ .from = *from, .to = *to, .type = std::move(type), .label = std::move(label), .parameters = std::move(parameters) };
+    Link link;
+    link.from = *from;
+    link.to = *to;
+    link.type = std::move(type);
+    link.label = std::move(label);
+    link.parameters = std::move(parameters);
+    return link;
 }
 
 /// @brief Reads the optional "links" member of a flow document and adds each link with `connect`.

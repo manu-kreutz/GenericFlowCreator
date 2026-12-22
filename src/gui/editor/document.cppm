@@ -465,12 +465,16 @@ private:
         std::vector<Problem> problems;
         for (const engine::NodeResult & result : _evaluation->nodes)
         {
-            const Problem owner{ .severity = {}, .source = result.node, .message = {}, .node = result.node, .link = std::nullopt };
+            Problem owner;
+            owner.source = result.node;
+            owner.node = result.node;
             addResultProblems(owner, result.checks, result.diagnostics, problems);
         }
         for (const engine::LinkResult & result : _evaluation->links)
         {
-            const Problem owner{ .severity = {}, .source = result.link, .message = {}, .node = std::nullopt, .link = result.to };
+            Problem owner;
+            owner.source = result.link;
+            owner.link = result.to;
             addResultProblems(owner, result.checks, result.diagnostics, problems);
         }
         return problems;

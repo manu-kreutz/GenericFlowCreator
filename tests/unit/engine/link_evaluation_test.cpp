@@ -28,7 +28,10 @@ constexpr std::string_view LIBRARY = R"~({
       "values": [ { "name": "I", "kind": "current", "formula": "P / U" } ],
       "checks": [ { "condition": "I <= I_max", "message": "{I} exceeds {I_max}" },
                   { "condition": "I > 0 A", "severity": "warning", "message": "no current" } ],
-      "caption": "{U}, {I}" }
+      "caption": "{U}, {I}" },
+    { "id": "fuse", "carries": "dc",
+      "parameters": [ { "name": "U", "kind": "voltage", "default": "0 V" } ],
+      "checks": [ { "condition": "P / U < 1 A", "message": "blown" } ] }
   ]
 })~";
 
@@ -92,6 +95,19 @@ TEST(LinkEvaluation, UsesTheLinksOwnParameters)
     const gfc::engine::LinkResult & wire = evaluation->links.front();
     EXPECT_DOUBLE_EQ(wire.values.front().value.elements.front(), 5.0);
     EXPECT_TRUE(wire.checks.front().passed);
+}
+
+TEST(LinkEvaluation, ReportsACheckWhoseConditionFails)
+{
+    const auto [catalog, flow] = load(R"([ { "from": "a.out", "to": "s.in[0]", "type": "fuse" } ])");
+    const auto evaluation = gfc::engine::evaluate(catalog, flow);
+    ASSERT_TRUE(evaluation.has_value());
+    const gfc::engine::LinkResult & fuse = evaluation->links.front();
+    EXPECT_FALSE(fuse.complete());
+    EXPECT_TRUE(fuse.checks.empty());
+    ASSERT_EQ(fuse.diagnostics.size(), 1U);
+    EXPECT_EQ(fuse.diagnostics.front().location.pointer, "/checks");
+    EXPECT_TRUE(fuse.diagnostics.front().message.starts_with("check 'P / U < 1 A': ")) << fuse.diagnostics.front().message;
 }
 
 TEST(LinkEvaluation, ReportsWhatCannotBeComputed)

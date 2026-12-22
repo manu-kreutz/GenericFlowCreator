@@ -165,6 +165,33 @@ TEST(CliPrintEvaluation, PrintsSharedNodesOnceAndCountsProblems)
     EXPECT_EQ(out.str(), "B (b: t)\n  error: bad\n  info: note\n    a (a: t)\nc (c: t)\n  error: broken\n    a (a, see above)\n");
 }
 
+TEST(CliPrintEvaluation, NamesALinkOfAnUnknownTypeByTheTypeId)
+{
+    gfc::model::Flow flow;
+    flow.nodes.push_back({ .id = "a", .type = "t", .label = {}, .parameters = {} });
+    flow.nodes.push_back({ .id = "b", .type = "t", .label = {}, .parameters = {} });
+    gfc::model::Link cable;
+    cable.from = { .node = "a", .pin = "x", .index = 0 };
+    cable.to = { .node = "b", .pin = "in", .index = 0 };
+    cable.type = "cable";
+    flow.links.push_back(cable);
+
+    gfc::engine::Evaluation evaluation;
+    evaluation.nodes.resize(2);
+    gfc::engine::LinkResult result;
+    result.to = cable.to;
+    result.link = "a.x -> b.in";
+    result.type = "cable";
+    result.diagnostics.push_back(gfc::core::error({}, "unknown link type 'cable'"));
+    evaluation.links.push_back(result);
+
+    std::ostringstream out;
+    const auto summary = gfc::cli::printEvaluation(out, gfc::model::Catalog{}, flow, evaluation);
+
+    EXPECT_EQ(summary.errors, 1U);
+    EXPECT_TRUE(out.str().contains("via cable (a.x -> b.in: cable)\n")) << out.str(); // no title and no caption
+}
+
 /// Stream buffer that fails every write, to provoke stream errors.
 class FailingStreamBuffer : public std::streambuf
 {

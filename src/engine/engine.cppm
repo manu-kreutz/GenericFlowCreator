@@ -608,15 +608,10 @@ void evaluateChecks(const model::Catalog & catalog,
     evaluateLink(const model::Catalog & catalog, const model::Flow & flow, const model::Link & link, const OutputStore & outputs)
 {
     GFC_ASSERT(link.typed());
-    LinkResult result{
-        .to = link.to,
-        .link = model::linkName(catalog, flow, link),
-        .type = link.type,
-        .caption = {},
-        .values = {},
-        .checks = {},
-        .diagnostics = {},
-    };
+    LinkResult result;
+    result.to = link.to;
+    result.link = model::linkName(catalog, flow, link);
+    result.type = link.type;
     const auto type = catalog.findLinkType(link.type);
     if (!type.has_value())
     {

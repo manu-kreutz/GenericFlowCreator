@@ -134,8 +134,10 @@ struct EndMove
         return pin.direction;
     };
     const bool started_at_input = scene.pin(start).transform(direction_of) == model::Direction::INPUT;
-    return started_at_input ? model::Link{ .from = end, .to = start, .type = {}, .label = {}, .parameters = {} }
-                            : model::Link{ .from = start, .to = end, .type = {}, .label = {}, .parameters = {} };
+    model::Link link;
+    link.from = started_at_input ? end : start;
+    link.to = started_at_input ? start : end;
+    return link;
 }
 
 /// The pointer interaction of the editor view: a state machine over the gestures Idle, Panning,
@@ -198,21 +200,20 @@ public:
     {
         if (const auto * rewiring = std::get_if<RewiringLink>(&_state); rewiring != nullptr)
         {
-            return DraggedLink{
-                .from = rewiring->fixed,
-                .pointer = rewiring->pointer,
-                .target = rewiring->target,
-                .rewiring = rewiring->original,
-            };
+            DraggedLink dragged;
+            dragged.from = rewiring->fixed;
+            dragged.pointer = rewiring->pointer;
+            dragged.target = rewiring->target;
+            dragged.rewiring = rewiring->original;
+            return dragged;
         }
         if (const auto * connecting = std::get_if<ConnectingPin>(&_state); connecting != nullptr)
         {
-            return DraggedLink{
-                .from = connecting->from,
-                .pointer = connecting->pointer,
-                .target = connecting->target,
-                .rewiring = std::nullopt,
-            };
+            DraggedLink dragged;
+            dragged.from = connecting->from;
+            dragged.pointer = connecting->pointer;
+            dragged.target = connecting->target;
+            return dragged;
         }
         return std::nullopt;
     }

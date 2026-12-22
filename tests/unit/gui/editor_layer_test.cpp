@@ -1423,6 +1423,20 @@ TEST_F(ExampleLayer, ChoosingTheCurrentTypeOfALinkChangesNothing)
     EXPECT_FALSE(layer.session().document().canUndo());
 }
 
+TEST_F(ExampleLayer, MakesACableAPlainConnectionInTheInspector)
+{
+    bench().session().focusLink(foodFeed());
+    settle(layer, context);
+
+    focusPanel(layer, context, gfc::gui::InspectorPanel::info());
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_Enter });
+    pressKeys(layer, context, { ImGuiKey_Home, ImGuiKey_Enter }); // "none" is the first choice
+    settle(layer, context);
+
+    EXPECT_FALSE(flow().findLink(foodFeed())->typed());
+    EXPECT_TRUE(panelDrawn(gfc::gui::InspectorPanel::info()));
+}
+
 TEST_F(ExampleLayer, FocusesTheLinkOfAProblem)
 {
     focusPanel(layer, context, gfc::gui::ProblemsPanel::info());

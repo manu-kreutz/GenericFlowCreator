@@ -438,9 +438,14 @@ public:
         {
             apply(ConnectPins{ .link = *result.link_request });
         }
-        if (result.rewire_request.has_value() && apply(RewireLink{ .to = result.rewire_request->to, .link = result.rewire_request->link }))
+        if (result.rewire_request.has_value())
         {
-            selectLink(result.rewire_request->link.to); // the moved link stays selected
+            const RewireRequest & request = *result.rewire_request;
+            const bool moved = apply(RewireLink{ .to = request.to, .link = request.link });
+            if (moved)
+            {
+                selectLink(request.link.to); // the moved link stays selected
+            }
         }
         refresh(measure); // an edit of this frame is shown in this frame's painting
         const auto dragged = _interaction.draggedLink();
@@ -501,6 +506,36 @@ private:
         _fit_pending = false;
     }
 
+    /// @brief The link that dropping the dragged link on a pin makes.
+    /// @param[in] scene    the drawn flow.
+    /// @param[in] dragged  the dragged link.
+    /// @param[in] target   the pin it is dropped on.
+    /// @return the new link, or the selected link with its moved end.
+    [[nodiscard]] static model::Link droppedLink(const Scene & scene, const DraggedLink & dragged, const model::PinRef & target)
+    {
+        if (dragged.rewiring.has_value())
+        {
+            return rewiredLink(*dragged.rewiring, { .fixed = dragged.from, .target = target });
+        }
+        return orientedLink(scene, dragged.from, target);
+    }
+
+    /// @brief Checks a dropped link against the model rules without changing the flow.
+    /// @param[in] dragged  the dragged link.
+    /// @param[in] link     the link that dropping it makes.
+    /// @return nothing, or why the link would be refused.
+    [[nodiscard]] std::expected<void, std::string> checkDropped(const DraggedLink & dragged, const model::Link & link) const
+    {
+        if (!dragged.rewiring.has_value())
+        {
+            return _document.check(ConnectPins{ .link = link });
+        }
+        RewireLink edit;
+        edit.to = dragged.rewiring->to;
+        edit.link = link;
+        return _document.check(edit);
+    }
+
     /// @brief Checks the link being dragged (a new link, or the selected link with a moved end) against the
     /// model rules and describes it for painting. The check runs only when the pair of pins changes, not
     /// every frame.
@@ -521,14 +556,10 @@ private:
             _link_hint.reset();
             return LinkPreview{ .from = from, .to = dragged->pointer, .verdict = LinkVerdict::OPEN };
         }
-        const model::Link link = dragged->rewiring.has_value()
-                                     ? rewiredLink(*dragged->rewiring, { .fixed = dragged->from, .target = *dragged->target })
-                                     : orientedLink(scene, dragged->from, *dragged->target);
+        const model::Link link = droppedLink(scene, *dragged, *dragged->target);
         if (_link_check != link)
         {
-            const std::expected<void, std::string> fits = dragged->rewiring.has_value()
-                                                              ? _document.check(RewireLink{ .to = dragged->rewiring->to, .link = link })
-                                                              : _document.check(ConnectPins{ .link = link });
+            const std::expected<void, std::string> fits = checkDropped(*dragged, link);
             _link_hint = fits.has_value() ? std::nullopt : std::optional{ fits.error() };
             _link_check = link;
         }
