@@ -78,12 +78,14 @@ scalar, or vector over an index set (`power[phases]`).
 | `values[i].formula` | parameters, input pin fields, values `0 … i-1`, index sets |
 | `outputs` | parameters, input pin fields, all values |
 | `checks` (`condition`, `{…}` in `message`) | the above plus output pin fields |
+| link type `values[i].formula` | parameters, carried fields by bare name (`S`), values `0 … i-1`, index sets |
+| link type `checks`, `caption` | the same with all values |
 
 Output pin fields are written by `outputs`, never read by values or outputs.
 
 ## Run-time errors
 
-Overflow, division by zero and `sqrt` of a negative number are evaluation errors of the node, not
+Overflow, division by zero and `sqrt` of a negative number are evaluation errors of the node or link, not
 load errors. Guard divisors whose parameters may be zero with a check (`U_phase > 0 V`).
 
 ## Patterns

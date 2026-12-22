@@ -5,9 +5,10 @@ Subcommands:
   units      built-in quantity kinds (with dimension) and unit symbols, from src/units/catalogue.cppm
   limits     robustness limits, formula keywords and functions, from the C++ sources
   libraries  every gfc.library/1 file found under the given paths: index sets, kinds, units,
-             pin types and node types (parameters, pins, values, outputs, checks)
+             pin types, node types (parameters, pins, values, outputs, checks) and link types
+             (carried pin type, connectors, parameters, values, checks, caption, variants)
   flows      every gfc.flow/1 file found under the given paths: libraries, nodes with their types and
-             parameter overrides, links; shows which flows a library change affects
+             parameter overrides, links with their types; shows which flows a library change affects
 
 Usage: gfc_catalog.py [--root DIR] units | limits | libraries [PATH...] | flows [PATH...]
 """
@@ -163,26 +164,89 @@ def pin_text(pin):
     return text
 
 
+def print_header(definition):
+    """Prints the id, title and description of a node type or link type.
+
+    :param definition: the node type or link type object.
+    """
+    print(f'\n#### `{definition.get("id")}` — {definition.get("title", "")}\n')
+    if definition.get('description'):
+        print(f'{definition["description"]}\n')
+
+
+def print_parameters(definition):
+    """Prints the parameters of a node type or link type.
+
+    :param definition: the node type or link type object.
+    """
+    for parameter in definition.get('parameters', []):
+        print(f'- parameter `{parameter.get("name")}`: {parameter.get("kind")}, default `{parameter.get("default")}`'
+              + (f' — {parameter["description"]}' if parameter.get('description') else ''))
+
+
+def print_values(definition):
+    """Prints the named values of a node type or link type.
+
+    :param definition: the node type or link type object.
+    """
+    for value in definition.get('values', []):
+        kind = f' ({value["kind"]})' if 'kind' in value else ''
+        print(f'- value `{value.get("name")}`{kind} = `{value.get("formula")}`')
+
+
+def print_checks(definition):
+    """Prints the checks of a node type or link type.
+
+    :param definition: the node type or link type object.
+    """
+    for check in definition.get('checks', []):
+        print(f'- check [{check.get("severity", "error")}] `{check.get("condition")}`')
+
+
 def print_node_type(node_type):
     """Prints one node type of a library.
 
     :param node_type: the node type object.
     """
-    print(f'\n#### `{node_type.get("id")}` — {node_type.get("title", "")}\n')
-    if node_type.get('description'):
-        print(f'{node_type["description"]}\n')
-    for parameter in node_type.get('parameters', []):
-        print(f'- parameter `{parameter.get("name")}`: {parameter.get("kind")}, default `{parameter.get("default")}`'
-              + (f' — {parameter["description"]}' if parameter.get('description') else ''))
+    print_header(node_type)
+    print_parameters(node_type)
     for pin in node_type.get('pins', []):
         print(f'- pin {pin_text(pin)}')
-    for value in node_type.get('values', []):
-        kind = f' ({value["kind"]})' if 'kind' in value else ''
-        print(f'- value `{value.get("name")}`{kind} = `{value.get("formula")}`')
+    print_values(node_type)
     for target, formula in node_type.get('outputs', {}).items():
         print(f'- output `{target}` = `{formula}`')
-    for check in node_type.get('checks', []):
-        print(f'- check [{check.get("severity", "error")}] `{check.get("condition")}`')
+    print_checks(node_type)
+
+
+def connectors_text(definition):
+    """Describes the connectors of a link type or variant.
+
+    :param definition: the link type or variant object.
+    :returns: e.g. "cee32 -> cee32" (output pin -> input pin), or an empty string if it names none.
+    """
+    ends = definition.get('connectors')
+    return f'{ends.get("from")} -> {ends.get("to")}' if ends else ''
+
+
+def print_link_type(link_type):
+    """Prints one link type of a library with its variants.
+
+    :param link_type: the link type object.
+    """
+    print_header(link_type)
+    print(f'- carries `{link_type.get("carries")}`')
+    if connectors_text(link_type):
+        print(f'- connectors {connectors_text(link_type)}')
+    print_parameters(link_type)
+    print_values(link_type)
+    print_checks(link_type)
+    if 'caption' in link_type:
+        print(f'- caption `{link_type["caption"]}`')
+    for variant in link_type.get('variants', []):
+        details = [f'{name} = {value}' for name, value in variant.get('defaults', {}).items()]
+        if connectors_text(variant):
+            details.insert(0, f'connectors {connectors_text(variant)}')
+        print(f'- variant `{variant.get("id")}`' + (f': {", ".join(details)}' if details else ''))
 
 
 def print_libraries(paths):
@@ -211,7 +275,21 @@ def print_libraries(paths):
         print('\n### Node types')
         for node_type in document.get('node_types', []):
             print_node_type(node_type)
+        if document.get('link_types'):
+            print('\n### Link types')
+        for link_type in document.get('link_types', []):
+            print_link_type(link_type)
         print()
+
+
+def parameters_text(instance):
+    """Lists the parameter values a node or link sets.
+
+    :param instance: the node or link object of a flow.
+    :returns: e.g. " (length = 75 m)", or an empty string if it sets none.
+    """
+    parameters = ', '.join(f'{name} = {value}' for name, value in instance.get('parameters', {}).items())
+    return f' ({parameters})' if parameters else ''
 
 
 def print_flows(paths):
@@ -227,10 +305,10 @@ def print_flows(paths):
         print(f'## Flow {path}\n')
         print(f'- libraries: {", ".join(document.get("libraries", []))}')
         for node in document.get('nodes', []):
-            parameters = ', '.join(f'{name} = {value}' for name, value in node.get('parameters', {}).items())
-            print(f'- node `{node.get("id")}`: `{node.get("type")}`' + (f' ({parameters})' if parameters else ''))
+            print(f'- node `{node.get("id")}`: `{node.get("type")}`{parameters_text(node)}')
         for link in document.get('links', []):
-            print(f'- link {link.get("from")} -> {link.get("to")}')
+            link_type = f': `{link["type"]}`' if 'type' in link else ''
+            print(f'- link {link.get("from")} -> {link.get("to")}{link_type}{parameters_text(link)}')
         print()
 
 

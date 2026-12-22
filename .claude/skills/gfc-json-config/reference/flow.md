@@ -31,14 +31,22 @@ Nodes are applied in order; a link may only name nodes that are declared.
 
 - `from` (req): an **output** pin, `<node>.<pin>`.
 - `to` (req): an **input** pin; members of a group as `<node>.<pin>[<i>]`, zero-based, `i < count`.
+- `type` (opt): full link type id of a listed library, variants included (`cable.h07rn_f.5g4`). Its
+  `carries` must be the pins' pin type. Without it the link is a plain connection.
+- `label` (opt): text for people, shown on the link.
+- `parameters` (opt, only with `type`): object `name → string`, only names the link type declares; store
+  **only values that differ from the default** of that type or variant.
 - Both pins have the same pin type.
-- If both pins name a connector, the connectors are equal (`cee32` into `cee32`).
+- If both pins name a connector, the connectors are equal (`cee32` into `cee32`). If the link type has
+  `connectors`, its `from` must fit the output pin and its `to` the input pin instead.
 - Each pin takes at most one link: no fan-out from an output, no two links into one input.
 - The links form no cycle.
 - Unconnected pins are allowed and contribute nothing.
 
 Remember the library's data direction: in `power.events` demand flows from consumers to the supply,
 so links run `consumer.supply → distributor.outlets[i]` and `distributor.supply → generator.outlets[i]`.
+
+A typed link: `{ "from": "food.supply", "to": "main.outlets[1]", "type": "cable.h07rn_f.5g4", "label": "Food court feed", "parameters": { "length": "75 m" } }`
 
 ## Planning a flow
 
@@ -47,8 +55,10 @@ so links run `consumer.supply → distributor.outlets[i]` and `distributor.suppl
 3. Assign each link to a free group member; count members per group (a 6-outlet distributor takes six
    consumers at most). Check connectors before choosing a node type: a `cee32` supply only fits a
    `cee32` outlet.
-4. Order `nodes` from the root (supply) towards the leaves and `links` likewise; GFC keeps the order.
-5. Validate, then evaluate, and show the user the warnings and errors the checks raise.
+4. If the libraries have link types that carry the pin type (`gfc_catalog.py libraries`), choose one per
+   real cable or pipe: connectors first, then the size. Ask for the lengths, or say which you assumed.
+5. Order `nodes` from the root (supply) towards the leaves and `links` likewise; GFC keeps the order.
+6. Validate, then evaluate, and show the user the warnings and errors the checks raise, on nodes and on typed links.
 
 ## Skeleton
 
@@ -61,7 +71,8 @@ so links run `consumer.supply → distributor.outlets[i]` and `distributor.suppl
     { "id": "<id>", "type": "<category.type>", "label": "<text>", "parameters": { "<name>": "<number> <unit>" } }
   ],
   "links": [
-    { "from": "<id>.<output pin>", "to": "<id>.<input pin>[0]" }
+    { "from": "<id>.<output pin>", "to": "<id>.<input pin>[0]" },
+    { "from": "<id>.<output pin>", "to": "<id>.<input pin>[1]", "type": "<link type>", "parameters": { "<name>": "<number> <unit>" } }
   ],
   "layout": {}
 }
