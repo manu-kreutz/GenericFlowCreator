@@ -110,4 +110,17 @@ private:
     bool _visible{}; ///< Result of ImGui::Begin.
 };
 
+/// @brief Begins a dialog that asks the user a question and blocks the rest of the window, opening it if needed.
+/// @param[in] id  the title and ImGui id of the dialog.
+/// @return true if the dialog is drawn; then ImGui::EndPopup must follow.
+[[nodiscard]] bool beginQuestion(const char * id)
+{
+    if (!ImGui::IsPopupOpen(id))
+    {
+        ImGui::OpenPopup(id);
+    }
+    constexpr ImGuiWindowFlags FLAGS = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
+    return ImGui::BeginPopupModal(id, nullptr, FLAGS);
+}
+
 } // namespace gfc::gui

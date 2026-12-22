@@ -168,7 +168,31 @@ template<ParameterOwner T>
     return {};
 }
 
-/// @brief Adds a node.
+/// @brief Adds a library to the libraries a flow needs, unless it is one of them already, so that the saved
+/// flow finds the types it uses again.
+/// @param[in,out] flow  the flow.
+/// @param[in] id        the library id.
+void requireLibrary(Flow & flow, const std::string & id)
+{
+    if (!std::ranges::contains(flow.libraries, id))
+    {
+        flow.libraries.push_back(id);
+    }
+}
+
+/// @brief Adds the library of a link's type to the libraries a flow needs.
+/// @param[in] catalog   the loaded libraries.
+/// @param[in,out] flow  the flow.
+/// @param[in] link      the link; one without a type needs no library.
+void requireLibraryOf(const Catalog & catalog, Flow & flow, const Link & link)
+{
+    if (const auto type = catalog.findLinkType(link.type); type.has_value())
+    {
+        requireLibrary(flow, type->library);
+    }
+}
+
+/// @brief Adds a node. The library that defines its type is added to the libraries of the flow.
 /// @param[in] catalog  the loaded libraries.
 /// @param[in] flow     the flow to edit.
 /// @param[in] node     the new node; its parameter texts are parsed and checked.
@@ -199,6 +223,7 @@ template<ParameterOwner T>
     {
         return std::unexpected{ std::move(parsed.error()) };
     }
+    requireLibrary(flow, type->library);
     flow.nodes.push_back(std::move(node));
     return flow;
 }
@@ -454,7 +479,8 @@ struct LinkedPins
 ///
 /// Both pins exist, the directions fit, the pin types are equal, the connectors fit, neither pin is
 /// already linked and the link does not create a cycle. A link with a type must name a link type that
-/// carries the pins' pin type, and its parameters must fit that type.
+/// carries the pins' pin type, and its parameters must fit that type; the library that defines it is added
+/// to the libraries of the flow.
 /// @param[in] catalog  the loaded libraries.
 /// @param[in] flow     the flow to edit.
 /// @param[in] link     the new link.
@@ -484,6 +510,7 @@ struct LinkedPins
     {
         return std::unexpected{ std::format("linking '{}' to '{}' would create a cycle", checked->from.node, checked->to.node) };
     }
+    requireLibraryOf(catalog, flow, *checked);
     flow.links.push_back(std::move(*checked));
     return flow;
 }
@@ -575,7 +602,8 @@ struct LinkedPins
 /// @brief Gives a link a type, changes it or removes it (an empty type).
 ///
 /// The link keeps every parameter value its new type has too; the new type must carry the pins' pin type
-/// and its connectors must fit the pins (as for `connect`).
+/// and its connectors must fit the pins (as for `connect`). The library that defines the type is added to the
+/// libraries of the flow.
 /// @param[in] catalog  the loaded libraries.
 /// @param[in] flow     the flow to edit.
 /// @param[in] to       the input pin of the link.
@@ -598,6 +626,7 @@ struct LinkedPins
     {
         return std::unexpected{ std::move(checked.error()) };
     }
+    requireLibraryOf(catalog, flow, *checked);
     **link = std::move(*checked);
     return flow;
 }

@@ -3,7 +3,8 @@
 The domain model as plain values: libraries with pin types, node types and link types (`Catalog`),
 flows with nodes and links (`Flow`; a link may have a type with its own parameters, e.g. a cable), and the edit operations that turn one flow into the next. Decoders read
 `data::Value` trees, reject unknown members and collect every error with its location. Loading a
-flow uses the same edit operations as interactive editing, so a loaded flow obeys the same rules.
+flow uses the same edit operations as interactive editing, so a loaded flow obeys the same rules. The
+operations that add a node or give a link a type also add the library of the type to `Flow::libraries`.
 
 | Partition | Purpose |
 |-----------|---------|

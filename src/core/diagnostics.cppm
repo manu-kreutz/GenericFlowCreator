@@ -110,6 +110,15 @@ using Diagnostics = std::vector<Diagnostic>;
     return { .severity = Severity::ERROR, .message = std::move(message), .location = std::move(location) };
 }
 
+/// @brief Creates a warning diagnostic.
+/// @param[in] location  where the problem is.
+/// @param[in] message   the description.
+/// @return the diagnostic.
+[[nodiscard]] Diagnostic warning(Location location, std::string message)
+{
+    return { .severity = Severity::WARNING, .message = std::move(message), .location = std::move(location) };
+}
+
 /// @brief Checks a list of diagnostics for errors.
 /// @param[in] diagnostics  the diagnostics to check.
 /// @return true if @p diagnostics contains at least one error.

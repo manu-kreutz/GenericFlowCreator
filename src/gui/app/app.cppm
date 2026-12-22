@@ -24,6 +24,7 @@ export import :menus;
 export import :panel;
 export import :panels;
 export import :path_dialog;
+export import :replace_dialog;
 export import :shortcuts_panel;
 export import :title_bar;
 export import :unsaved_dialog;
@@ -190,6 +191,7 @@ public:
             _path_dialog.show(*dialog, _bench.session());
         }
         _path_dialog.draw(_bench);
+        replaceDialog(_bench.session());
         unsavedDialog(_bench);
         carryOut(_bench.takeRequests(), context);
     }

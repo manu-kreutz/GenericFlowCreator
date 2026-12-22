@@ -2446,6 +2446,84 @@ TEST_F(OpenSession, SavesAFlowUnderAnotherFile)
     std::filesystem::remove(outside);
 }
 
+/// @brief Reads a whole file.
+/// @param[in] path  the file.
+/// @return its content.
+[[nodiscard]] std::string contentOf(const std::filesystem::path & path)
+{
+    std::ifstream file{ path, std::ios::binary };
+    return { std::istreambuf_iterator<char>{ file }, std::istreambuf_iterator<char>{} };
+}
+
+TEST_F(OpenSession, AsksBeforeSaveAsReplacesAnotherFile)
+{
+    const std::filesystem::path existing = copy.root() / "festival.json";
+    const std::string before = contentOf(existing);
+    session().newFlow();
+
+    session().requestSaveAs(existing);
+    EXPECT_EQ(session().replacing(), existing);
+    EXPECT_FALSE(session().idle()); // no command runs while the question waits
+    EXPECT_EQ(contentOf(existing), before);
+
+    session().cancelReplace();
+    EXPECT_EQ(session().replacing(), std::nullopt);
+    EXPECT_TRUE(session().takeSaveAsRequest()); // back to the file dialog
+    EXPECT_EQ(contentOf(existing), before);
+    EXPECT_FALSE(session().document().hasFile());
+
+    session().requestSaveAs(existing);
+    session().confirmReplace();
+    EXPECT_EQ(session().replacing(), std::nullopt);
+    EXPECT_EQ(session().document().path(), existing);
+    EXPECT_NE(contentOf(existing), before);
+}
+
+TEST_F(OpenSession, SavesWithoutAskingUnderANewNameOrItsOwn)
+{
+    EXPECT_CONTRACT_VIOLATION(session().confirmReplace());
+    EXPECT_CONTRACT_VIOLATION(session().cancelReplace());
+
+    session().requestSaveAs(copy.root() / "." / "festival.json"); // the flow's own file, written differently
+    EXPECT_EQ(session().replacing(), std::nullopt);
+    EXPECT_EQ(session().notice()->severity, gfc::core::Severity::INFO);
+
+    session().requestSaveAs(copy.root() / "new.json");
+    EXPECT_EQ(session().replacing(), std::nullopt);
+    EXPECT_TRUE(std::filesystem::exists(copy.root() / "new.json"));
+}
+
+TEST_F(OpenSession, OpeningOtherFilesDropsTheQuestionAboutReplacing)
+{
+    session().newFlow();
+    session().requestSaveAs(copy.root() / "festival.json");
+    ASSERT_TRUE(session().replacing().has_value());
+
+    const std::vector<std::filesystem::path> other{ example() }; // e.g. dropped onto the window
+    session().requestOpen(other);
+
+    EXPECT_EQ(session().replacing(), std::nullopt);
+}
+
+TEST_F(OpenSession, SavesTheLibraryOfAPlacedNodeWithTheFlow)
+{
+    // The folder holds the library, but the flow does not name it.
+    const std::filesystem::path file = copy.root() / "plain.json";
+    std::ofstream{ file } << R"({"format": "gfc.flow/1", "libraries": [], "nodes": []})";
+    std::filesystem::remove(copy.root() / "festival.json");
+    const std::vector<std::filesystem::path> folder{ copy.root() };
+    session().open(folder);
+
+    ASSERT_TRUE(session().placeNode("distributor.sub_32a", {}));
+    session().save();
+
+    const std::vector<std::filesystem::path> alone{ file };
+    session().open(alone); // needs the library to be named
+    EXPECT_TRUE(session().document().problems().empty());
+    ASSERT_TRUE(session().document().hasFlow());
+    EXPECT_EQ(session().document().flow().nodes.size(), 1U);
+}
+
 TEST_F(OpenSession, ListsTheErrorsOfNodesThatCannotBeEvaluated)
 {
     const gfc::editor::PlaceNode broken{ .node = typedNode("broken", "consumer.three_phase", { { "cos_phi", "0" } }), .position = {} };

@@ -1,5 +1,11 @@
 #include <gtest/gtest.h>
 
+#ifdef __unix__
+#    include <signal.h>       // NOLINT(modernize-deprecated-headers, hicpp-deprecated-headers): SIGXFSZ is POSIX
+#    include <sys/resource.h> // setrlimit: a folder that cannot be opened, even as root
+#    include <unistd.h>       // geteuid
+#endif
+
 import std;
 import gfc.app;
 import gfc.core;
@@ -199,6 +205,114 @@ TEST_F(AppTest, SavesFlowsThatLoadAgain)
               "unsupported file extension");
     EXPECT_EQ(gfc::app::saveFlow(directory / "no_such_dir" / "x.json", workspace.catalog, flow, formats).error().message,
               "cannot write file");
+}
+
+TEST_F(AppTest, KeepsTheFlowFileWhenSavingFails)
+{
+    const std::vector<fs::path> paths{ directory };
+    const gfc::app::Workspace workspace = gfc::app::load(paths, formats);
+    const auto & [path, flow] = workspace.flows.front();
+    const auto before = gfc::app::readFile(path);
+    ASSERT_TRUE(before.has_value());
+
+#ifdef __unix__
+    // A limit on the file size fails the write halfway, like a full disk. Every test runs in a process of its
+    // own.
+    constexpr rlim_t MAX_SIZE = 1024;
+    ASSERT_GT(before->size(), MAX_SIZE);
+    rlimit limit{};
+    ASSERT_EQ(getrlimit(RLIMIT_FSIZE, &limit), 0);
+    const rlimit small{ .rlim_cur = MAX_SIZE, .rlim_max = limit.rlim_max };
+    ASSERT_NE(std::signal(SIGXFSZ, SIG_IGN), SIG_ERR); // the write fails instead of ending the process
+    ASSERT_EQ(setrlimit(RLIMIT_FSIZE, &small), 0);
+    const auto saved = gfc::app::saveFlow(path, workspace.catalog, flow, formats);
+    setrlimit(RLIMIT_FSIZE, &limit);
+
+    ASSERT_FALSE(saved.has_value());
+    EXPECT_EQ(saved.error().message, "cannot write file");
+    EXPECT_EQ(gfc::app::readFile(path), before);
+#else
+    GTEST_SKIP() << "needs setrlimit";
+#endif
+}
+
+TEST_F(AppTest, WarnsAboutALibraryThatAFlowUsesButDoesNotList)
+{
+    write("unlisted.json", R"({"format": "gfc.flow/1", "libraries": [], "nodes": [{"id": "x", "type": "distributor.sub_32a"}]})");
+    const std::vector<fs::path> paths{ directory / "nested", directory / "unlisted.json" };
+
+    const gfc::app::Workspace workspace = gfc::app::load(paths, formats);
+
+    ASSERT_EQ(workspace.diagnostics.size(), 1U);
+    const gfc::core::Diagnostic & warning = workspace.diagnostics.front();
+    EXPECT_EQ(warning.severity, gfc::core::Severity::WARNING);
+    EXPECT_EQ(warning.message, "library 'power.events' is used but not listed");
+    EXPECT_EQ(warning.location.pointer, "/libraries");
+    ASSERT_EQ(workspace.flows.size(), 1U); // it still opens, and saving it lists the library
+    EXPECT_EQ(workspace.flows.front().second.libraries, std::vector<std::string>{ "power.events" });
+}
+
+TEST_F(AppTest, ReportsAFolderItCannotRead)
+{
+#ifdef __unix__
+    // Without free file descriptors no folder can be opened, whatever the user's rights (CI runs as root).
+    const std::vector<fs::path> paths{ directory };
+    rlimit limit{};
+    ASSERT_EQ(getrlimit(RLIMIT_NOFILE, &limit), 0);
+    const rlimit none{ .rlim_cur = 0, .rlim_max = limit.rlim_max };
+    ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &none), 0);
+    const gfc::app::Workspace workspace = gfc::app::load(paths, formats);
+    const auto unopened = gfc::app::readFile(directory / "festival.json");
+    setrlimit(RLIMIT_NOFILE, &limit);
+
+    ASSERT_EQ(workspace.diagnostics.size(), 1U);
+    EXPECT_TRUE(workspace.diagnostics.front().message.starts_with("cannot read folder: ")) << workspace.diagnostics.front().message;
+    EXPECT_EQ(workspace.diagnostics.front().location.source, directory.string());
+    EXPECT_TRUE(gfc::core::hasErrors(workspace.diagnostics)); // so gfc-cli fails (CLI-003)
+    ASSERT_FALSE(unopened.has_value());
+    EXPECT_EQ(unopened.error().message, "cannot open file for reading");
+#else
+    GTEST_SKIP() << "needs setrlimit";
+#endif
+}
+
+TEST_F(AppTest, DoesNotFollowLinksToFolders)
+{
+    std::error_code error;
+    fs::create_directory_symlink(directory, directory / "loop", error);
+    if (error)
+    {
+        GTEST_SKIP() << "cannot create links here: " << error.message(); // e.g. Windows without the right to
+    }
+    const std::vector<fs::path> paths{ directory };
+
+    const gfc::app::Workspace workspace = gfc::app::load(paths, formats);
+
+    EXPECT_TRUE(workspace.diagnostics.empty());
+    EXPECT_EQ(workspace.library_count, 1U); // each file once, not again through the link
+    EXPECT_EQ(workspace.flows.size(), 1U);
+}
+
+TEST_F(AppTest, LoadsTheReadableFoldersNextToAnUnreadableOne)
+{
+#ifdef __unix__
+    if (::geteuid() == 0)
+    {
+        GTEST_SKIP() << "permissions do not lock a folder for root";
+    }
+    fs::create_directories(directory / "locked");
+    fs::permissions(directory / "locked", fs::perms::none);
+    const std::vector<fs::path> paths{ directory };
+    const gfc::app::Workspace workspace = gfc::app::load(paths, formats);
+    fs::permissions(directory / "locked", fs::perms::owner_all);
+
+    ASSERT_EQ(workspace.diagnostics.size(), 1U);
+    EXPECT_EQ(workspace.diagnostics.front().location.source, (directory / "locked").string());
+    EXPECT_EQ(workspace.library_count, 1U);
+    EXPECT_EQ(workspace.flows.size(), 1U);
+#else
+    GTEST_SKIP() << "needs POSIX permissions";
+#endif
 }
 
 TEST_F(AppTest, RecognisesDocumentKinds)

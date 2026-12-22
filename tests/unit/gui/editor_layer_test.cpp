@@ -1139,6 +1139,86 @@ TEST_F(ExampleLayer, SavesUnderAnotherNameAndCancelsDialogs)
     EXPECT_TRUE(std::filesystem::exists(folder.path() / "festival.json.copy.json"));
 }
 
+/// @brief Tells whether a dialog was drawn in the last frame.
+/// @param[in] id  the title and ImGui id of the dialog.
+/// @return true if its window is active.
+[[nodiscard]] bool dialogDrawn(const char * id)
+{
+    const ImGuiWindow * window = ImGui::FindWindowByName(id);
+    return window != nullptr && window->Active;
+}
+
+/// @brief A point inside a button of the "Replace file" dialog, whose last row is "Replace" and "Cancel".
+/// @param[in] cancel  whether Cancel is meant.
+/// @return the screen point.
+[[nodiscard]] ImVec2 replaceDialogButton(bool cancel)
+{
+    const ImGuiWindow * dialog = ImGui::FindWindowByName(gfc::gui::REPLACE_DIALOG_ID);
+    const ImGuiStyle & style = ImGui::GetStyle();
+    const float replace_width = ImGui::CalcTextSize("Replace").x + (2.0F * style.FramePadding.x) + style.ItemSpacing.x;
+    const float bottom = dialog->Pos.y + dialog->Size.y - dialog->WindowPadding.y - (ImGui::GetFrameHeight() * 0.5F);
+    return { dialog->DC.CursorStartPos.x + (cancel ? replace_width : 0.0F) + 5.0F, bottom };
+}
+
+TEST_F(ExampleLayer, AsksBeforeReplacingAFile)
+{
+    const std::filesystem::path existing = folder.path() / "existing.json";
+    std::ofstream{ existing } << "precious";
+    const auto size = std::filesystem::file_size(existing);
+    const auto save_as_existing = [&]
+    {
+        pressKey(layer, context, ImGuiKey_A, true);
+        ImGui::GetIO().AddInputCharactersUTF8(existing.string().c_str());
+        HeadlessImGui::frame(layer, context);
+        pressKeys(layer, context, { ImGuiKey_Enter });
+        settle(layer, context);
+    };
+
+    openPathDialog(layer, context, true);
+    save_as_existing();
+    EXPECT_TRUE(dialogDrawn(gfc::gui::REPLACE_DIALOG_ID));
+
+    pressKeys(layer, context, { ImGuiKey_Escape }); // keep the file: back to the file dialog
+    settle(layer, context);
+    EXPECT_FALSE(dialogDrawn(gfc::gui::REPLACE_DIALOG_ID));
+    EXPECT_TRUE(dialogDrawn("Path"));
+    EXPECT_EQ(std::filesystem::file_size(existing), size);
+
+    save_as_existing();
+    ASSERT_TRUE(dialogDrawn(gfc::gui::REPLACE_DIALOG_ID));
+    click(layer, context, replaceDialogButton(true)); // Cancel does the same as Esc
+    settle(layer, context);
+    EXPECT_TRUE(dialogDrawn("Path"));
+    EXPECT_EQ(std::filesystem::file_size(existing), size);
+
+    save_as_existing();
+    ASSERT_TRUE(dialogDrawn(gfc::gui::REPLACE_DIALOG_ID));
+    click(layer, context, replaceDialogButton(false));
+    settle(layer, context);
+
+    EXPECT_FALSE(dialogOpen());
+    EXPECT_EQ(layer.session().document().path(), existing);
+    EXPECT_GT(std::filesystem::file_size(existing), size);
+}
+
+TEST_F(ExampleLayer, AsksAboutUnsavedChangesBeforeReplacing)
+{
+    ASSERT_TRUE(bench().session().placeNode("consumer.three_phase", {}));
+    std::ofstream{ folder.path() / "existing.json" } << "{}";
+    bench().session().requestSaveAs(folder.path() / "existing.json");
+    settle(layer, context);
+    ASSERT_TRUE(dialogDrawn(gfc::gui::REPLACE_DIALOG_ID));
+
+    EXPECT_TRUE(layer.onEvent(gfc::ui::WindowCloseRequested{}, context));
+    settle(layer, context);
+    EXPECT_TRUE(dialogDrawn(gfc::gui::UNSAVED_DIALOG_ID));
+    EXPECT_FALSE(dialogDrawn(gfc::gui::REPLACE_DIALOG_ID));
+
+    pressKeys(layer, context, { ImGuiKey_Escape }); // do not quit: the first question comes back
+    settle(layer, context);
+    EXPECT_TRUE(dialogDrawn(gfc::gui::REPLACE_DIALOG_ID));
+}
+
 /// @brief The window of the open file dialog.
 /// @return the dialog window, or nullptr if it is not open.
 [[nodiscard]] const ImGuiWindow * fileDialog()

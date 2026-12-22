@@ -391,6 +391,9 @@ functions `sum min max avg abs sqrt if positions`. Limits: 4096 characters, nest
 | GUI settings file | 1 MiB; ids ≤ 64 bytes, paths ≤ 4096 bytes, ≤ 256 panels or shortcuts, 10 recent files; invalid entries are skipped with a warning | `gui::detail::MAX_*`, `Settings::MAX_RECENT` |
 | GUI undo history | 200 steps per flow | `editor::History::DEFAULT_LIMIT` |
 
+Files are written completely or not at all (`core::replaceFile`): flows and settings go into a temporary
+file in the same folder, which then replaces the old file. A failed save keeps the old content.
+
 Syntax trees are stored as flat arrays with children before parents. Checker and evaluator walk them
 in a loop, so even `1+1+…+1` with thousands of terms needs no recursion.
 

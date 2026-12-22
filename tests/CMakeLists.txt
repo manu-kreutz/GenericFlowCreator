@@ -59,6 +59,7 @@ gfc_add_test(
     gfc_core_unit_tests
     SOURCES unit/core/strong_type_test.cpp
             unit/core/environment_test.cpp
+            unit/core/files_test.cpp
             unit/core/timestamp_test.cpp
             unit/core/logger_test.cpp
             unit/core/build_info_test.cpp

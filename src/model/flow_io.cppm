@@ -247,7 +247,8 @@ export namespace gfc::model {
 /// @brief Decodes a flow document.
 ///
 /// Nodes and links go through the same edit operations as interactive edits (`addNode`, `connect`),
-/// so a loaded flow obeys exactly the same rules.
+/// so a loaded flow obeys exactly the same rules. The same operations complete `Flow::libraries`: it names
+/// every library whose types the flow uses, also if the document leaves one out.
 /// @param[in] catalog   the loaded libraries.
 /// @param[in] document  the flow document (any format, see ARC-008).
 /// @param[in] source    file path or name used in diagnostics.

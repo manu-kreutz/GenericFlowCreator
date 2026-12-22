@@ -359,7 +359,8 @@ struct ConfigEnvironment
     return decodeSettings(*document);
 }
 
-/// @brief Writes the settings file, creating its folder if needed.
+/// @brief Writes the settings file, creating its folder if needed. If that fails, an existing file keeps its
+/// content.
 /// @param[in] path      the settings file; its extension selects the format.
 /// @param[in] formats   the supported file formats.
 /// @param[in] settings  the settings.
@@ -374,10 +375,7 @@ struct ConfigEnvironment
     }
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
-    std::ofstream file{ path, std::ios::binary | std::ios::trunc };
-    file << format->write(encodeSettings(settings));
-    file.close();
-    if (!file)
+    if (!core::replaceFile(path, format->write(encodeSettings(settings))))
     {
         return std::unexpected{ std::format("{}: cannot be written", path.string()) };
     }

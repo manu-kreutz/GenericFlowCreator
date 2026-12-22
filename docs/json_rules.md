@@ -105,7 +105,7 @@ flowchart LR
 
 | ID | Rule | Status |
 |----|------|--------|
-| JSN-050 | A library is referenced by its id: `"libraries": ["power.events"]`. | enforced |
+| JSN-050 | A library is referenced by its id: `"libraries": ["power.events"]`. A flow SHALL list every library whose node or link types it uses. | enforced (loaded); warning (complete) |
 | JSN-051 | A node type is referenced by its full id: `"type": "consumer.three_phase"`. | enforced |
 | JSN-052 | A pin of a flow node is referenced as `<instance id>.<pin>`, a member of a pin group as `<instance id>.<pin>[<position>]` with a zero-based position: `food.outlets[2]`. | enforced |
 | JSN-053 | A link SHALL go from an output pin to an input pin (`"from"`, `"to"`) of the same pin type. Connectors SHALL match where both pins name one; a link whose type names `connectors` SHALL fit them at both ends instead. Every pin takes at most one link, and links SHALL NOT form a cycle. | enforced |

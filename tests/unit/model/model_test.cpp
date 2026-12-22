@@ -442,6 +442,33 @@ TEST(Library, SharesIndexSetsBetweenLibraries)
     EXPECT_EQ(other.error().front().message, "index set 'phases' is already defined with other labels");
 }
 
+TEST(Edit, ListsTheLibraryOfAnAddedNodeOnce)
+{
+    const auto second = gfc::model::addLibrary(catalog(),
+                                               parse(R"({"format": "gfc.library/1", "library": {"id": "second", "version": "1"},
+        "node_types": [{"id": "extra"}]})"),
+                                               "second.json");
+    ASSERT_TRUE(second.has_value());
+    gfc::model::Flow flow;
+    flow.libraries = { "test" };
+
+    for (const char * id : { "a", "b" })
+    {
+        gfc::model::Node node;
+        node.id = id;
+        node.type = "extra";
+        flow = gfc::model::addNode(*second, flow, node).value();
+    }
+
+    EXPECT_EQ(flow.libraries, (std::vector<std::string>{ "test", "second" }));
+    // The document that leaves the library out gives the complete flow, too.
+    const auto decoded = gfc::model::decodeFlow(
+        *second,
+        parse(R"({"format": "gfc.flow/1", "libraries": ["test"], "nodes": [{"id": "a", "type": "extra"}, {"id": "b", "type": "extra"}]})"),
+        "flow.json");
+    EXPECT_EQ(decoded, flow);
+}
+
 TEST(Library, RejectsDuplicateOutputsFromAnyFormat)
 {
     // JSON parsers merge duplicate keys, but other formats may deliver them; data::Object keeps both.

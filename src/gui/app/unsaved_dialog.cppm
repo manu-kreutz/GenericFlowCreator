@@ -8,6 +8,7 @@ export module gfc.gui.app:unsaved_dialog;
 import std;
 import gfc.editor;
 
+import :widgets;
 import :workbench;
 
 export namespace gfc::gui {
@@ -21,16 +22,7 @@ inline constexpr const char * UNSAVED_DIALOG_ID = "Unsaved changes";
 void unsavedDialog(Workbench & bench)
 {
     const editor::Session & session = bench.session();
-    if (!session.pending().has_value())
-    {
-        return;
-    }
-    if (!ImGui::IsPopupOpen(UNSAVED_DIALOG_ID))
-    {
-        ImGui::OpenPopup(UNSAVED_DIALOG_ID);
-    }
-    constexpr ImGuiWindowFlags FLAGS = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
-    if (!ImGui::BeginPopupModal(UNSAVED_DIALOG_ID, nullptr, FLAGS))
+    if (!session.pending().has_value() || !beginQuestion(UNSAVED_DIALOG_ID))
     {
         return;
     }

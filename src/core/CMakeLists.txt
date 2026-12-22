@@ -1,8 +1,8 @@
 # ==================================================================================================
 # gfc.core - basic building blocks
 # ==================================================================================================
-# Purpose  : Diagnostics, lookups, text parsing, strong types, logging, environment access, build
-#            information and the contract macros - everything the other modules share.
+# Purpose  : Diagnostics, lookups, text parsing, strong types, logging, environment access, safe file
+#            replacement, build information and the contract macros - everything the other modules share.
 # Provides : library gfc_core (alias gfc::core), C++ module gfc.core
 # Depends  : private spdlog::spdlog gfc::project_warnings
 # Usage    : target_link_libraries(<target> PRIVATE gfc::core)
@@ -30,6 +30,7 @@ target_sources(
            core.cppm
            diagnostics.cppm
            environment.cppm
+           files.cppm
            logger.cppm
            lookup.cppm
            strong_type.cppm

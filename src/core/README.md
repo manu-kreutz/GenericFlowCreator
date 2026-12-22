@@ -2,7 +2,8 @@
 
 Foundation of all other modules. It contains what every layer needs and nothing domain specific:
 located diagnostics, lookups that return optional references instead of pointers (LNG-011), number
-parsing on string views, strong types, the logger, environment access and build information.
+parsing on string views, strong types, the logger, environment access, safe file replacement and build
+information.
 `gfc.core` depends on no other GFC module; spdlog is linked privately.
 
 | Partition | Purpose |
@@ -13,6 +14,7 @@ parsing on string views, strong types, the logger, environment access and build 
 | `:strong_type` | `StrongType<T, Tag>` for type-safe ids |
 | `:logger` | `gfc::log::info/warn/error` with call-site capture (spdlog) |
 | `:environment` | reading and setting environment variables |
+| `:files` | `replaceFile`: writes a file completely or not at all |
 | `:timestamp`, `:build_info` | time stamps, project name and version |
 | `include/gfc/contracts.hpp` | `GFC_PRE`, `GFC_POST`, `GFC_ASSERT` (C++26 contracts) |
 
@@ -27,6 +29,7 @@ flowchart TB
         strong[":strong_type"]
         logger[":logger"]
         environment[":environment"]
+        files[":files"]
         info[":timestamp · :build_info"]
         contracts["contracts.hpp"]
     end
