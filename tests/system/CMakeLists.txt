@@ -28,7 +28,7 @@ add_test(NAME system.cli.no_option COMMAND gfc_cli)
 set_tests_properties(system.cli.no_option PROPERTIES WILL_FAIL TRUE)
 
 # --- Shipped examples -----------------------------------------------------------------------------
-# The examples are valid and evaluate without errors; the festival has one known warning.
+# The examples are valid and evaluate without errors; the festival has two known warnings.
 add_test(NAME system.cli.validate_examples COMMAND gfc_cli validate ${_examples})
 set_tests_properties(
     system.cli.validate_examples PROPERTIES PASS_REGULAR_EXPRESSION
@@ -63,6 +63,22 @@ add_test(NAME system.cli.overloaded_message
 set_tests_properties(
     system.cli.overloaded_message
     PROPERTIES PASS_REGULAR_EXPRESSION "error: phase current 41.19 A exceeds the rating of 32 A"
+)
+
+# A cable that is too thin and too long for its load makes the evaluation fail (link types).
+add_test(NAME system.cli.undersized_cable
+         COMMAND gfc_cli evaluate ${_examples}/power/power.events.json
+                 ${_data}/undersized_cable.json
+)
+set_tests_properties(system.cli.undersized_cable PROPERTIES WILL_FAIL TRUE)
+add_test(NAME system.cli.undersized_cable_message
+         COMMAND gfc_cli evaluate ${_examples}/power/power.events.json
+                 ${_data}/undersized_cable.json
+)
+set_tests_properties(
+    system.cli.undersized_cable_message
+    PROPERTIES PASS_REGULAR_EXPRESSION
+               "error: phase current 22.88 A exceeds the current-carrying capacity of 18 A"
 )
 
 # --- Common properties ----------------------------------------------------------------------------

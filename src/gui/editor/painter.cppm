@@ -36,15 +36,14 @@ struct LinkPreview
 /// Pointer feedback drawn on top of the scene.
 struct Overlay
 {
-    std::optional<std::size_t> hovered_node;  ///< Node view under the pointer.
-    std::optional<std::size_t> hovered_link;  ///< Link under the pointer.
-    std::optional<model::PinRef> hovered_pin; ///< Pin under the pointer.
-    std::optional<ui::Rect> selection_box;    ///< Rubber band in canvas coordinates.
-    std::optional<LinkPreview> dragged_link;  ///< The link being dragged out of a pin.
+    std::optional<std::size_t> hovered_node;   ///< Node view under the pointer.
+    std::optional<std::size_t> hovered_link;   ///< Link under the pointer.
+    std::optional<model::PinRef> hovered_pin;  ///< Pin under the pointer.
+    std::optional<ui::Rect> selection_box;     ///< Rubber band in canvas coordinates.
+    std::optional<LinkPreview> dragged_link;   ///< The link being dragged out of a pin or re-wired.
+    std::optional<model::PinRef> rewired_link; ///< The input pin of the link whose end is being moved: drawn only as the preview.
 };
 
-/// Zoom below which rows, pin labels and badges are not drawn (they would be unreadable).
-inline constexpr float DETAIL_ZOOM = 0.45F;
 
 /// @brief Picks the colour of a severity.
 /// @param[in] severity  the severity.
@@ -177,8 +176,16 @@ public:
         list().pushClip(view_rect);
         list().fillRect(view_rect, { .color = _palette.background });
         paintGrid(state.canvas, view_size);
-        paintLinks(scene, state, overlay.hovered_link);
+        paintLinks(scene, state, overlay);
+        if (state.canvas.zoom() >= DETAIL_ZOOM)
+        {
+            paintLinkLabels(scene, state, overlay.rewired_link);
+        }
         paintNodes(scene, state, overlay, state.canvas.visible(view_size));
+        if (!overlay.rewired_link.has_value())
+        {
+            paintLinkHandles(scene, state);
+        }
         if (overlay.dragged_link.has_value())
         {
             paintLinkPreview(*overlay.dragged_link, state.canvas);
@@ -207,12 +214,14 @@ private:
     static constexpr float LINKED_PIN_BORDER = 2.0F;      ///< Width of the surface-coloured border of a linked pin.
     static constexpr float OPEN_PIN_RING = 1.5F;          ///< Width of the ring of an open (unlinked) pin.
     static constexpr float SELECTION_BOX_ROUNDING = 2.0F; ///< Corner radius of the rubber band.
+    static constexpr float HANDLE_GROWTH = 1.5F;          ///< Size factor of the end handles of the selected link.
 
     /// How a link is drawn.
     enum class LinkLook : std::uint8_t
     {
         NORMAL,      ///< In the link colour.
         HIGHLIGHTED, ///< Hovered or attached to a selected node: brighter and wider.
+        SELECTED,    ///< The selected link: in the accent colour and wider.
     };
 
     /// How a pin is drawn.
@@ -291,24 +300,112 @@ private:
         }
     }
 
-    /// @brief Paints the links; links of selected nodes and the hovered link are highlighted.
+    /// @brief Paints the links; the selected link, links of selected nodes and the hovered link are
+    /// highlighted, and a typed link whose checks fail takes the colour of its state.
     /// @param[in] scene    the drawn flow.
     /// @param[in] state    canvas and selection.
-    /// @param[in] hovered  the link under the pointer.
-    void paintLinks(const Scene & scene, const EditorState & state, std::optional<std::size_t> hovered)
+    /// @param[in] overlay  the link under the pointer and the link being re-wired (not drawn).
+    void paintLinks(const Scene & scene, const EditorState & state, const Overlay & overlay)
     {
         for (const auto & [index, link] : std::views::enumerate(scene.links))
         {
             const auto curve = scene.curve(link);
-            if (!curve.has_value())
+            if (!curve.has_value() || overlay.rewired_link == link.to)
             {
                 continue;
             }
-            const bool highlighted = hovered == static_cast<std::size_t>(index) || state.selection.contains(link.from.node)
+            const bool highlighted = overlay.hovered_link == static_cast<std::size_t>(index) || state.selection.contains(link.from.node)
                                      || state.selection.contains(link.to.node);
-            const LinkLook look = highlighted ? LinkLook::HIGHLIGHTED : LinkLook::NORMAL;
-            list().bezier(state.canvas.toView(*curve), linkStroke(look, state.canvas.zoom()));
+            const LinkLook look = linkLook(state.selected_link == link.to, highlighted);
+            list().bezier(state.canvas.toView(*curve), linkStroke(look, linkColor(scene.linkView(link.to)), state.canvas.zoom()));
         }
+    }
+
+    /// @brief Picks how a link is drawn.
+    /// @param[in] selected     whether the link is selected.
+    /// @param[in] highlighted  whether it is hovered or attached to a selected node.
+    /// @return SELECTED before HIGHLIGHTED before NORMAL.
+    [[nodiscard]] static constexpr LinkLook linkLook(bool selected, bool highlighted) noexcept
+    {
+        if (selected)
+        {
+            return LinkLook::SELECTED;
+        }
+        return highlighted ? LinkLook::HIGHLIGHTED : LinkLook::NORMAL;
+    }
+
+    /// @brief The colour of a link: its state's colour when a check failed, else the link colour.
+    /// @param[in] view  the view of the link, if it has one.
+    /// @return the colour.
+    [[nodiscard]] ui::Color linkColor(core::OptionalRef<LinkView> view) const noexcept
+    {
+        const auto failed = [](const LinkView & link)
+        {
+            return link.status == NodeStatus::WARNING || link.status == NodeStatus::ERROR;
+        };
+        if (!view.has_value() || !failed(*view))
+        {
+            return _palette.link;
+        }
+        return statusColor(view->status, _palette);
+    }
+
+    /// @brief Paints the labels of the links as pills in the middle of their curves, e.g. the cable type
+    /// and length; the border takes the colour of the link's state.
+    /// @param[in] scene    the drawn flow.
+    /// @param[in] state    canvas and selection.
+    /// @param[in] rewired  the link being re-wired, whose label is not drawn.
+    void paintLinkLabels(const Scene & scene, const EditorState & state, const std::optional<model::PinRef> & rewired)
+    {
+        const float zoom = state.canvas.zoom();
+        for (const model::Link & link : scene.links)
+        {
+            const auto rect = scene.labelRect(link);
+            if (!rect.has_value() || rewired == link.to)
+            {
+                continue;
+            }
+            const auto view = scene.linkView(link.to);
+            const ui::Rect pill = state.canvas.toView(*rect);
+            const float rounding = pill.size().y * 0.5F; // fully round ends
+            const ui::Color border = state.selected_link == link.to ? _palette.accent : linkColor(view);
+            list().fillRect(pill, { .color = _palette.surface, .rounding = rounding });
+            list().strokeRect(pill, { .color = border }, rounding);
+            const ui::Vec2 text = pill.min + (ui::Vec2{ .x = _style.link_label_padding, .y = _style.link_label_margin } * zoom);
+            list().text(text, { .font = ui::FontRole::REGULAR, .size = _style.text_size * zoom, .color = _palette.text }, view->label);
+        }
+    }
+
+    /// @brief Paints handles on both ends of the selected link, which can be dragged to another pin. They
+    /// cover the pins, so they are drawn after the nodes.
+    /// @param[in] scene  the drawn flow.
+    /// @param[in] state  canvas and selection.
+    void paintLinkHandles(const Scene & scene, const EditorState & state)
+    {
+        if (!state.selected_link.has_value())
+        {
+            return;
+        }
+        const float radius = _style.pin_radius * HANDLE_GROWTH * state.canvas.zoom();
+        for (const auto & end : { scene.pinCenter(state.selected_link.value()), selectedSource(scene, *state.selected_link) })
+        {
+            if (end.has_value())
+            {
+                const ui::Circle handle{ .center = state.canvas.toView(*end), .radius = radius };
+                list().fillCircle(handle, _palette.accent);
+                list().strokeCircle(handle, { .color = _palette.surface, .thickness = LINKED_PIN_BORDER * state.canvas.zoom() });
+            }
+        }
+    }
+
+    /// @brief The output end of a link.
+    /// @param[in] scene  the drawn flow.
+    /// @param[in] to     the input pin of the link.
+    /// @return the centre of its output pin, or std::nullopt if the link or the pin does not exist.
+    [[nodiscard]] static std::optional<ui::Vec2> selectedSource(const Scene & scene, const model::PinRef & to)
+    {
+        const auto link = std::ranges::find(scene.links, to, &model::Link::to);
+        return link == scene.links.end() ? std::nullopt : scene.pinCenter(link->from);
     }
 
     /// @brief Paints a link being dragged: in the link colour while open, in the success colour over a pin it
@@ -345,17 +442,23 @@ private:
     }
 
     /// @brief The stroke of a link.
-    /// @param[in] look  normal or highlighted.
-    /// @param[in] zoom  the zoom factor.
+    /// @param[in] look   normal, highlighted or selected.
+    /// @param[in] color  the colour of the link (see linkColor).
+    /// @param[in] zoom   the zoom factor.
     /// @return colour and width of the link.
-    [[nodiscard]] ui::Stroke linkStroke(LinkLook look, float zoom) const
+    [[nodiscard]] ui::Stroke linkStroke(LinkLook look, ui::Color color, float zoom) const
     {
         const float thickness = _style.link_thickness * zoom;
-        if (look == LinkLook::HIGHLIGHTED)
+        switch (look) // GCOVR_EXCL_BR_LINE: exhaustive switch over an enum class, out-of-range values cannot occur
         {
-            return { .color = ui::mix(_palette.link, _palette.text, LINK_HIGHLIGHT_TINT), .thickness = thickness * HIGHLIGHT_GROWTH };
+        case LinkLook::NORMAL:
+            return { .color = color.withAlpha(ui::opacity::NEAR_OPAQUE), .thickness = thickness };
+        case LinkLook::HIGHLIGHTED:
+            return { .color = ui::mix(color, _palette.text, LINK_HIGHLIGHT_TINT), .thickness = thickness * HIGHLIGHT_GROWTH };
+        case LinkLook::SELECTED:
+            return { .color = _palette.accent, .thickness = thickness * HIGHLIGHT_GROWTH };
         }
-        return { .color = _palette.link.withAlpha(ui::opacity::NEAR_OPAQUE), .thickness = thickness };
+        std::unreachable();
     }
 
     /// @brief Paints the visible nodes in drawing order (selected nodes on top).

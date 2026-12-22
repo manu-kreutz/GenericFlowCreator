@@ -34,6 +34,9 @@ enum class Edit : std::uint8_t
     SET_PARAMETER,
     CONNECT,
     DISCONNECT,
+    SET_LINK_TYPE,
+    SET_LINK_PARAMETER,
+    RECONNECT,
     COUNT, ///< Number of edits (not an edit).
 };
 
@@ -119,6 +122,40 @@ private:
     return s_WORKSPACE;
 }
 
+/// @brief Lists the ids of all link types of a catalog, and the empty id that removes a link's type.
+/// @param[in] catalog  the catalog.
+/// @return the link type ids, then "".
+[[nodiscard]] std::vector<std::string> linkTypeIds(const gfc::model::Catalog & catalog)
+{
+    std::vector<std::string> ids;
+    for (const auto & library : catalog.libraries)
+    {
+        ids.append_range(library.link_types | std::views::transform(&gfc::model::LinkType::id));
+    }
+    ids.emplace_back();
+    return ids;
+}
+
+/// @brief Lists the parameter names of the type of the link into a pin.
+/// @param[in] catalog  the catalog.
+/// @param[in] flow     the flow.
+/// @param[in] to       the input pin of the link.
+/// @return the names, or an empty list if there is no such link or it has no known type.
+[[nodiscard]] std::vector<std::string>
+    linkParameterNames(const gfc::model::Catalog & catalog, const gfc::model::Flow & flow, const gfc::model::PinRef & to)
+{
+    const auto type = flow.findLink(to).and_then(
+        [&](const gfc::model::Link & link)
+        {
+            return catalog.findLinkType(link.type);
+        });
+    if (!type.has_value())
+    {
+        return {};
+    }
+    return type->parameters | std::views::transform(&gfc::model::Parameter::name) | std::ranges::to<std::vector>();
+}
+
 /// @brief Lists the ids of all node types of a catalog.
 /// @param[in] catalog  the catalog.
 /// @return the node type ids.
@@ -181,6 +218,20 @@ private:
     return { .node = std::move(node), .pin = std::move(pin), .index = reader.choice(MAX_PIN_INDEX + 1) };
 }
 
+/// @brief Reads the input pin of a link: mostly one of the flow's links, sometimes any pin.
+/// @param[in,out] reader   the fuzz input.
+/// @param[in]     catalog  the catalog.
+/// @param[in]     flow     the flow.
+/// @return the input pin (a link may not end there).
+[[nodiscard]] gfc::model::PinRef readLinkEnd(ByteReader & reader, const gfc::model::Catalog & catalog, const gfc::model::Flow & flow)
+{
+    if (!flow.links.empty() && reader.byte() % 2 == 0)
+    {
+        return flow.links.at(reader.choice(flow.links.size())).to;
+    }
+    return readPin(reader, catalog, flow);
+}
+
 /// @brief Reads one edit from the input and applies it.
 /// @param[in,out] reader   the fuzz input.
 /// @param[in]     catalog  the catalog.
@@ -217,15 +268,38 @@ private:
         {
             gfc::model::PinRef from = readPin(reader, catalog, flow);
             gfc::model::PinRef to = readPin(reader, catalog, flow);
-            return gfc::model::connect(catalog, flow, { .from = std::move(from), .to = std::move(to) });
+            return gfc::model::connect(catalog,
+                                       flow,
+                                       { .from = std::move(from), .to = std::move(to), .type = {}, .label = {}, .parameters = {} });
         }
     case Edit::DISCONNECT:
+        return gfc::model::disconnect(flow, readLinkEnd(reader, catalog, flow));
+    case Edit::SET_LINK_TYPE:
         {
-            if (!flow.links.empty() && reader.byte() % 2 == 0)
+            const gfc::model::PinRef to = readLinkEnd(reader, catalog, flow);
+            return gfc::model::setLinkType(catalog, flow, to, reader.name(linkTypeIds(catalog)));
+        }
+    case Edit::SET_LINK_PARAMETER:
+        {
+            const gfc::model::PinRef to = readLinkEnd(reader, catalog, flow);
+            std::string name = reader.name(linkParameterNames(catalog, flow, to));
+            return gfc::model::setLinkParameter(catalog, flow, to, { .name = std::move(name), .text = reader.text() });
+        }
+    case Edit::RECONNECT:
+        {
+            const gfc::model::PinRef to = readLinkEnd(reader, catalog, flow);
+            const auto existing = flow.findLink(to);
+            gfc::model::Link moved =
+                existing.has_value() ? *existing : gfc::model::Link{ .from = {}, .to = to, .type = {}, .label = {}, .parameters = {} };
+            if (reader.byte() % 2 == 0)
             {
-                return gfc::model::disconnect(flow, flow.links.at(reader.choice(flow.links.size())).to);
+                moved.from = readPin(reader, catalog, flow);
             }
-            return gfc::model::disconnect(flow, readPin(reader, catalog, flow));
+            else
+            {
+                moved.to = readPin(reader, catalog, flow);
+            }
+            return gfc::model::reconnect(catalog, flow, to, std::move(moved));
         }
     case Edit::COUNT:
         break;

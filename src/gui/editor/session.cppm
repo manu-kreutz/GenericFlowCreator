@@ -237,7 +237,36 @@ public:
     {
         if (_document.hasFlow() && _document.flow().findNode(id).has_value())
         {
-            _document.state().selection = { std::string{ id } };
+            selectNodes({ std::string{ id } });
+        }
+    }
+
+    /// @brief Selects one link instead of the selected nodes, e.g. to show it in the Inspector.
+    /// @param[in] to  the input pin of the link; unknown links are ignored.
+    void selectLink(const model::PinRef & to)
+    {
+        if (_document.hasFlow() && _document.flow().findLink(to).has_value())
+        {
+            _document.state().selection.clear();
+            _document.state().selected_link = to;
+        }
+    }
+
+    /// @brief Selects one link and moves the view to the middle of it (e.g. from the problems list).
+    /// @param[in] to  the input pin of the link; unknown links are ignored.
+    void focusLink(const model::PinRef & to)
+    {
+        if (!_document.hasFlow())
+        {
+            return;
+        }
+        const Scene scene = _document.scene();
+        const auto link = _document.flow().findLink(to);
+        const auto curve = link.has_value() ? scene.curve(*link) : std::nullopt;
+        if (curve.has_value())
+        {
+            selectLink(to);
+            _document.state().canvas.centerOn(bezierPoint(*curve, 0.5F), _view_size);
         }
     }
 
@@ -259,20 +288,25 @@ public:
     /// @pre a flow is active.
     void selectAll() GFC_PRE(document().hasFlow())
     {
-        _document.state().selection = _document.flow().nodes | std::views::transform(&model::Node::id) | std::ranges::to<Selection>();
+        selectNodes(_document.flow().nodes | std::views::transform(&model::Node::id) | std::ranges::to<Selection>());
     }
 
-    /// @brief Selects nothing.
+    /// @brief Selects nothing: no node and no link.
     void clearSelection() noexcept
     {
         _document.state().selection.clear();
+        _document.state().selected_link.reset();
     }
 
-    /// @brief Removes the selected nodes with their links, as one undo step.
+    /// @brief Removes the selected nodes with their links, or the selected link, as one undo step.
     /// @return true if they were removed.
-    /// @pre a node is selected.
-    bool deleteSelection() GFC_PRE(!document().state().selection.empty())
+    /// @pre a node or a link is selected.
+    bool deleteSelection() GFC_PRE(document().state().hasSelection())
     {
+        if (const auto link = _document.state().selected_link; link.has_value())
+        {
+            return removeLink(*link);
+        }
         const Selection & selection = _document.state().selection;
         return apply(RemoveNodes{ .ids = { selection.begin(), selection.end() } });
     }
@@ -330,7 +364,7 @@ public:
         {
             return false;
         }
-        _document.state().selection = { std::move(id) };
+        selectNodes({ std::move(id) });
         return true;
     }
 
@@ -376,7 +410,7 @@ public:
         const Scene scene = _document.scene();
         if (const auto index = scene.find(id); index.has_value())
         {
-            _document.state().selection = { std::string{ id } };
+            selectNodes({ std::string{ id } });
             _document.state().canvas.centerOn(scene.rect(*index).center(), _view_size);
         }
     }
@@ -404,13 +438,24 @@ public:
         {
             apply(ConnectPins{ .link = *result.link_request });
         }
+        if (result.rewire_request.has_value())
+        {
+            const RewireRequest & request = *result.rewire_request;
+            const bool moved = apply(RewireLink{ .to = request.to, .link = request.link });
+            if (moved)
+            {
+                selectLink(request.link.to); // the moved link stays selected
+            }
+        }
         refresh(measure); // an edit of this frame is shown in this frame's painting
+        const auto dragged = _interaction.draggedLink();
         _overlay = {
             .hovered_node = result.hovered_node,
             .hovered_link = result.hovered_link,
             .hovered_pin = result.hovered_pin,
             .selection_box = _interaction.selectionBox(),
             .dragged_link = linkPreview(),
+            .rewired_link = dragged.has_value() && dragged->rewiring.has_value() ? std::optional{ dragged->rewiring->to } : std::nullopt,
         };
         return result;
     }
@@ -429,6 +474,14 @@ public:
     }
 
 private:
+    /// @brief Selects nodes instead of the selected link: nodes or a link are selected, never both.
+    /// @param[in] nodes  the node ids.
+    void selectNodes(Selection nodes)
+    {
+        _document.state().selection = std::move(nodes);
+        _document.state().selected_link.reset();
+    }
+
     /// @brief Rebuilds stale node views and fits the view once after loading.
     /// @param[in] measure  measures text in the backend's fonts.
     void refresh(ui::TextMeasure measure)
@@ -453,8 +506,39 @@ private:
         _fit_pending = false;
     }
 
-    /// @brief Checks the link being dragged against the model rules and describes it for painting. The
-    /// check runs only when the pair of pins changes, not every frame.
+    /// @brief The link that dropping the dragged link on a pin makes.
+    /// @param[in] scene    the drawn flow.
+    /// @param[in] dragged  the dragged link.
+    /// @param[in] target   the pin it is dropped on.
+    /// @return the new link, or the selected link with its moved end.
+    [[nodiscard]] static model::Link droppedLink(const Scene & scene, const DraggedLink & dragged, const model::PinRef & target)
+    {
+        if (dragged.rewiring.has_value())
+        {
+            return rewiredLink(*dragged.rewiring, { .fixed = dragged.from, .target = target });
+        }
+        return orientedLink(scene, dragged.from, target);
+    }
+
+    /// @brief Checks a dropped link against the model rules without changing the flow.
+    /// @param[in] dragged  the dragged link.
+    /// @param[in] link     the link that dropping it makes.
+    /// @return nothing, or why the link would be refused.
+    [[nodiscard]] std::expected<void, std::string> checkDropped(const DraggedLink & dragged, const model::Link & link) const
+    {
+        if (!dragged.rewiring.has_value())
+        {
+            return _document.check(ConnectPins{ .link = link });
+        }
+        RewireLink edit;
+        edit.to = dragged.rewiring->to;
+        edit.link = link;
+        return _document.check(edit);
+    }
+
+    /// @brief Checks the link being dragged (a new link, or the selected link with a moved end) against the
+    /// model rules and describes it for painting. The check runs only when the pair of pins changes, not
+    /// every frame.
     /// @return the preview, or std::nullopt if no link is dragged.
     [[nodiscard]] std::optional<LinkPreview> linkPreview()
     {
@@ -472,10 +556,10 @@ private:
             _link_hint.reset();
             return LinkPreview{ .from = from, .to = dragged->pointer, .verdict = LinkVerdict::OPEN };
         }
-        const model::Link link = orientedLink(scene, dragged->from, *dragged->target);
+        const model::Link link = droppedLink(scene, *dragged, *dragged->target);
         if (_link_check != link)
         {
-            const std::expected<void, std::string> fits = _document.check(ConnectPins{ .link = link });
+            const std::expected<void, std::string> fits = checkDropped(*dragged, link);
             _link_hint = fits.has_value() ? std::nullopt : std::optional{ fits.error() };
             _link_check = link;
         }

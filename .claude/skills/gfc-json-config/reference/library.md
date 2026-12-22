@@ -14,6 +14,7 @@ not listed here (`unknown member 'x'`).
 | `units` | opt | array | extra units |
 | `pin_types` | opt | array | what pins carry |
 | `node_types` | opt | array | the building blocks of flows |
+| `link_types` | opt | array | what a link can be, e.g. a cable: parameters, values and checks of a connection |
 
 Members are decoded in this order, so later sections may use what earlier sections define (and what
 libraries loaded before this one define).
@@ -26,7 +27,7 @@ loaded **before** it. Prefer self-contained libraries:
 
 - Repeat an index set you need: the same name with identical labels is allowed in several libraries.
 - Kinds may be repeated with the identical dimension, units with the identical definition.
-- Pin types and node types can **not** be repeated (`… is already defined`). A library that reuses
+- Pin types, node types and link types can **not** be repeated (`… is already defined`). A library that reuses
   another's pin type depends on load order: name it so it sorts after its dependency, and tell the
   user.
 
@@ -141,6 +142,76 @@ index set or a scalar (a scalar is broadcast to every element).
   actual value.
 - May read parameters, input pin fields, values and output pin fields.
 
+## `link_types`
+
+A link type describes the connection itself, e.g. a cable with a length and a cross-section. It is
+optional for every link and **only checks**: nothing that flows is changed. Do not model losses with it.
+Prefer it over a node type for things that are a connection (cable, pipe, conveyor section).
+
+| Member | | Rules |
+|--------|---|-------|
+| `id` | req | `category.type`, lowercase: `cable.h07rn_f`; unique among the link types of all loaded libraries, variants included |
+| `title` | opt | display name (defaults to `id`) |
+| `description` | opt | free text |
+| `carries` | req | a known pin type; the link type fits only links between pins of that type |
+| `connectors` | opt | `{ "from": "cee32", "to": "cee32" }`, both required: `from` is the end at the output pin, `to` the end at the input pin |
+| `parameters` | opt | as for node types; set per link |
+| `values` | opt | as for node types |
+| `checks` | opt | as for node types |
+| `caption` | opt | short text shown on the link, formulas in `{}` as in a check message: `"{length}"` |
+| `variants` | opt | further link types that share the formulas, see below |
+
+There are no `pins` and no `outputs`. Formulas read the parameters, **earlier** values and the fields
+of the carried pin type by their **bare** names: `S / U_phase`, not `supply.S`. Fields with `over` are
+vectors here too, so reduce them in conditions (`max(I) <= I_z`). Parameters, values and the carried
+fields share **one namespace**: with a carried field `P`, no parameter can be called `P`.
+
+With `connectors`, each end is compared with the pin it is plugged into, and the pins are no longer
+compared with each other: an adapter cable from `cee16` to `cee32` is possible. Without them the
+pins' own connectors must match, as for a plain link.
+
+### `variants[]`
+
+One entry per standard size, so the formulas are written once:
+
+`{ "id": "cable.h07rn_f.5g4", "title": "H07RN-F 5G4", "connectors": { "from": "cee32", "to": "cee32" }, "defaults": { "R_20": "4.95 ohm/km", "I_z": "34 A" } }`
+
+- `id` (req): the **full** id, used exactly as written. Start it with the base id (JSN-021); a short
+  `"5g4"` would define a link type called `5g4`.
+- `title` (opt, defaults to the variant's `id`), `description` and `connectors` (opt, inherited).
+- `defaults` (opt): object `name → string`, only parameters the base declares, same kind.
+- Nothing else: parameters, values, checks and caption are inherited and can not be overridden.
+
+The base is a link type of its own and can be used in flows.
+
+### Skeleton
+
+```json
+"link_types": [
+  {
+    "id": "<category.type>", "title": "<text>", "carries": "<pin type>",
+    "parameters": [
+      { "name": "length", "kind": "length", "default": "25 m", "description": "Cable length" },
+      { "name": "I_z", "kind": "current", "default": "26 A", "description": "Current-carrying capacity" },
+      { "name": "U_phase", "kind": "voltage", "default": "230 V", "description": "Phase voltage" }
+    ],
+    "values": [
+      { "name": "I", "kind": "current", "formula": "S / U_phase" }
+    ],
+    "checks": [
+      { "condition": "max(I) <= I_z", "message": "phase current {max(I)} exceeds the capacity of {I_z}" }
+    ],
+    "caption": "{length}",
+    "variants": [
+      { "id": "<category.type>.<size>", "title": "<text>", "defaults": { "I_z": "34 A" } }
+    ]
+  }
+]
+```
+
+It carries a pin type with an `apparent_power` field `S` over an index set. For a complete cable with
+voltage drop and fault loop checks see `examples/power/power.events.json`.
+
 ## Design checklist
 
 - Every quantity a downstream node needs is a field of the pin type.
@@ -148,4 +219,6 @@ index set or a scalar (a scalar is broadcast to every element).
 - Each physical limit (rating, range, ratio) is a check with the right severity: hard limits `error`,
   advisories `warning`.
 - Parameter ranges that the formulas assume (`cos_phi` in (0, 1], a code in {1, 2, 3}) are checks.
+- A link type's checks use only what travels over the link and its own parameters: data of the nodes at its
+  ends (e.g. the rated current of the feeding breaker) must be a parameter or a field of the pin type.
 - Node types of the same category share parameter names (`I_rated`, `U_phase`) so users recognise them.

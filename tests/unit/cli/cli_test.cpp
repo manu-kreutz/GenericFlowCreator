@@ -97,7 +97,9 @@ TEST(CliRun, EvaluatesTheExamples)
     EXPECT_TRUE(result.out.contains("Generator 100 kVA (gen: supply.generator)\n"));
     EXPECT_TRUE(result.out.contains("        Food court distributor (food: distributor.sub_32a)\n"));
     EXPECT_TRUE(result.out.contains("warning: phase imbalance of 4 kW exceeds 3 kW"));
-    EXPECT_TRUE(result.out.contains("10 node(s), 0 error(s), 1 warning(s)"));
+    EXPECT_TRUE(result.out.contains("        via H07RN-F 5G4 · 75 m (food.supply -> main.outlets[1]: cable.h07rn_f.5g4)\n"));
+    EXPECT_TRUE(result.out.contains("          warning: voltage drop of 7.831 % exceeds 3 %\n"));
+    EXPECT_TRUE(result.out.contains("10 node(s), 8 link(s) with a type, 0 error(s), 2 warning(s)"));
 }
 
 TEST(CliRun, FailsWhenAnyFlowFails)
@@ -138,10 +140,16 @@ TEST(CliPrintEvaluation, PrintsSharedNodesOnceAndCountsProblems)
     flow.links.push_back({
         .from = { .node = "a", .pin = "x", .index = 0 },
         .to = { .node = "b", .pin = "in", .index = 0 },
+        .type = {},
+        .label = {},
+        .parameters = {},
     });
     flow.links.push_back({
         .from = { .node = "a", .pin = "y", .index = 0 },
         .to = { .node = "c", .pin = "in", .index = 0 },
+        .type = {},
+        .label = {},
+        .parameters = {},
     });
 
     gfc::engine::Evaluation evaluation;
@@ -155,6 +163,33 @@ TEST(CliPrintEvaluation, PrintsSharedNodesOnceAndCountsProblems)
     EXPECT_EQ(summary.errors, 2U);
     EXPECT_EQ(summary.warnings, 0U);
     EXPECT_EQ(out.str(), "B (b: t)\n  error: bad\n  info: note\n    a (a: t)\nc (c: t)\n  error: broken\n    a (a, see above)\n");
+}
+
+TEST(CliPrintEvaluation, NamesALinkOfAnUnknownTypeByTheTypeId)
+{
+    gfc::model::Flow flow;
+    flow.nodes.push_back({ .id = "a", .type = "t", .label = {}, .parameters = {} });
+    flow.nodes.push_back({ .id = "b", .type = "t", .label = {}, .parameters = {} });
+    gfc::model::Link cable;
+    cable.from = { .node = "a", .pin = "x", .index = 0 };
+    cable.to = { .node = "b", .pin = "in", .index = 0 };
+    cable.type = "cable";
+    flow.links.push_back(cable);
+
+    gfc::engine::Evaluation evaluation;
+    evaluation.nodes.resize(2);
+    gfc::engine::LinkResult result;
+    result.to = cable.to;
+    result.link = "a.x -> b.in";
+    result.type = "cable";
+    result.diagnostics.push_back(gfc::core::error({}, "unknown link type 'cable'"));
+    evaluation.links.push_back(result);
+
+    std::ostringstream out;
+    const auto summary = gfc::cli::printEvaluation(out, gfc::model::Catalog{}, flow, evaluation);
+
+    EXPECT_EQ(summary.errors, 1U);
+    EXPECT_TRUE(out.str().contains("via cable (a.x -> b.in: cable)\n")) << out.str(); // no title and no caption
 }
 
 /// Stream buffer that fails every write, to provoke stream errors.

@@ -41,7 +41,7 @@ flowchart LR
 | Term | What it is | Examples |
 |------|------------|----------|
 | **Member key** | A key of a JSON object that the format defines. | `format`, `index_sets`, `pin_types` |
-| **Definition** | The name of something a library defines and other documents refer to by name: library, node type, pin type, index set, kind, connector. | `power.events`, `consumer.three_phase`, `ac3`, `phases`, `apparent_power`, `cee32` |
+| **Definition** | The name of something a library defines and other documents refer to by name: library, node type, link type, pin type, index set, kind, connector. | `power.events`, `consumer.three_phase`, `cable.h07rn_f.5g4`, `ac3`, `phases`, `apparent_power`, `cee32` |
 | **Binding** | A name that a formula can read: a parameter, a value or a pin field. | `P`, `P_phase`, `cos_phi`, `I_rated` |
 | **Pin name** | The name of a pin or pin group of a node type. Formulas use it as a prefix (`supply.P`). | `supply`, `outlets` |
 | **Instance id** | The id of a node in a flow. | `gen`, `stand_a`, `coffee` |
@@ -75,9 +75,9 @@ flowchart LR
 | ID | Rule | Status |
 |----|------|--------|
 | JSN-020 | Definitions SHALL use lowercase only: one or more segments `[a-z][a-z0-9]*(_[a-z0-9]+)*`, words separated by `_`. | planned |
-| JSN-021 | Library ids and node type ids MAY be split into namespaces with `.`. The first segment of a node type id names its category, the last one the concrete type: `consumer.three_phase`, `distributor.sub_32a`. Library ids name the domain first: `power.events`. | planned |
+| JSN-021 | Library ids, node type ids and link type ids MAY be split into namespaces with `.`. The first segment of a node or link type id names its category, the last one the concrete type: `consumer.three_phase`, `distributor.sub_32a`, `cable.h07rn_f`. A variant of a link type appends its id: `cable.h07rn_f.5g4`. Library ids name the domain first: `power.events`. | planned |
 | JSN-022 | Pin type, index set, kind and connector names SHALL NOT contain `.`, because formulas and references use `.` as a separator. | planned |
-| JSN-023 | Definitions SHALL be unique within their category in a library: no two node types, pin types or index sets with the same name. | enforced |
+| JSN-023 | Definitions SHALL be unique within their category in a library: no two node types, link types (variants included), pin types or index sets with the same name. | enforced |
 | JSN-024 | Definitions SHOULD describe what something *is*, not where it is used: `consumer.single_phase`, not `coffee_machine`. | style |
 
 ### 4.2 Bindings: underscores separate words
@@ -88,7 +88,7 @@ flowchart LR
 | JSN-031 | Words in a binding SHALL be separated by `_`. camelCase and PascalCase SHALL NOT be used: `cos_phi`, `P_phase`, not `cosPhi`, `PPhase`. | planned |
 | JSN-032 | A binding SHOULD start with the symbol of its quantity in the usual case: `P` for active power, `S` for apparent power, `I` for current, `U` for voltage. Qualifiers follow in lowercase after `_`: `I_rated`, `U_phase`, `P_max`. Apart from that first symbol, bindings are lowercase. | style |
 | JSN-033 | Names without a physical symbol SHALL be lowercase: `phase`, `cos_phi`, `length`. | planned |
-| JSN-034 | Parameters, values and pins of one node type share one namespace and SHALL be unique in it. Field names SHALL be unique within their pin type. | enforced |
+| JSN-034 | Parameters, values and pins of one node type share one namespace and SHALL be unique in it. Parameters, values and the fields of the carried pin type share one namespace in a link type. Field names SHALL be unique within their pin type. | enforced |
 | JSN-035 | Names starting with `_` are reserved for GFC and SHALL NOT be used in libraries. | planned |
 | JSN-036 | The formula keywords `and`, `or`, `not` and the function names `sum`, `min`, `max`, `avg`, `abs`, `sqrt`, `if`, `positions` SHALL NOT be used as bindings, pin names or element labels. | planned |
 | JSN-037 | A binding SHOULD NOT equal a unit symbol (`m`, `s`, `A`, `V`, …) where a reader could take one for the other. Write `length` or `l_cable`, not `m`. | style |
@@ -108,8 +108,10 @@ flowchart LR
 | JSN-050 | A library is referenced by its id: `"libraries": ["power.events"]`. | enforced |
 | JSN-051 | A node type is referenced by its full id: `"type": "consumer.three_phase"`. | enforced |
 | JSN-052 | A pin of a flow node is referenced as `<instance id>.<pin>`, a member of a pin group as `<instance id>.<pin>[<position>]` with a zero-based position: `food.outlets[2]`. | enforced |
-| JSN-053 | A link SHALL go from an output pin to an input pin (`"from"`, `"to"`) of the same pin type. Connectors SHALL match where both pins name one. Every pin takes at most one link, and links SHALL NOT form a cycle. | enforced |
+| JSN-053 | A link SHALL go from an output pin to an input pin (`"from"`, `"to"`) of the same pin type. Connectors SHALL match where both pins name one; a link whose type names `connectors` SHALL fit them at both ends instead. Every pin takes at most one link, and links SHALL NOT form a cycle. | enforced |
 | JSN-054 | In `outputs` the key is the target field as `<pin>.<field>`: `"supply.P"`. | enforced |
+| JSN-055 | A link MAY name a link type by its full id: `"type": "cable.h07rn_f.5g4"`. The type SHALL carry the pin type of the linked pins. Only a typed link MAY have `parameters`, and only those its type declares. | enforced |
+| JSN-056 | A variant of a link type SHALL have an `id`; it inherits the base type and MAY override `title`, `description`, `connectors` and the `defaults` of declared parameters. | enforced |
 
 ## 6. Values
 

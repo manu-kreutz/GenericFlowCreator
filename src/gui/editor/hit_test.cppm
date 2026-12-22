@@ -96,6 +96,15 @@ struct Scene
     std::span<const NodeView> views;                  ///< Node views, in the order of `flow.nodes`.
     std::ranges::ref_view<const Positions> positions; ///< Position of every node.
     std::span<const model::Link> links;               ///< The links of the flow.
+    std::span<const LinkView> link_views;             ///< Labels and states of the links, in the order of `links`.
+
+    /// @brief Finds the view of a link.
+    /// @param[in] to  the input pin of the link.
+    /// @return the view, or std::nullopt if the link has none.
+    [[nodiscard]] core::OptionalRef<LinkView> linkView(const model::PinRef & to) const
+    {
+        return core::findFirst(link_views, to, &LinkView::to);
+    }
 
     /// @brief Finds the view of a node.
     /// @param[in] id  the node id.
@@ -165,6 +174,22 @@ struct Scene
             return std::nullopt;
         }
         return linkCurve(*from, *to);
+    }
+
+    /// @brief The pill of a link's label, centred on the middle B(½) of its curve.
+    /// @param[in] link  the link.
+    /// @return the rectangle in canvas coordinates, or std::nullopt if the link has no label or no curve.
+    [[nodiscard]] std::optional<ui::Rect> labelRect(const model::Link & link) const
+    {
+        const auto view = linkView(link.to);
+        const auto points = curve(link);
+        if (!view.has_value() || view->label.empty() || !points.has_value())
+        {
+            return std::nullopt;
+        }
+        const ui::Vec2 centre = bezierPoint(*points, 0.5F);
+        const ui::Vec2 half = view->label_size * 0.5F;
+        return ui::Rect::fromCorners(centre - half, centre + half);
     }
 };
 
@@ -254,6 +279,24 @@ struct Scene
         }
     }
     return best;
+}
+
+/// @brief Finds the topmost link label under a point (labels are drawn in link order, so the last one is
+/// on top).
+/// @param[in] scene  the drawn flow.
+/// @param[in] point  the canvas point.
+/// @return the index of the link, or std::nullopt.
+[[nodiscard]] std::optional<std::size_t> linkLabelAt(const Scene & scene, ui::Vec2 point)
+{
+    for (const auto & [index, link] : std::views::enumerate(scene.links) | std::views::reverse)
+    {
+        const auto rect = scene.labelRect(link);
+        if (rect.has_value() && rect->contains(point))
+        {
+            return static_cast<std::size_t>(index);
+        }
+    }
+    return std::nullopt;
 }
 
 /// @brief Finds all nodes that overlap a rectangle.

@@ -9,6 +9,7 @@ import gfc.ui;
 import :canvas;
 import :hit_test;
 import :layout;
+import :node_view;
 import :state;
 
 export namespace gfc::editor {
@@ -55,30 +56,70 @@ struct PointerInput
     }
 };
 
+/// A request to move the ends of a link: the user dragged an end of the selected link onto another pin.
+struct RewireRequest
+{
+    model::PinRef to; ///< The input pin of the link before the move, which identifies it.
+    model::Link link; ///< The link with its new ends.
+
+    /// @brief Compares all members.
+    /// @return true if both requests are equal.
+    [[nodiscard]] bool operator==(const RewireRequest &) const = default;
+};
+
 /// What a frame of interaction changed or asks the UI to do.
 struct InteractionResult
 {
-    bool positions_changed{};                  ///< Nodes moved this frame (while dragging).
-    bool positions_committed{};                ///< A drag ended after moving nodes: record an undo step.
-    bool selection_changed{};                  ///< The selection changed.
-    bool open_context_menu{};                  ///< A right click without dragging: open a context menu.
-    std::optional<std::string> context_node;   ///< The node under the right click, if any.
-    std::optional<model::PinRef> context_link; ///< The input pin of the link under the right click, if any.
-    ui::Vec2 context_position;                 ///< Where the right click was, in canvas coordinates.
-    std::optional<model::Link> link_request;   ///< A pin was dragged onto another pin: link them (if the model allows).
-    std::optional<std::string> activated_node; ///< A node was double-clicked.
-    std::optional<std::size_t> hovered_node;   ///< The node view under the pointer.
-    std::optional<std::size_t> hovered_link;   ///< The link under the pointer.
-    std::optional<model::PinRef> hovered_pin;  ///< The pin under the pointer.
+    bool positions_changed{};                    ///< Nodes moved this frame (while dragging).
+    bool positions_committed{};                  ///< A drag ended after moving nodes: record an undo step.
+    bool selection_changed{};                    ///< The selection changed.
+    bool open_context_menu{};                    ///< A right click without dragging: open a context menu.
+    std::optional<std::string> context_node;     ///< The node under the right click, if any.
+    std::optional<model::PinRef> context_link;   ///< The input pin of the link under the right click, if any.
+    ui::Vec2 context_position;                   ///< Where the right click was, in canvas coordinates.
+    std::optional<model::Link> link_request;     ///< A pin was dragged onto another pin: link them (if the model allows).
+    std::optional<RewireRequest> rewire_request; ///< An end of the selected link was dragged onto another pin.
+    std::optional<std::string> activated_node;   ///< A node was double-clicked.
+    std::optional<model::PinRef> activated_link; ///< A link or its label was double-clicked (it is selected).
+    std::optional<std::size_t> hovered_node;     ///< The node view under the pointer.
+    std::optional<std::size_t> hovered_link;     ///< The link under the pointer.
+    std::optional<model::PinRef> hovered_pin;    ///< The pin under the pointer.
 };
 
-/// A link being dragged out of a pin, for painting and for checking it before it is made.
+/// A link being dragged out of a pin, or an end of the selected link being moved, for painting and for
+/// checking it before it is made.
 struct DraggedLink
 {
-    model::PinRef from;                  ///< The pin the drag started at.
+    model::PinRef from;                  ///< The pin the drag started at, or the end of a re-wired link that stays.
     ui::Vec2 pointer;                    ///< The pointer in canvas coordinates.
     std::optional<model::PinRef> target; ///< The pin under the pointer, if any (never `from`).
+    std::optional<model::Link> rewiring; ///< The link whose other end moves; std::nullopt for a new link.
 };
+
+/// Which end of a link moves where.
+struct EndMove
+{
+    model::PinRef fixed;  ///< The end that stays (the link's `from` or `to`).
+    model::PinRef target; ///< The pin the other end moves to.
+};
+
+/// @brief Moves one end of a link to another pin; the other end and the link's type, label and
+/// parameters stay.
+/// @param[in] original  the link.
+/// @param[in] move      the end that stays and where the other one goes.
+/// @return the moved link. Whether its ends fit is for the model to decide.
+[[nodiscard]] model::Link rewiredLink(model::Link original, const EndMove & move)
+{
+    if (original.from == move.fixed)
+    {
+        original.to = move.target;
+    }
+    else
+    {
+        original.from = move.target;
+    }
+    return original;
+}
 
 /// @brief Orients a link between two pins from the output to the input, whichever end the user dragged
 /// from. Two pins of the same direction stay as dragged; the model refuses them with a reason.
@@ -93,13 +134,18 @@ struct DraggedLink
         return pin.direction;
     };
     const bool started_at_input = scene.pin(start).transform(direction_of) == model::Direction::INPUT;
-    return started_at_input ? model::Link{ .from = end, .to = start } : model::Link{ .from = start, .to = end };
+    model::Link link;
+    link.from = started_at_input ? end : start;
+    link.to = started_at_input ? start : end;
+    return link;
 }
 
 /// The pointer interaction of the editor view: a state machine over the gestures Idle, Panning,
 /// DraggingNodes, BoxSelecting and ConnectingPin. Each frame advances the current gesture with the frame's
 /// input. A left drag on the background pans; with Shift or Ctrl it draws a selection box. The arrow keys
-/// pan while no gesture runs.
+/// pan while no gesture runs. A left click without movement selects the link (or link label) under it, or
+/// clears the selection over the empty background. Dragging an end of the selected link moves that end to
+/// another pin (RewiringLink).
 class Interaction
 {
 public:
@@ -152,12 +198,24 @@ public:
     /// @return the dragged link, or std::nullopt if no pin is being dragged.
     [[nodiscard]] std::optional<DraggedLink> draggedLink() const
     {
-        if (!std::holds_alternative<ConnectingPin>(_state))
+        if (const auto * rewiring = std::get_if<RewiringLink>(&_state); rewiring != nullptr)
         {
-            return std::nullopt;
+            DraggedLink dragged;
+            dragged.from = rewiring->fixed;
+            dragged.pointer = rewiring->pointer;
+            dragged.target = rewiring->target;
+            dragged.rewiring = rewiring->original;
+            return dragged;
         }
-        const auto & connecting = std::get<ConnectingPin>(_state);
-        return DraggedLink{ .from = connecting.from, .pointer = connecting.pointer, .target = connecting.target };
+        if (const auto * connecting = std::get_if<ConnectingPin>(&_state); connecting != nullptr)
+        {
+            DraggedLink dragged;
+            dragged.from = connecting->from;
+            dragged.pointer = connecting->pointer;
+            dragged.target = connecting->target;
+            return dragged;
+        }
+        return std::nullopt;
     }
 
     /// @brief Tells whether a pointer gesture is in progress.
@@ -186,7 +244,7 @@ private:
         ui::Vec2 last;                     ///< Pointer position of the previous frame (view).
         bool moved{};                      ///< Whether the pointer moved beyond the drag threshold.
         std::optional<std::string> node;   ///< The node under a right-button press.
-        std::optional<model::PinRef> link; ///< The input pin of the link under a right-button press.
+        std::optional<model::PinRef> link; ///< The input pin of the link under a right or left button press.
     };
 
     /// Dragging the selected nodes with the left button.
@@ -213,8 +271,17 @@ private:
         std::optional<model::PinRef> target; ///< The pin under the pointer.
     };
 
+    /// Moving one end of the selected link with the left button.
+    struct RewiringLink
+    {
+        model::Link original;                ///< The link as it is.
+        model::PinRef fixed;                 ///< The end that stays.
+        ui::Vec2 pointer;                    ///< The pointer (canvas).
+        std::optional<model::PinRef> target; ///< The pin under the pointer, other than `fixed`.
+    };
+
     /// The gesture in progress.
-    using Gesture = std::variant<Idle, Panning, DraggingNodes, BoxSelecting, ConnectingPin>;
+    using Gesture = std::variant<Idle, Panning, DraggingNodes, BoxSelecting, ConnectingPin, RewiringLink>;
 
     /// How a click selects a node.
     enum class SelectMode : std::uint8_t
@@ -259,11 +326,12 @@ private:
             const ui::Vec2 point = state.canvas.toCanvas(input().position);
             if (const auto pin = pinAt(scene(), point, PIN_HIT_RADIUS); pin.has_value())
             {
-                return ConnectingPin{ .from = *pin, .pointer = point, .target = std::nullopt };
+                return pressPin(*pin, point, state);
             }
             const std::optional<std::string> node = nodeUnderPointer(state);
             if (!node.has_value())
             {
+                activateLink(state);
                 return pressBackground(state);
             }
             _result.activated_node = input().double_clicked ? node : std::nullopt;
@@ -271,7 +339,7 @@ private:
         }
 
         /// @brief Continues panning; a right click without movement opens a context menu, a left click
-        /// without movement clears the selection.
+        /// without movement selects the link under it or clears the selection.
         /// @param[in] panning  the gesture.
         /// @param[in,out] state  the editor state.
         /// @return the continued gesture, or Idle on release.
@@ -294,10 +362,9 @@ private:
                 _result.context_link = std::move(panning.link);
                 _result.context_position = state.canvas.toCanvas(panning.start);
             }
-            if (!panning.moved && panning.button == Button::LEFT && !state.selection.empty())
+            if (!panning.moved && panning.button == Button::LEFT)
             {
-                state.selection.clear(); // a plain click on the background
-                _result.selection_changed = true;
+                selectLink(std::move(panning.link), state); // a plain click on a link or the background
             }
             return Idle{};
         }
@@ -321,6 +388,34 @@ private:
             if (connecting.target.has_value())
             {
                 _result.link_request = orientedLink(scene(), connecting.from, *connecting.target);
+            }
+            return Idle{};
+        }
+
+        /// @brief Continues moving an end of the selected link; on release over another pin, asks to move it
+        /// there.
+        /// @param[in] rewiring  the gesture.
+        /// @param[in,out] state  the editor state.
+        /// @return the continued gesture, or Idle on release.
+        Gesture advance(RewiringLink rewiring, EditorState & state)
+        {
+            rewiring.pointer = state.canvas.toCanvas(input().position);
+            const auto other = [&rewiring](const model::PinRef & pin)
+            {
+                return pin != rewiring.fixed ? std::optional{ pin } : std::nullopt;
+            };
+            rewiring.target = pinAt(scene(), rewiring.pointer, PIN_HIT_RADIUS).and_then(other);
+            if (input().isDown(Button::LEFT))
+            {
+                return rewiring;
+            }
+            if (rewiring.target.has_value())
+            {
+                model::Link moved = rewiredLink(rewiring.original, { .fixed = rewiring.fixed, .target = *rewiring.target });
+                if (moved != rewiring.original)
+                {
+                    _result.rewire_request = RewireRequest{ .to = rewiring.original.to, .link = std::move(moved) };
+                }
             }
             return Idle{};
         }
@@ -356,6 +451,7 @@ private:
             if (next != state.selection)
             {
                 state.selection = std::move(next);
+                state.selected_link.reset();
                 _result.selection_changed = true;
             }
             if (input().isDown(Button::LEFT))
@@ -394,8 +490,7 @@ private:
             _result.hovered_pin = pinAt(scene(), point, PIN_HIT_RADIUS);
             if (!_result.hovered_node.has_value())
             {
-                // The tolerance is constant on screen: view pixels / zoom = canvas units.
-                _result.hovered_link = linkAt(scene(), point, LINK_HIT_TOLERANCE / state.canvas.zoom());
+                _result.hovered_link = linkIndexAt(point, state.canvas.zoom());
             }
         }
 
@@ -453,13 +548,65 @@ private:
                 return std::nullopt;
             }
             const ui::Vec2 point = state.canvas.toCanvas(input().position);
-            // The tolerance is constant on screen: view pixels / zoom = canvas units.
-            const auto index = linkAt(scene(), point, LINK_HIT_TOLERANCE / state.canvas.zoom());
+            const auto index = linkIndexAt(point, state.canvas.zoom());
             if (!index.has_value())
             {
                 return std::nullopt;
             }
             return scene().links.at(*index).to;
+        }
+
+        /// @brief The link under a point: its label, where labels are drawn, else its curve.
+        /// @param[in] point  the canvas point.
+        /// @param[in] zoom   the zoom factor.
+        /// @return the index of the link, or std::nullopt.
+        [[nodiscard]] std::optional<std::size_t> linkIndexAt(ui::Vec2 point, float zoom) const
+        {
+            if (zoom >= DETAIL_ZOOM)
+            {
+                if (const auto label = linkLabelAt(scene(), point); label.has_value())
+                {
+                    return label;
+                }
+            }
+            // The tolerance is constant on screen: view pixels / zoom = canvas units.
+            return linkAt(scene(), point, LINK_HIT_TOLERANCE / zoom);
+        }
+
+        /// @brief Handles a left press on a pin: on an end of the selected link it starts moving that end,
+        /// on any other pin it starts a new link.
+        /// @param[in] pin    the pressed pin.
+        /// @param[in] point  the pointer (canvas).
+        /// @param[in] state  the editor state.
+        /// @return the RewiringLink or ConnectingPin gesture.
+        [[nodiscard]] Gesture pressPin(const model::PinRef & pin, ui::Vec2 point, const EditorState & state) const
+        {
+            if (state.selected_link.has_value())
+            {
+                const auto link = std::ranges::find(scene().links, *state.selected_link, &model::Link::to);
+                if (link != scene().links.end() && (link->from == pin || link->to == pin))
+                {
+                    const model::PinRef & fixed = link->from == pin ? link->to : link->from;
+                    return RewiringLink{ .original = *link, .fixed = fixed, .pointer = point, .target = std::nullopt };
+                }
+            }
+            return ConnectingPin{ .from = pin, .pointer = point, .target = std::nullopt };
+        }
+
+        /// @brief On a double click over a link or its label, selects the link and reports it, so the UI
+        /// can show it in the Inspector.
+        /// @param[in,out] state  the editor state.
+        void activateLink(EditorState & state)
+        {
+            if (!input().double_clicked)
+            {
+                return;
+            }
+            if (auto link = linkUnderPointer(state); link.has_value())
+            {
+                _result.activated_link = link;
+                selectLink(std::move(link), state);
+            }
         }
 
         /// @brief Starts panning with the pressed middle or right button.
@@ -511,6 +658,21 @@ private:
                 state.selection.clear();
             }
             state.selection.insert(id);
+            state.selected_link.reset(); // nodes or a link are selected, never both
+            _result.selection_changed = true;
+        }
+
+        /// @brief Selects a link instead of the selected nodes, or clears the selection.
+        /// @param[in] link  the input pin of the link, or std::nullopt to select nothing.
+        /// @param[in,out] state  the editor state.
+        void selectLink(std::optional<model::PinRef> link, EditorState & state)
+        {
+            if (state.selection.empty() && state.selected_link == link)
+            {
+                return;
+            }
+            state.selection.clear();
+            state.selected_link = std::move(link);
             _result.selection_changed = true;
         }
 
@@ -530,8 +692,9 @@ private:
             return original;
         }
 
-        /// @brief Handles a left press on the background: pans (a click without movement clears the
-        /// selection on release); with Shift or Ctrl, starts a box selection that adds to the selection.
+        /// @brief Handles a left press on the background: pans (a click without movement selects the link
+        /// under it or clears the selection on release); with Shift or Ctrl, starts a box selection that adds
+        /// to the selection.
         /// @param[in] state  the editor state.
         /// @return the panning or box selection gesture.
         [[nodiscard]] Gesture pressBackground(const EditorState & state) const
@@ -544,7 +707,7 @@ private:
                     .last = input().position,
                     .moved = false,
                     .node = std::nullopt,
-                    .link = std::nullopt,
+                    .link = linkUnderPointer(state),
                 };
             }
             const ui::Vec2 point = state.canvas.toCanvas(input().position);

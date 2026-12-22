@@ -3,7 +3,8 @@
 `gfc-cli validate` prints `<file>:<JSON pointer>[:<column>]: error: <message>`. The pointer names the
 member (`/node_types/2/values/1/formula`); the column counts from 1 inside the formula or quantity
 string. One mistake can cause follow-up errors (an unknown index set drops the field, so outputs that
-use it fail too): fix the first error of each object first and validate again.
+use it fail too), and a library with an error is not loaded at all, so every flow that needs it reports
+`library 'x' is not loaded`, `unknown node type …`: fix the library first. Fix the first error of each object first and validate again.
 
 ## Document and members
 
@@ -35,17 +36,21 @@ use it fail too): fix the first error of each object first and validate again.
 | Message | Fix |
 |---------|-----|
 | `library 'x' is already loaded` | another file has this id: rename, or load only one |
-| `pin type 'x' is already defined` / `node type 'x' is already defined` | ids are global across all loaded libraries: rename, or reuse the existing one |
+| `pin type 'x' is already defined` / `node type …` / `link type …` | ids are global across all loaded libraries: rename, or reuse the existing one |
 | `index set 'x' is already defined with other labels` | use identical labels or another name |
 | `an index set needs a non-empty array of labels` | `"phases": ["L1", "L2", "L3"]` |
 | `'x' is not a valid, unique label` / `… field name` | identifier, unique in its list |
 | `unknown index set 'x'` | define it in `index_sets` of this library or one loaded earlier |
 | `'x' is not a valid name` | binding: `[A-Za-z_][A-Za-z0-9_]*` |
-| `name 'x' is used twice` | parameters, pins and values share one namespace per node type |
+| `name 'x' is used twice` | parameters, pins and values share one namespace per node type; in a link type parameters, values and the fields of the carried pin type do |
 | `direction must be 'input' or 'output'` | lowercase `input` / `output` |
 | `count must be an integer between 1 and 1024` | JSON integer, within the limit |
 | `output pins cannot be groups` | remove `count` from the output pin, or make it an input |
 | `unknown pin type 'x'` | define it in `pin_types` (this library or one loaded earlier) |
+| `missing member 'carries'` | every link type names the pin type it carries |
+| `unknown member 'outputs'` / `'pins'` (link type) | a link type only checks: remove it |
+| `unknown member 'checks'` (variant; also `values`, `parameters`) | variants only have `id`, `title`, `description`, `connectors`, `defaults` |
+| `link type 'x' has no parameter 'y'` (in `defaults`) | the base link type must declare the parameter |
 | `'x.y' is not a field of an output pin` | `outputs` keys are `<output pin>.<field>` of this node type |
 | `'x.y' is defined twice` | one entry per output field |
 | `output 'x.y' has no formula` | add an `outputs` entry for every field of every output pin |
@@ -59,6 +64,7 @@ use it fail too): fix the first error of each object first and validate again.
 
 | Message | Fix |
 |---------|-----|
+| `unknown name 'supply.S'` (link type) | carried fields have bare names: `S` |
 | `unknown name 'x'` | not in scope: check spelling, value order (only earlier values), pin direction (output fields only in checks). `unknown name 'm'` after a literal: a literal takes one unit symbol — define a unit |
 | `'x' is a pin group: select pins with x[*].f or x[0].f` | add a selector |
 | `a pin group selection ('[*]') must be reduced with sum, min, max or avg` | wrap in a reduction |
@@ -87,8 +93,12 @@ use it fail too): fix the first error of each object first and validate again.
 | `unknown node 'x'` / `node 'x' (type) has no pin 'y'` | check ids and pin names |
 | `pins are written as 'node.pin' or 'node.pin[index]'` | fix the reference syntax |
 | `'x' is not an output pin` / `… not an input pin` | `from` is the output, `to` the input; mind the library's data direction |
+| `unknown link type 'x'` | full id from `gfc_catalog.py libraries`; a variant's `id` counts exactly as written in the library |
+| `link type 'x' has no parameter 'y'` | only parameters the link type declares |
+| `a link without a type has no parameters` | add `type`, or remove `parameters` |
+| `link type 'x' carries a, the pins carry b` | choose a link type for the pins' pin type |
 | `pin types differ` | connect pins of the same pin type |
-| `connectors do not fit: cee32 into cee125` | choose a node type or outlet with the same connector |
+| `connectors do not fit: cee32 into cee125` | choose a node type or outlet with the same connector; for a typed link, a link type or variant whose `connectors` fit both pins |
 | `'x' is already connected` | one link per pin: use another group member or another distributor |
 | `pin index n is out of range, 'x.y' has n pin(s)` | zero-based index `< count` |
 | `linking 'a' to 'b' would create a cycle` | flows are acyclic |

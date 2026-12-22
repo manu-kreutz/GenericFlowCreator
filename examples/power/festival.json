@@ -14,14 +14,14 @@
     { "id": "fridge", "type": "consumer.single_phase", "label": "Cooling trailer", "parameters": { "P": "1.5 kW", "cos_phi": "0.8", "phase": "1" } }
   ],
   "links": [
-    { "from": "main.supply", "to": "gen.outlets[0]" },
-    { "from": "stage.supply", "to": "main.outlets[0]" },
-    { "from": "food.supply", "to": "main.outlets[1]" },
-    { "from": "sound.supply", "to": "stage.outlets[0]" },
-    { "from": "light.supply", "to": "stage.outlets[1]" },
-    { "from": "stand_a.supply", "to": "food.outlets[0]" },
-    { "from": "stand_b.supply", "to": "food.outlets[1]" },
-    { "from": "coffee.supply", "to": "food.outlets[2]" },
+    { "from": "main.supply", "to": "gen.outlets[0]", "type": "cable.h07rn_f.5g35", "parameters": { "length": "10 m", "Z_upstream": "0.05 ohm" } },
+    { "from": "stage.supply", "to": "main.outlets[0]", "type": "cable.h07rn_f.5g6", "label": "Stage feed", "parameters": { "length": "50 m", "Z_upstream": "0.1 ohm" } },
+    { "from": "food.supply", "to": "main.outlets[1]", "type": "cable.h07rn_f.5g4", "label": "Food court feed", "parameters": { "length": "75 m", "Z_upstream": "0.1 ohm" } },
+    { "from": "sound.supply", "to": "stage.outlets[0]", "type": "cable.h07rn_f.5g2_5", "parameters": { "length": "25 m", "Z_upstream": "0.4 ohm" } },
+    { "from": "light.supply", "to": "stage.outlets[1]", "type": "cable.h07rn_f.5g2_5", "parameters": { "length": "40 m", "Z_upstream": "0.4 ohm" } },
+    { "from": "stand_a.supply", "to": "food.outlets[0]", "type": "cable.h07rn_f.5g2_5", "parameters": { "length": "15 m", "Z_upstream": "0.5 ohm" } },
+    { "from": "stand_b.supply", "to": "food.outlets[1]", "type": "cable.h07rn_f.5g1_5", "parameters": { "length": "15 m", "Z_upstream": "0.5 ohm" } },
+    { "from": "coffee.supply", "to": "food.outlets[2]", "type": "cable.h07rn_f.5g2_5", "parameters": { "length": "10 m", "Z_upstream": "0.5 ohm" } },
     { "from": "fridge.supply", "to": "food.outlets[3]" }
   ],
   "layout": {}

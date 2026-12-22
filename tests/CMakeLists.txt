@@ -89,12 +89,12 @@ gfc_add_test(
 )
 gfc_add_test(
     gfc_model_unit_tests
-    SOURCES unit/model/model_test.cpp
+    SOURCES unit/model/model_test.cpp unit/model/link_type_test.cpp
     LIBRARIES gfc::model gfc::io_json
 )
 gfc_add_test(
     gfc_engine_unit_tests
-    SOURCES unit/engine/engine_test.cpp unit/app/app_test.cpp
+    SOURCES unit/engine/engine_test.cpp unit/engine/link_evaluation_test.cpp unit/app/app_test.cpp
     LIBRARIES gfc::engine gfc::app gfc::io_json
 )
 # The engine and app tests load the shipped examples.

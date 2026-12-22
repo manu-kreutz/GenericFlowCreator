@@ -213,9 +213,9 @@ public:
             ImGui::TextUnformatted(ui::imgui::beginOf(*hint), ui::imgui::endOf(*hint)); // why the link is refused (GUI-004)
             ImGui::EndTooltip();
         }
-        if (result.activated_node.has_value())
+        if (result.activated_node.has_value() || result.activated_link.has_value())
         {
-            showInspector(bench); // the double-click selected the node, so the inspector shows it
+            showInspector(bench); // the double-click selected the node or link, so the inspector shows it
         }
         contextMenu(bench, result);
     }

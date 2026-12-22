@@ -391,7 +391,14 @@ TEST(ParameterFields, FollowTheStoredValueUntilEdited)
     EXPECT_EQ(fields.text("P_phase", "3 kW"), "3 kW");
 
     fields.follow("sound");
-    EXPECT_EQ(fields.node(), "sound");
+    EXPECT_EQ(fields.owner(), gfc::gui::FieldOwner{ std::string{ "sound" } });
+    EXPECT_EQ(fields.text("P_phase", "3 kW"), "3 kW");
+
+    const gfc::model::PinRef cable{ .node = "main", .pin = "outlets", .index = 1 };
+    fields.follow(cable);
+    EXPECT_EQ(fields.owner(), gfc::gui::FieldOwner{ cable });
+    fields.clear();
+    EXPECT_FALSE(fields.following());
 }
 
 TEST(ParameterFields, ApplyATextOrKeepItWithTheReason)
@@ -412,6 +419,22 @@ TEST(ParameterFields, ApplyATextOrKeepItWithTheReason)
 
     fields.follow("sound");
     EXPECT_FALSE(fields.error("P_phase").has_value());
+}
+
+TEST(ParameterFields, ApplyATextToALink)
+{
+    Workbench bench = openExample();
+    gfc::gui::ParameterFields fields;
+    const gfc::model::PinRef cable{ .node = "main", .pin = "outlets", .index = 1 };
+    fields.follow(cable);
+
+    fields.text("length", "75 m") = "60 m";
+    EXPECT_TRUE(fields.commit(bench.session(), "length"));
+    EXPECT_EQ(bench.session().document().flow().findLink(cable)->parameters.at("length").text, "60 m");
+
+    fields.text("length", "60 m") = "60 V";
+    EXPECT_FALSE(fields.commit(bench.session(), "length"));
+    ASSERT_TRUE(fields.error("length").has_value());
 }
 
 TEST(LibraryPanel, FiltersByIdAndTitleIgnoringCase)
