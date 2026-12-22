@@ -323,14 +323,15 @@ decoder is the reference, and it rejects unknown members. Names, values and layo
     {
       "id": "cable.h07rn_f", "title": "H07RN-F", "carries": "ac3",
       "parameters": [ { "name": "length", "kind": "length", "default": "25 m" },
-                      { "name": "R_20", "kind": "impedance_per_length", "default": "4.95 ohm/km" },
-                      { "name": "I_z", "kind": "current", "default": "34 A" } ],
+                      { "name": "R_20", "kind": "resistance_per_length", "default": "4.95 ohm/km" },
+                      { "name": "I_z", "kind": "current", "default": "34 A" },
+                      { "name": "U_phase", "kind": "voltage", "default": "230 V" } ],
       "values": [ { "name": "R", "kind": "resistance", "formula": "R_20 * length" },
                   { "name": "I", "kind": "current", "formula": "S / U_phase" } ],
       "checks": [ { "condition": "max(I) <= I_z", "severity": "error",
                     "message": "phase current {max(I)} exceeds the current-carrying capacity of {I_z}" } ],
       "caption": "{length}",
-      "variants": [ { "id": "5g4", "title": "H07RN-F 5G4", "connectors": { "from": "cee32", "to": "cee32" },
+      "variants": [ { "id": "cable.h07rn_f.5g4", "title": "H07RN-F 5G4", "connectors": { "from": "cee32", "to": "cee32" },
                       "defaults": { "R_20": "4.95 ohm/km", "I_z": "34 A" } } ]
     }
   ]
@@ -348,9 +349,9 @@ decoder is the reference, and it rejects unknown members. Names, values and layo
   the fields that travel over the link by their bare names (`S`, `P`). It only checks: nothing that
   flows is changed. The optional `caption` is a message shown on the link (`"{length}"` → `50 m`).
   Optional `connectors` (`from`, `to`) replace the connector check of the two pins, e.g. a cable with a
-  CEE 32 plug and coupler. `variants` define one type per standard size, `<id>.<variant>`
-  (`cable.h07rn_f.5g4`): each variant inherits everything and overrides title, description,
-  connectors and parameter `defaults`.
+  CEE 32 plug and coupler. `variants` define one type per standard size. The `id` of a
+  variant is its full id, used as written (`cable.h07rn_f.5g4`); each variant inherits everything and
+  overrides title, description, connectors and parameter `defaults`.
 
 ### 8.2 Flow (`gfc.flow/1`)
 
