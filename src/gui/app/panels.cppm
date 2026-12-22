@@ -474,9 +474,14 @@ private:
             for (const std::string & id : choices)
             {
                 const std::string label = std::format("{}##{}", title_of(id), id);
-                if (ImGui::Selectable(label.c_str(), id == link.type) && id != link.type)
+                const bool current_type = id == link.type;
+                if (ImGui::Selectable(label.c_str(), current_type) && !current_type)
                 {
                     session.apply(editor::SetLinkType{ .to = link.to, .type = id });
+                }
+                if (current_type)
+                {
+                    ImGui::SetItemDefaultFocus(); // the keyboard starts at the current type, not at "none"
                 }
             }
             ImGui::EndCombo();

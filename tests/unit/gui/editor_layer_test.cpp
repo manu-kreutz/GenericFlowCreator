@@ -1411,6 +1411,18 @@ TEST_F(ExampleLayer, ChangesTheTypeOfALinkInTheInspector)
     EXPECT_TRUE(layer.session().document().canUndo());
 }
 
+TEST_F(ExampleLayer, ChoosingTheCurrentTypeOfALinkChangesNothing)
+{
+    bench().session().focusLink(foodFeed());
+    settle(layer, context);
+
+    focusPanel(layer, context, gfc::gui::InspectorPanel::info());
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_Enter, ImGuiKey_Enter }); // opens the choice on the current type
+
+    EXPECT_EQ(flow().findLink(foodFeed())->type, "cable.h07rn_f.5g4");
+    EXPECT_FALSE(layer.session().document().canUndo());
+}
+
 TEST_F(ExampleLayer, FocusesTheLinkOfAProblem)
 {
     focusPanel(layer, context, gfc::gui::ProblemsPanel::info());
