@@ -401,7 +401,7 @@ Loading, evaluating, editing and drawing take a time that grows with the size of
 so a file within the size limit cannot keep the program busy for minutes. Code that looks something up for every
 node or link therefore uses an index (`core::PositionIndex`, `model::IndexedNodes`) instead of searching the
 whole list each time, and cycles are found with one search over all links (`model::cycleClosingLinks`).
-[`tests/benchmark`](../tests/benchmark/README.md) measures this.
+`tests/benchmark` measures this.
 
 ## 10. Testing
 
