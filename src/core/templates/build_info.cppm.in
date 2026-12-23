@@ -15,7 +15,7 @@ inline constexpr std::uint32_t VERSION_MAJOR{ @PROJECT_VERSION_MAJOR@U };
 inline constexpr std::uint32_t VERSION_MINOR{ @PROJECT_VERSION_MINOR@U };
 inline constexpr std::uint32_t VERSION_PATCH{ @PROJECT_VERSION_PATCH@U };
 
-/// Directory used for log files when GFC_LOG_PATH is not set in the environment.
+/// Directory for log files when GFC_LOG_PATH is not set in the environment; empty: a folder of the user.
 inline constexpr std::string_view DEFAULT_LOG_DIRECTORY{ "@GFC_LOG_PATH@" };
 
 } // namespace gfc::core::build_info

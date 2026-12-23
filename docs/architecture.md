@@ -173,7 +173,7 @@ flowchart LR
 
 | Expression | Result |
 |------------|--------|
-| `a + b`, `a - b`, comparisons, `if` branches | same dimension required; named kinds must be equal (power ≠ apparent power) |
+| `a + b`, `a - b`, comparisons, `if` branches | same dimension required; named kinds must be equal (power ≠ apparent power). Comparisons treat values within 1e-9 of each other (relative) as equal |
 | `a * b`, `a / b`, `a ^ n`, `sqrt(a)` | new dimension, **unnamed** kind; scaling by a plain number keeps the kind (`2 * P` is still power) |
 | assigning to a field, parameter or declared value | same dimension; the source kind must be unnamed or equal |
 

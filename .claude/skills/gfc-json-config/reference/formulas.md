@@ -13,7 +13,7 @@ error, not a run-time one. Run `gfc_catalog.py limits` for the current limits (l
 | element | `P[L1]`, `supply.P[L3]` | label of the vector's index set |
 | arithmetic | `+ - * /`, unary `-` | |
 | power | `I^2`, `U^-1` | integer exponent only |
-| comparison | `< <= > >= == !=` | |
+| comparison | `< <= > >= == !=` | values within 1e-9 of each other (relative) count as equal; write `a <= b`, not `a - b <= 0` |
 | logic | `and or not` | `&& \|\|` also parse; write words (JSN-071) |
 | call | `sum(x)`, `if(c, a, b)` | see functions |
 | grouping | `( … )` | |

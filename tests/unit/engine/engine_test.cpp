@@ -58,6 +58,32 @@ TEST(Engine, EvaluatesTheFestival)
     EXPECT_FALSE((evaluation->find("nope")).has_value());
 }
 
+/// @brief Checks the phase current of a 32 A distributor with three consumers.
+/// @param[in] third_load  the load of the third consumer per phase; 4576 W give exactly 32 A.
+/// @return true if the current does not exceed the rating.
+[[nodiscard]] bool withinRating(std::string_view third_load)
+{
+    const auto workspace = festival();
+    const std::string text = std::format(R"({{"format": "gfc.flow/1", "libraries": ["power.events"], "nodes": [
+        {{"id": "d", "type": "distributor.sub_32a"}},
+        {{"id": "a", "type": "consumer.three_phase", "parameters": {{"P_phase": "664 W"}}}},
+        {{"id": "b", "type": "consumer.three_phase", "parameters": {{"P_phase": "1752 W"}}}},
+        {{"id": "c", "type": "consumer.three_phase", "parameters": {{"P_phase": "{}"}}}}],
+      "links": [{{"from": "a.supply", "to": "d.outlets[0]"}}, {{"from": "b.supply", "to": "d.outlets[1]"}},
+        {{"from": "c.supply", "to": "d.outlets[2]"}}]}})",
+                                         third_load);
+    const auto document = gfc::io::json::format().parse(text, "limit.json");
+    const auto flow = gfc::model::decodeFlow(workspace.catalog, document.value(), "limit.json");
+    const auto evaluation = gfc::engine::evaluate(workspace.catalog, flow.value());
+    return evaluation->find("d")->checks.at(0).passed;
+}
+
+TEST(Engine, AcceptsALoadExactlyAtTheRating)
+{
+    EXPECT_TRUE(withinRating("4576 W")); // the rounded sum is a little above 32 A
+    EXPECT_FALSE(withinRating("4577 W"));
+}
+
 TEST(Engine, ReportsFailedChecksAfterAnEdit)
 {
     const auto workspace = festival();

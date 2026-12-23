@@ -12,7 +12,7 @@ COPY gfc/ /opt/gfc/
 RUN ln -s /opt/gfc/bin/gfc-cli /usr/local/bin/gfc-cli \
     && useradd --create-home --uid 1000 gfc
 
-# Log files go to a writable directory; the built-in default lies below the read-only /opt/gfc.
+# Log files go to a directory that is writable for every user the container may run as.
 ENV GFC_LOG_PATH=/tmp/gfc-log/
 
 USER gfc

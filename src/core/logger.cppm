@@ -3,6 +3,7 @@ module;
 #include "gfc/contracts.hpp"
 
 #include <spdlog/sinks/basic_file_sink.h>
+#include <spdlog/sinks/stdout_sinks.h>
 #include <spdlog/spdlog.h>
 
 export module gfc.core:logger;
@@ -82,7 +83,7 @@ struct FormatWithLocation
 
 /// @brief Builds the path of the log file.
 ///
-/// @param[in] configured  value of the GFC_LOG_PATH environment variable, or the default log directory.
+/// @param[in] configured  where the log is written (see logDestination).
 ///                    A value ending in '/' is treated as directory, anything else as file path.
 /// @param[in] start_time  used to build the file name if @p configured is a directory.
 /// @pre @p configured is not empty.
@@ -101,7 +102,72 @@ struct FormatWithLocation
     return path;
 }
 
-/// Process wide logger writing to a file (see resolveLogFilePath()).
+/// The settings and environment variables that decide where the log is written.
+struct LogEnvironment
+{
+    std::optional<std::string> log_path;       ///< GFC_LOG_PATH: a directory ending in '/' or a file.
+    std::string built_in;                      ///< The directory chosen when GFC was built (CMake option GFC_LOG_PATH); may be empty.
+    std::optional<std::string> xdg_state_home; ///< XDG_STATE_HOME (Linux, BSD).
+    std::optional<std::string> local_app_data; ///< LOCALAPPDATA (Windows).
+    std::optional<std::string> home;           ///< HOME (Linux, macOS).
+};
+
+/// @brief Reads where the log is to be written.
+/// @return the environment variables and the built-in directory.
+[[nodiscard]] LogEnvironment readLogEnvironment()
+{
+    const auto read = [](std::string_view name)
+    {
+        return core::getEnvVariable(core::EnvVarName{ std::string{ name } });
+    };
+    return {
+        .log_path = read("GFC_LOG_PATH"),
+        .built_in = std::string{ core::build_info::DEFAULT_LOG_DIRECTORY },
+        .xdg_state_home = read("XDG_STATE_HOME"),
+        .local_app_data = read("LOCALAPPDATA"),
+        .home = read("HOME"),
+    };
+}
+
+/// @brief Decides where the log is written: GFC_LOG_PATH, else the built-in directory, else a folder of the
+/// user, which is writable wherever GFC is installed. Empty values count as unset.
+/// @param[in] environment  the environment variables and the built-in directory.
+/// @return a directory ending in '/' or a file (see resolveLogFilePath), or std::nullopt if none is known.
+[[nodiscard]] std::optional<std::string> logDestination(const LogEnvironment & environment)
+{
+    const auto set = [](const std::optional<std::string> & value)
+    {
+        return value.has_value() && !value->empty();
+    };
+    const auto below = [](const std::filesystem::path & folder)
+    {
+        return (folder / core::build_info::PROJECT_NAME / "log" / "").string();
+    };
+    if (set(environment.log_path))
+    {
+        return environment.log_path;
+    }
+    if (!environment.built_in.empty())
+    {
+        return environment.built_in;
+    }
+    if (set(environment.xdg_state_home))
+    {
+        return below(*environment.xdg_state_home);
+    }
+    if (set(environment.local_app_data))
+    {
+        return below(*environment.local_app_data);
+    }
+    if (set(environment.home))
+    {
+        return below(std::filesystem::path{ *environment.home } / ".local" / "state");
+    }
+    return std::nullopt;
+}
+
+/// Process wide logger writing to a file (see logDestination() and resolveLogFilePath()), or to the error
+/// output if the file cannot be written: a missing log never stops the application.
 class Logger
 {
 public:
@@ -120,7 +186,7 @@ public:
     }
 
     /// @brief Tells where the log is written.
-    /// @return the path of the file this logger writes to.
+    /// @return the path of the file this logger writes to; empty if it writes to the error output.
     [[nodiscard]] const std::filesystem::path & filePath() const noexcept
     {
         return _file_path;
@@ -146,39 +212,60 @@ public:
     }
 
 private:
-    /// Environment variable that overrides where the log is written (a directory ending in '/' or a file).
-    static constexpr std::string_view LOG_PATH_VARIABLE = "GFC_LOG_PATH";
     /// Line layout: date and time with milliseconds, level, source file and line, message (spdlog pattern syntax).
     static constexpr std::string_view LINE_PATTERN = "[%Y-%m-%d %T.%e] [%l] [%s:%#] %v";
 
     Logger() :
         _file_path{ configuredFilePath() }
     {
-        // Errors are reported by the file sink below when the file cannot be opened.
-        std::error_code ignored;
-        std::filesystem::create_directories(_file_path.parent_path(), ignored);
-
-        constexpr bool TRUNCATE_EXISTING = true; // every run starts a fresh file (the name carries the start time)
-        auto file_sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(_file_path.string(), TRUNCATE_EXISTING);
-        file_sink->set_pattern(std::string{ LINE_PATTERN });
+        spdlog::sink_ptr sink = openFile(_file_path);
+        const std::filesystem::path unwritable = sink == nullptr ? std::exchange(_file_path, {}) : std::filesystem::path{};
+        if (sink == nullptr)
+        {
+            sink = std::make_shared<spdlog::sinks::stderr_sink_mt>();
+        }
+        sink->set_pattern(std::string{ LINE_PATTERN });
 
         std::string name{ core::build_info::PROJECT_NAME };
-        _logger = std::make_shared<spdlog::logger>(std::move(name), std::move(file_sink));
+        _logger = std::make_shared<spdlog::logger>(std::move(name), std::move(sink));
         _logger->set_level(spdlog::level::trace);
         // Every info message and above is written at once, so a killed or crashed process keeps them;
         // the many trace and debug messages stay buffered.
         _logger->flush_on(spdlog::level::info);
+        if (_file_path.empty())
+        {
+            _logger->warn("the log file '{}' cannot be written, logging to the error output", unwritable.string());
+        }
     }
 
-    /// @brief Determines the log file from GFC_LOG_PATH, or the default log directory, and the start time.
-    /// @return the path of the log file.
+    /// @brief Creates the log file and its folder.
+    /// @param[in] path  the log file; may be empty.
+    /// @return a sink writing to it, or nullptr if it cannot be written.
+    [[nodiscard]] static spdlog::sink_ptr openFile(const std::filesystem::path & path)
+    {
+        std::error_code ignored; // the sink reports the error when it cannot open the file
+        std::filesystem::create_directories(path.parent_path(), ignored);
+        constexpr bool TRUNCATE_EXISTING = true; // every run starts a fresh file (the name carries the start time)
+        try
+        {
+            return std::make_shared<spdlog::sinks::basic_file_sink_mt>(path.string(), TRUNCATE_EXISTING);
+        }
+        catch (const spdlog::spdlog_ex &)
+        {
+            return nullptr;
+        }
+    }
+
+    /// @brief Determines the log file from the environment and the start time.
+    /// @return the path of the log file; empty if no folder for it is known.
     [[nodiscard]] static std::filesystem::path configuredFilePath()
     {
-        const core::EnvVarName variable{ std::string{ LOG_PATH_VARIABLE } };
-        const std::string fallback{ core::build_info::DEFAULT_LOG_DIRECTORY };
-        const std::string configured = core::getEnvVariable(variable).value_or(fallback);
         const auto start_time = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
-        return resolveLogFilePath(configured, start_time);
+        const auto file_in = [start_time](const std::string & destination)
+        {
+            return resolveLogFilePath(destination, start_time);
+        };
+        return logDestination(readLogEnvironment()).transform(file_in).value_or({});
     }
 
     std::filesystem::path _file_path;        ///< The log file.

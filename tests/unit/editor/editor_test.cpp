@@ -1498,6 +1498,34 @@ TEST(Document, KeepsUnsavedChangesWhenSwitchingFlows)
     EXPECT_TRUE(document.dirty()) << "the moved node is not in the file, so the flow must still count as unsaved";
 }
 
+TEST(Document, KeepsTheUndoHistoryOfEveryFlow)
+{
+    const ExampleCopy copy;
+    std::filesystem::copy_file(copy.root() / "festival.json", copy.root() / "second.json");
+    Document document = openWithViews({ copy.root() });
+    const std::size_t first = document.activeIndex();
+    const gfc::model::Flow original = document.flow();
+    moveNode(document, "gen", { .x = 50.0F, .y = 0.0F });
+    const gfc::model::Flow moved = document.flow();
+
+    document.activate(1 - first);
+    EXPECT_FALSE(document.canUndo()); // nothing changed in this flow
+    document.newFlow();
+    EXPECT_FALSE(document.canUndo());
+    document.activate(first);
+
+    ASSERT_TRUE(document.canUndo());
+    document.undo();
+    EXPECT_EQ(document.flow(), original);
+    EXPECT_FALSE(document.hasUnsavedChanges());
+
+    document.activate(1 - first);
+    document.activate(first);
+    ASSERT_TRUE(document.canRedo());
+    document.redo();
+    EXPECT_EQ(document.flow(), moved);
+}
+
 TEST(Document, CountsAndSavesTheChangesOfEveryFlow)
 {
     const ExampleCopy copy;

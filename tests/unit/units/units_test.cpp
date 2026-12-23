@@ -139,6 +139,8 @@ TEST(ParseQuantity, ReportsErrorsWithColumn)
     EXPECT_EQ(gfc::units::parseQuantity("2 m^30*m^30", registry).error().message, "dimension exponent out of range");
     EXPECT_EQ(gfc::units::parseQuantity("1e308 MW", registry).error().message, "value out of range");
     EXPECT_EQ(gfc::units::parseUnit("MW^200", registry).error().message, "dimension exponent out of range");
+    // The smallest int has no negative, which a division would need.
+    EXPECT_EQ(gfc::units::parseUnit("m/m^-2147483648", registry).error(), (ParseError{ "dimension exponent out of range", 3 }));
     EXPECT_EQ(gfc::units::parseUnit("km^30/mm^30*km^30/mm^30", registry).error().message, "unit factor out of range");
 }
 
