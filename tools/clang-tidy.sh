@@ -5,11 +5,16 @@
 # Therefore the checks run through `clangd --check`, which applies the same .clang-tidy configuration.
 #
 # Usage: tools/clang-tidy.sh [build-dir] [files...]   (default build dir: build/gcc-debug, default files: all)
+# Environment: GFC_TIDY_JOBS = files checked at the same time (default: one per CPU),
+#              GFC_TIDY_TIMEOUT = seconds after which the check of one file is stopped (default: 300).
 set -euo pipefail
 
 readonly ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly BUILD_DIR="${1:-${ROOT_DIR}/build/gcc-debug}"
 shift || true
+# A check takes seconds; clangd can also hang forever on an outdated module cache.
+readonly FILE_TIMEOUT="${GFC_TIDY_TIMEOUT:-300}"
+readonly TIMED_OUT=124 # the exit status of `timeout`
 
 if [[ ! -f "${BUILD_DIR}/compile_commands.json" ]]; then
     echo "error: ${BUILD_DIR}/compile_commands.json not found - configure and build first (cmake --workflow --preset gcc-debug)" >&2
@@ -27,7 +32,7 @@ ulimit -c 0
 
 # Checks one file and prints its findings, if any, under the file name.
 # Arguments: $1 the file, relative to the repository root.
-# Exit status: 0 if the file is clean or skipped, 1 on findings, 2 if clangd crashed (nothing was checked then).
+# Exit status: 0 if the file is clean or skipped, 1 on findings, 2 if clangd crashed or hung (nothing was checked then).
 check_file() {
     local -r file="$1"
     # Files deleted in the working tree are still listed by `git ls-files --cached`.
@@ -45,9 +50,14 @@ check_file() {
     local output
     # --check-locations=false skips hover and code actions at every token: they are no clang-tidy checks, but take
     # minutes per file, and never finish on a file that #embeds a font (every embedded byte is a token).
-    output="$(cd "${ROOT_DIR}" && clangd --check="${file}" --check-locations=false --clang-tidy \
+    output="$(cd "${ROOT_DIR}" && timeout --kill-after=10 "${FILE_TIMEOUT}" \
+        clangd --check="${file}" --check-locations=false --clang-tidy \
         --experimental-modules-support --compile-commands-dir="${BUILD_DIR}" --query-driver='/usr/local/bin/g++*' 2>&1)" \
         || status=$?
+    if (( status == TIMED_OUT )); then
+        echo "${file}: clangd did not finish within ${FILE_TIMEOUT} s - the file was NOT checked"
+        return 2
+    fi
     if (( status >= 128 )); then
         echo "${file}: clangd crashed (signal $((status - 128))) - the file was NOT checked"
         grep -E -A2 '^[0-9]+\.\s+(ASTMatcher|Program arguments)' <<<"${output}" | sed 's/^/    /' || true
@@ -65,7 +75,7 @@ check_file() {
 }
 
 # Checks files in parallel, one clangd per core (GFC_TIDY_JOBS overrides it), and prints the reports in the order
-# of the files. Files whose check crashed are not reported but listed in "${REPORT_DIR}/crashed", one per line.
+# of the files. Files whose check crashed or hung are not reported but listed in "${REPORT_DIR}/crashed", one per line.
 # Arguments: the files, relative to the repository root.
 # Exit status: 0 if no file has findings, 1 otherwise.
 check_files() {
@@ -109,16 +119,16 @@ failed=0
 check_files "${files[@]}" || failed=1
 
 # clangd keys its cached module files by the module's own source only: after a partition changes, the primary
-# module file is reused although it was built from the old partition, and clangd crashes while merging the two.
+# module file is reused although it was built from the old partition, and clangd crashes or hangs while merging the two.
 # Such files are checked once more with a rebuilt cache; a second crash fails the run, since nothing was checked.
 mapfile -t crashed < "${REPORT_DIR}/crashed"
 if [[ ${#crashed[@]} -gt 0 ]]; then
-    echo "clangd crashed on ${#crashed[@]} file(s); rebuilding its module cache and checking them again"
+    echo "clangd crashed or hung on ${#crashed[@]} file(s); rebuilding its module cache and checking them again"
     rm -rf "${BUILD_DIR}/.cache/clangd/modules"
     check_files "${crashed[@]}" || failed=1
     mapfile -t crashed < "${REPORT_DIR}/crashed"
     for file in "${crashed[@]}"; do
-        echo "${file}: clangd crashed again - the file was NOT checked"
+        echo "${file}: clangd crashed or hung again - the file was NOT checked"
         failed=1
     done
 fi
