@@ -9,6 +9,7 @@ tests under the sanitizers, and `gcc-coverage` measures branch coverage (goal 95
 | [unit](unit) | unit, component, integration | one test executable per module; the engine and app tests run the festival example end to end |
 | [system](system) | system | the real `gfc-cli` executable on the examples and on invalid files |
 | [fuzz](fuzz) | fuzz | every input path: command line, JSON, quantity strings, formulas |
+| [benchmark](benchmark) | performance | how loading, evaluating, editing and drawing scale with the size of a flow |
 | [support](support) | – | shared test infrastructure (throwing contract violation handler) |
 
 ```mermaid

@@ -58,4 +58,23 @@ TEST(Lookup, NumbersElements)
     EXPECT_EQ(positions, (std::vector<std::size_t>{ 0, 1 }));
 }
 
+TEST(PositionIndex, FindsTheFirstElementWithAKey)
+{
+    const std::vector<std::string> names{ "b", "a", "b" };
+    const gfc::core::PositionIndex<std::string_view> index{ names, std::identity{} };
+    EXPECT_EQ(index.find(std::string_view{ "b" }), 0U);
+    EXPECT_EQ(index.find(std::string{ "a" }), 1U);
+    EXPECT_EQ(index.find(std::string_view{ "c" }), std::nullopt);
+}
+
+TEST(PositionIndex, GrowsWithTheList)
+{
+    gfc::core::PositionIndex<std::string> index;
+    EXPECT_TRUE(index.append("a"));
+    EXPECT_FALSE(index.append("a")); // counts as an element, but the first one is found
+    EXPECT_TRUE(index.append("b"));
+    EXPECT_EQ(index.find(std::string_view{ "a" }), 0U);
+    EXPECT_EQ(index.find(std::string_view{ "b" }), 2U);
+}
+
 } // namespace

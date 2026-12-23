@@ -1,3 +1,5 @@
+#include "contract_violation.hpp"
+
 #include <gtest/gtest.h>
 
 import std;
@@ -536,8 +538,7 @@ TEST(Edit, CoversRuleCorners)
     flow = *gfc::model::connect(loaded, flow, link("h.out", "k.in[0]"));
     flow = *gfc::model::connect(loaded, flow, link("g.out", "k.in[1]"));
     flow = *gfc::model::connect(loaded, flow, link("a.out", "h.in[0]"));
-    EXPECT_FALSE(gfc::model::reaches(flow, { .start = "k", .target = "a" }));
-    EXPECT_TRUE(gfc::model::reaches(flow, { .start = "a", .target = "k" }));
+    EXPECT_TRUE(gfc::model::cycleClosingLinks(flow).empty());
     EXPECT_EQ(gfc::model::connect(loaded, flow, link("k.out", "g.in[0]")).error(), "linking 'k' to 'g' would create a cycle");
     EXPECT_EQ(gfc::model::connect(loaded, flow, link("k.out", "a.out")).error(), "'a.out' is not an input pin");
 
@@ -599,26 +600,35 @@ TEST(Model, SizesFieldsOfUnknownIndexSetsAsScalars)
     EXPECT_EQ(gfc::model::fieldType(Catalog{}, field).size, 1U);
 }
 
-TEST(Edit, ReachesVisitsEveryNodeOnce)
+/// @brief A link between the pins "out" and "in" of two nodes.
+/// @param[in] from  the id of the feeding node.
+/// @param[in] to    the id of the fed node.
+/// @return the link.
+[[nodiscard]] Link plainLink(std::string from, std::string to)
 {
-    // a feeds b and c, both feed d: the search reaches d twice.
+    Link link;
+    link.from = { .node = std::move(from), .pin = "out", .index = 0 };
+    link.to = { .node = std::move(to), .pin = "in", .index = 0 };
+    return link;
+}
+
+TEST(Edit, FindsTheLinksThatCloseCycles)
+{
     Flow flow;
-    const auto add = [&](std::string_view from, std::string_view to)
+    for (const std::string id : { "a", "b", "c", "d" })
     {
-        flow.links.push_back({
-            .from = { .node = std::string{ from }, .pin = "out", .index = 0 },
-            .to = { .node = std::string{ to }, .pin = "in", .index = 0 },
-            .type = {},
-            .label = {},
-            .parameters = {},
-        });
-    };
-    add("a", "b");
-    add("a", "c");
-    add("b", "d");
-    add("c", "d");
-    EXPECT_FALSE(gfc::model::reaches(flow, { .start = "a", .target = "zz" }));
-    EXPECT_TRUE(gfc::model::reaches(flow, { .start = "a", .target = "d" }));
+        flow.nodes.push_back({ .id = id, .type = "test.node", .label = {}, .parameters = {} });
+    }
+    // a feeds b and c, both feed d: two ways to d, but no cycle.
+    flow.links = { plainLink("a", "b"), plainLink("a", "c"), plainLink("b", "d"), plainLink("c", "d") };
+    EXPECT_TRUE(gfc::model::cycleClosingLinks(flow).empty());
+
+    flow.links.push_back(plainLink("d", "a"));
+    flow.links.push_back(plainLink("c", "c"));
+    EXPECT_EQ(gfc::model::cycleClosingLinks(flow), (std::vector<std::size_t>{ 4, 5 }));
+
+    flow.links.push_back(plainLink("a", "zz"));
+    EXPECT_CONTRACT_VIOLATION(static_cast<void>(gfc::model::cycleClosingLinks(flow)));
 }
 
 TEST(Edit, AcceptsTaggedOutputsIntoUntaggedInputs)
@@ -644,6 +654,82 @@ TEST(Library, RequiresFormatAndUniqueValueNames)
     EXPECT_TRUE(hasError(R"("format": "gfc.library/1",)", "", "missing member 'format'"));
     EXPECT_TRUE(
         hasError(R"({ "name": "total", "kind": "power", )", R"({ "name": "limit", "kind": "power", )", "name 'limit' is used twice"));
+}
+
+/// @brief A flow document of hubs in a chain, each fed by the next one, so the links are listed from the end of
+/// the chain to its start.
+/// @param[in] count  the number of hubs.
+/// @return the document, in which every link leads to a node that already feeds all earlier ones.
+[[nodiscard]] gfc::data::Value chainOfHubs(std::size_t count)
+{
+    gfc::data::Array nodes;
+    gfc::data::Array links;
+    const auto text = [](std::string value)
+    {
+        return gfc::data::Value{ std::move(value) };
+    };
+    for (const std::size_t number : std::views::iota(std::size_t{ 0 }, count))
+    {
+        nodes.push_back(
+            gfc::data::object({ { .key = "id", .value = text(std::format("h{}", number)) }, { .key = "type", .value = text("hub") } }));
+        if (number > 0)
+        {
+            links.push_back(gfc::data::object({
+                { .key = "from", .value = text(std::format("h{}.out", number)) },
+                { .key = "to", .value = text(std::format("h{}.in[0]", number - 1)) },
+            }));
+        }
+    }
+    return gfc::data::object({
+        { .key = "format", .value = text("gfc.flow/1") },
+        { .key = "libraries", .value = { gfc::data::Array{ text("test") } } },
+        { .key = "nodes", .value = { std::move(nodes) } },
+        { .key = "links", .value = { std::move(links) } },
+    });
+}
+
+TEST(FlowIo, LoadsALongChain)
+{
+    // A copy of the flow per node, or a cycle search per link, would take minutes here.
+    constexpr std::size_t HUBS = 10'000;
+    const Catalog loaded = catalog();
+    const auto flow = gfc::model::decodeFlow(loaded, chainOfHubs(HUBS), "chain.json");
+    ASSERT_TRUE(flow.has_value());
+    EXPECT_EQ(flow->nodes.size(), HUBS);
+    EXPECT_EQ(flow->links.size(), HUBS - 1);
+    EXPECT_EQ(gfc::model::evaluationOrder(*flow)->front(), HUBS - 1);
+}
+
+TEST(FlowIo, ReportsEveryLinkThatClosesACycle)
+{
+    const auto flow = gfc::model::decodeFlow(catalog(),
+                                             parse(R"({
+      "format": "gfc.flow/1", "libraries": ["test"],
+      "nodes": [ {"id": "a", "type": "hub"}, {"id": "b", "type": "hub"}, {"id": "c", "type": "hub"} ],
+      "links": [ {"from": "a.out", "to": "b.in[0]"}, {"from": "a.nope", "to": "b.in[1]"},
+                 {"from": "b.out", "to": "a.in[0]"}, {"from": "c.out", "to": "c.in[0]"} ] })"),
+                                             "flow.json");
+    ASSERT_FALSE(flow.has_value());
+    const auto described = flow.error() | std::views::transform(gfc::core::format) | std::ranges::to<std::vector>();
+    EXPECT_EQ(described,
+              (std::vector<std::string>{ "flow.json:/links/1: error: node 'a' (hub) has no pin 'nope'",
+                                         "flow.json:/links/2: error: linking 'b' to 'a' would create a cycle",
+                                         "flow.json:/links/3: error: linking 'c' to 'c' would create a cycle" }));
+}
+
+TEST(Edit, RemovesSeveralNodesWithTheirLinks)
+{
+    const auto flow = gfc::model::decodeFlow(catalog(), chainOfHubs(4), "chain.json");
+    ASSERT_TRUE(flow.has_value());
+
+    const auto rest = gfc::model::removeNodes(*flow, std::vector<std::string>{ "h3", "h0" });
+    ASSERT_TRUE(rest.has_value());
+    EXPECT_EQ(rest->nodes.size(), 2U);
+    ASSERT_EQ(rest->links.size(), 1U);
+    EXPECT_EQ(rest->links.front().from.node, "h2");
+
+    EXPECT_EQ(gfc::model::removeNodes(*flow, std::vector<std::string>{ "h1", "zz" }).error(), "unknown node 'zz'");
+    EXPECT_EQ(gfc::model::removeNodes(*flow, std::vector<std::string>{ "h1", "h1" }).error(), "unknown node 'h1'");
 }
 
 } // namespace

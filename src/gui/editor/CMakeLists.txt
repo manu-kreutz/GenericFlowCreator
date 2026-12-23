@@ -26,6 +26,7 @@ target_sources(
            commands.cppm
            document.cppm
            edits.cppm
+           flow_change.cppm
            history.cppm
            hit_test.cppm
            interaction.cppm

@@ -48,22 +48,13 @@ struct RemoveNodes
 {
     std::vector<std::string> ids; ///< The node ids.
 
-    /// @brief Removes the nodes one after the other.
+    /// @brief Removes the nodes.
     /// @param[in] catalog  the loaded libraries (unused: removing needs no definitions).
     /// @param[in] flow     the flow to edit.
     /// @return the edited flow, or the first node that does not exist.
     [[nodiscard]] model::EditResult apply([[maybe_unused]] const model::Catalog & catalog, model::Flow flow) const
     {
-        model::EditResult result{ std::move(flow) };
-        for (const std::string & id : ids)
-        {
-            const auto remove = [&id](model::Flow current)
-            {
-                return model::removeNode(std::move(current), id);
-            };
-            result = std::move(result).and_then(remove);
-        }
-        return result;
+        return model::removeNodes(std::move(flow), ids);
     }
 };
 
@@ -176,10 +167,11 @@ static_assert(FlowEdit<SetLinkType> && FlowEdit<SetLinkParameter> && FlowEdit<Re
     const std::string_view stem = base.empty() ? std::string_view{ "node" } : base;
     // Every node takes at most one of the numbers, so among nodes.size() + 1 numbers one is free.
     const std::size_t candidates = flow.nodes.size() + 1;
+    const model::IndexedNodes nodes{ flow };
     for (const std::size_t number : std::views::iota(std::size_t{ 1 }, candidates + 1))
     {
         std::string id = std::format("{}_{}", stem, number);
-        if (!flow.findNode(id).has_value())
+        if (!nodes.findNode(id).has_value())
         {
             return id;
         }

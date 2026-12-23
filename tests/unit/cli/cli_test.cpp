@@ -165,6 +165,38 @@ TEST(CliPrintEvaluation, PrintsSharedNodesOnceAndCountsProblems)
     EXPECT_EQ(out.str(), "B (b: t)\n  error: bad\n  info: note\n    a (a: t)\nc (c: t)\n  error: broken\n    a (a, see above)\n");
 }
 
+TEST(CliPrintEvaluation, StopsIndentingALongChain)
+{
+    constexpr std::size_t LENGTH = 100;
+    gfc::model::Flow flow;
+    flow.nodes = std::views::iota(std::size_t{ 0 }, LENGTH)
+                 | std::views::transform(
+                     [](std::size_t index)
+                     {
+                         return gfc::model::Node{ .id = std::format("n{}", index), .type = "t", .label = {}, .parameters = {} };
+                     })
+                 | std::ranges::to<std::vector>();
+    for (const auto & [fed, feeding] : flow.nodes | std::views::pairwise)
+    {
+        flow.links.push_back({
+            .from = { .node = feeding.id, .pin = "x", .index = 0 },
+            .to = { .node = fed.id, .pin = "in", .index = 0 },
+            .type = {},
+            .label = {},
+            .parameters = {},
+        });
+    }
+    gfc::engine::Evaluation evaluation;
+    evaluation.nodes.resize(LENGTH);
+
+    std::ostringstream out;
+    static_cast<void>(gfc::cli::printEvaluation(out, gfc::model::Catalog{}, flow, evaluation));
+
+    const std::string deepest_indentation = std::format("\n{:128}", "");
+    EXPECT_TRUE(out.str().contains(deepest_indentation + "n32 (n32: t)" + deepest_indentation + "[level 33] n33 (n33: t)\n")) << out.str();
+    EXPECT_TRUE(out.str().ends_with(deepest_indentation + "[level 99] n99 (n99: t)\n")) << out.str();
+}
+
 TEST(CliPrintEvaluation, NamesALinkOfAnUnknownTypeByTheTypeId)
 {
     gfc::model::Flow flow;

@@ -10,150 +10,230 @@ import gfc.data;
 
 namespace gfc::io::json::detail {
 
-/// @brief Thrown by the parser callback when the document nests too deeply; caught in `Json::parse`.
-struct TooDeep : std::runtime_error
-{
-    using std::runtime_error::runtime_error;
-};
+/// Maximum nesting depth of arrays and objects; deeper documents are rejected (no stack exhaustion).
+inline constexpr std::size_t DEPTH_LIMIT = 128;
 
-/// @brief Thrown by the parser callback when an object contains a key twice; caught in `Json::parse`.
-struct DuplicateKey : std::runtime_error
-{
-    /// @brief Describes the key.
-    /// @param[in] key       the key.
-    /// @param[in] location  the member that repeats it.
-    DuplicateKey(std::string_view key, core::Location location) :
-        std::runtime_error{ std::format("member '{}' appears twice", key) },
-        member{ std::move(location) }
-    {}
-
-    core::Location member; ///< The member that repeats the key.
-};
-
-/// Finds keys that appear twice in an object while a document is parsed. The parsed document cannot tell: it
-/// keeps only one of the members.
-class DuplicateKeyCheck
+/// Builds the document tree while nlohmann's parser reads a text (its SAX interface, whose member names it
+/// prescribes). The detour over an `ordered_json` document would be slow for large objects, because that
+/// searches all earlier members for every new one, and it would hide keys that appear twice (JSN-004).
+///
+/// Every event returns whether parsing goes on; the first problem ends it.
+class TreeBuilder
 {
 public:
-    /// @brief Follows the parser into, through and out of objects and arrays.
-    /// @param[in] event   what was parsed.
-    /// @param[in] parsed  the key, if @p event is one.
-    /// @param[in] root    the location of the document, for the error.
-    /// @throws DuplicateKey if the key appeared in the same object before.
-    void follow(nlohmann::ordered_json::parse_event_t event, const nlohmann::ordered_json & parsed, const core::Location & root)
+    using Integer = nlohmann::ordered_json::number_integer_t;   ///< A negative integer.
+    using Unsigned = nlohmann::ordered_json::number_unsigned_t; ///< A positive integer.
+    using Text = nlohmann::ordered_json::string_t;              ///< A string; the parser gives it away.
+    using Binary = nlohmann::ordered_json::binary_t;            ///< Binary data, which JSON text does not have.
+
+    /// @brief Prepares building.
+    /// @param[in] document  the location of the document, for diagnostics.
+    explicit TreeBuilder(core::Location document) :
+        _document(std::move(document))
+    {}
+
+    /// @brief Finishes building.
+    /// @return the document tree, or the first problem.
+    [[nodiscard]] std::expected<data::Value, core::Diagnostic> finish() &&
     {
-        switch (event) // GCOVR_EXCL_BR_LINE: exhaustive switch over nlohmann's parse events
+        if (_problem.has_value())
         {
-        case nlohmann::ordered_json::parse_event_t::object_start:
-        case nlohmann::ordered_json::parse_event_t::array_start:
-            countElement();
-            _levels.emplace_back();
-            break;
-        case nlohmann::ordered_json::parse_event_t::object_end:
-        case nlohmann::ordered_json::parse_event_t::array_end:
-            _levels.pop_back();
-            break;
-        case nlohmann::ordered_json::parse_event_t::value:
-            countElement();
-            break;
-        case nlohmann::ordered_json::parse_event_t::key:
-            enterMember(parsed.get<std::string>(), root);
-            break;
+            return std::unexpected{ std::move(*_problem) };
         }
+        return std::move(_root);
+    }
+
+    /// @brief Adds null.
+    /// @return true.
+    bool null()
+    {
+        add({});
+        return true;
+    }
+
+    /// @brief Adds a boolean.
+    /// @param[in] value  the boolean.
+    /// @return true.
+    bool boolean(bool value)
+    {
+        add({ value });
+        return true;
+    }
+
+    /// @brief Adds a negative integer.
+    /// @param[in] value  the number.
+    /// @return true.
+    // NOLINTNEXTLINE(readability-identifier-naming): the name nlohmann's parser calls
+    bool number_integer(Integer value)
+    {
+        add({ static_cast<double>(value) });
+        return true;
+    }
+
+    /// @brief Adds a positive integer.
+    /// @param[in] value  the number.
+    /// @return true.
+    // NOLINTNEXTLINE(readability-identifier-naming): the name nlohmann's parser calls
+    bool number_unsigned(Unsigned value)
+    {
+        add({ static_cast<double>(value) });
+        return true;
+    }
+
+    /// @brief Adds a number with a fraction or an exponent.
+    /// @param[in] value  the number.
+    /// @return true.
+    // NOLINTNEXTLINE(readability-identifier-naming): the name nlohmann's parser calls
+    bool number_float(double value, const Text & /*written*/)
+    {
+        add({ value });
+        return true;
+    }
+
+    /// @brief Adds a string.
+    /// @param[in] value  the string; moved from.
+    /// @return true.
+    bool string(Text & value)
+    {
+        add({ std::move(value) });
+        return true;
+    }
+
+    /// @brief Never called: JSON text has no binary data.
+    /// @return false.
+    static bool binary(Binary & /*value*/) // GCOVR_EXCL_LINE
+    {
+        return false; // GCOVR_EXCL_LINE
+    }
+
+    /// @brief Starts an object.
+    /// @return true unless it nests too deeply.
+    // NOLINTNEXTLINE(readability-identifier-naming): the name nlohmann's parser calls
+    bool start_object(std::size_t /*size*/)
+    {
+        return open({ data::Object{} });
+    }
+
+    /// @brief Starts a member of the innermost object.
+    /// @param[in] name  the key; moved from.
+    /// @return true unless the object has the key already.
+    bool key(Text & name)
+    {
+        Level & object = _levels.back();
+        object.key = std::move(name);
+        if (!object.keys.insert(object.key).second)
+        {
+            _problem = core::error(location(), std::format("member '{}' appears twice", object.key));
+            return false;
+        }
+        return true;
+    }
+
+    /// @brief Ends the innermost object.
+    /// @return true.
+    // NOLINTNEXTLINE(readability-identifier-naming): the name nlohmann's parser calls
+    bool end_object()
+    {
+        close();
+        return true;
+    }
+
+    /// @brief Starts an array.
+    /// @return true unless it nests too deeply.
+    // NOLINTNEXTLINE(readability-identifier-naming): the name nlohmann's parser calls
+    bool start_array(std::size_t /*size*/)
+    {
+        return open({ data::Array{} });
+    }
+
+    /// @brief Ends the innermost array.
+    /// @return true.
+    // NOLINTNEXTLINE(readability-identifier-naming): the name nlohmann's parser calls
+    bool end_array()
+    {
+        close();
+        return true;
+    }
+
+    /// @brief Records a syntax error.
+    /// @param[in] error  the error with its position in the text.
+    /// @return false.
+    // NOLINTNEXTLINE(readability-identifier-naming): the name nlohmann's parser calls
+    bool parse_error(std::size_t /*position*/, const std::string & /*token*/, const nlohmann::ordered_json::exception & error)
+    {
+        _problem = core::error(_document, error.what());
+        return false;
     }
 
 private:
-    /// An object or array that is being parsed.
+    /// An object or array that is not complete yet.
     struct Level
     {
-        std::set<std::string> keys; ///< The keys of an object so far; empty for an array.
+        data::Value value;          ///< The object or array so far.
         std::string key;            ///< The current key of an object.
-        std::size_t elements{};     ///< Number of values so far.
+        std::set<std::string> keys; ///< All keys of an object so far.
     };
 
-    /// @brief Counts a value of the innermost object or array.
-    void countElement()
+    /// @brief Adds a complete value to the innermost object or array, or makes it the document.
+    /// @param[in] value  the value.
+    void add(data::Value value)
     {
-        if (!_levels.empty())
+        if (_levels.empty())
         {
-            ++_levels.back().elements;
+            _root = std::move(value);
+            return;
         }
+        Level & level = _levels.back();
+        if (auto * const array = std::get_if<data::Array>(&level.value.content); array != nullptr)
+        {
+            array->push_back(std::move(value));
+            return;
+        }
+        std::get<data::Object>(level.value.content).push_back({ .key = std::move(level.key), .value = std::move(value) });
     }
 
-    /// @brief Records a key of the innermost object.
-    /// @param[in] key   the key.
-    /// @param[in] root  the location of the document, for the error.
-    /// @throws DuplicateKey if the object has the key already.
-    void enterMember(std::string key, const core::Location & root)
+    /// @brief Starts an object or array.
+    /// @param[in] value  the empty object or array.
+    /// @return true unless it nests too deeply.
+    bool open(data::Value value)
     {
-        Level & object = _levels.back();
-        object.key = std::move(key);
-        if (!object.keys.insert(object.key).second)
+        if (_levels.size() >= DEPTH_LIMIT)
         {
-            throw DuplicateKey{ object.key, location(root) };
+            _problem = core::error(_document, std::format("document nests deeper than {} levels", DEPTH_LIMIT));
+            return false;
         }
+        Level level;
+        level.value = std::move(value);
+        _levels.push_back(std::move(level));
+        return true;
     }
 
-    /// @brief The location of the member or element that is being parsed.
-    /// @param[in] root  the location of the document.
-    /// @return the location below @p root.
-    [[nodiscard]] core::Location location(const core::Location & root) const
+    /// @brief Ends the innermost object or array and adds it to the one around it.
+    void close()
     {
-        core::Location here = root;
+        data::Value value = std::move(_levels.back().value);
+        _levels.pop_back();
+        add(std::move(value));
+    }
+
+    /// @brief The location of the member that is being parsed.
+    /// @return the location below the document.
+    [[nodiscard]] core::Location location() const
+    {
+        core::Location here = _document;
         for (const Level & level : _levels)
         {
-            here = level.keys.empty() ? here.child(level.elements - 1) : here.child(level.key);
+            const auto array = level.value.asArray();
+            here = array.has_value() ? here.child(array->size()) : here.child(level.key);
         }
         return here;
     }
 
-    std::vector<Level> _levels; ///< The open objects and arrays, outermost first.
+    core::Location _document;                 ///< The location of the document.
+    data::Value _root;                        ///< The document, once it is complete.
+    std::vector<Level> _levels;               ///< The open objects and arrays, outermost first.
+    std::optional<core::Diagnostic> _problem; ///< What ended parsing.
 };
-
-/// @brief Converts a parsed nlohmann document into a GFC document tree.
-/// @param[in] json  the parsed document, at most MAX_DEPTH levels deep.
-/// @return the equivalent document tree.
-// NOLINTNEXTLINE(misc-no-recursion): recursion depth is bounded by MAX_DEPTH, enforced while parsing
-[[nodiscard]] data::Value toValue(const nlohmann::ordered_json & json)
-{
-    switch (json.type()) // GCOVR_EXCL_BR_LINE: exhaustive switch over nlohmann's value types
-    {
-    case nlohmann::ordered_json::value_t::null:
-    case nlohmann::ordered_json::value_t::discarded:
-        return {};
-    case nlohmann::ordered_json::value_t::boolean:
-        return { json.get<bool>() };
-    case nlohmann::ordered_json::value_t::number_integer:
-    case nlohmann::ordered_json::value_t::number_unsigned:
-    case nlohmann::ordered_json::value_t::number_float:
-        return { json.get<double>() };
-    case nlohmann::ordered_json::value_t::string:
-        return { json.get<std::string>() };
-    case nlohmann::ordered_json::value_t::binary: // GCOVR_EXCL_LINE: the text parser never produces binary values
-        return {};                                // GCOVR_EXCL_LINE
-    case nlohmann::ordered_json::value_t::array:
-        {
-            data::Array array;
-            array.reserve(json.size());
-            for (const nlohmann::ordered_json & element : json)
-            {
-                array.push_back(toValue(element));
-            }
-            return { std::move(array) };
-        }
-    case nlohmann::ordered_json::value_t::object:
-        {
-            data::Object object;
-            object.reserve(json.size());
-            for (const auto & [key, element] : json.items())
-            {
-                object.push_back({ .key = key, .value = toValue(element) });
-            }
-            return { std::move(object) };
-        }
-    }
-    std::unreachable();
-}
 
 /// Converts the alternatives of a document tree into nlohmann values: one overload per alternative of
 /// data::Value::content, called through std::visit.
@@ -228,9 +308,13 @@ struct ToJson
     [[nodiscard]] nlohmann::ordered_json operator()(const data::Object & members) const
     {
         nlohmann::ordered_json object = nlohmann::ordered_json::object();
+        // An ordered_json object is a vector of members. Appending to it directly avoids the search for the
+        // key that its own `emplace` runs for every member: the keys of a document tree are unique.
+        auto & appended = object.get_ref<nlohmann::ordered_json::object_t &>();
+        appended.reserve(members.size());
         for (const data::Member & member : members)
         {
-            object.emplace(member.key, convert(member.value));
+            appended.emplace_back(member.key, convert(member.value));
         }
         return object;
     }
@@ -250,7 +334,7 @@ struct ToJson
 export namespace gfc::io::json {
 
 /// Maximum nesting depth of arrays and objects; deeper documents are rejected (no stack exhaustion).
-inline constexpr std::size_t MAX_DEPTH = 128;
+inline constexpr std::size_t MAX_DEPTH = detail::DEPTH_LIMIT;
 
 /// JSON implementation of `data::FormatImplementation`, based on nlohmann/json (DEP-003).
 class Json
@@ -277,36 +361,9 @@ public:
     ///         the repeated key.
     [[nodiscard]] static std::expected<data::Value, core::Diagnostic> parse(std::string_view text, std::string_view source)
     {
-        const core::Location document{ .source = std::string{ source }, .pointer = {}, .column = std::nullopt };
-        detail::DuplicateKeyCheck duplicate_keys;
-        const auto check = [&](int depth, nlohmann::ordered_json::parse_event_t event, const nlohmann::ordered_json & parsed)
-        {
-            if (std::cmp_greater_equal(depth, MAX_DEPTH))
-            {
-                throw detail::TooDeep{ "nesting too deep" };
-            }
-            duplicate_keys.follow(event, parsed, document);
-            return true;
-        };
-
-        try
-        {
-            const auto parsed = nlohmann::ordered_json::parse(text, check);
-            return detail::toValue(parsed);
-        }
-        catch (const nlohmann::ordered_json::exception & exception)
-        {
-            return std::unexpected{ core::error(document, exception.what()) };
-        }
-        catch (const detail::DuplicateKey & exception)
-        {
-            return std::unexpected{ core::error(exception.member, exception.what()) };
-        }
-        catch (const detail::TooDeep &)
-        {
-            std::string message = std::format("document nests deeper than {} levels", MAX_DEPTH);
-            return std::unexpected{ core::error(document, std::move(message)) };
-        }
+        detail::TreeBuilder builder{ { .source = std::string{ source }, .pointer = {}, .column = std::nullopt } };
+        std::ignore = nlohmann::ordered_json::sax_parse(text, &builder); // the builder keeps the problem, if any
+        return std::move(builder).finish();
     }
 
     /// @brief Writes a document as JSON indented by INDENT_WIDTH spaces. Invalid UTF-8 is replaced, never thrown.

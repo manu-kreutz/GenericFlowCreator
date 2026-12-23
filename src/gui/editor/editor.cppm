@@ -7,6 +7,7 @@ export import :canvas;
 export import :commands;
 export import :document;
 export import :edits;
+export import :flow_change;
 export import :history;
 export import :hit_test;
 export import :interaction;

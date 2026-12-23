@@ -16,7 +16,7 @@ import gfc.model;
 import gfc.ui;
 import :canvas;
 import :edits;
-import :history;
+import :flow_change;
 import :hit_test;
 import :interaction;
 import :layout;
@@ -205,6 +205,7 @@ public:
         const NodeViewBuilder builder{ _workspace.catalog, measure, style };
         _views = builder.buildAll(_workspace.catalog, flow(), evaluation);
         _link_views = builder.buildLinks(_workspace.catalog, flow(), evaluation);
+        _link_ends = linkEnds(_views, flow().links);
         _state.positions = completePositions(flow(), _views, _state.positions);
         _views_stale = false;
     }
@@ -241,8 +242,13 @@ public:
     /// @return the scene; valid until the document changes.
     [[nodiscard]] Scene scene() const GFC_PRE(hasFlow())
     {
-        const std::ranges::ref_view<const Positions> positions{ _state.positions };
-        return { .views = _views, .positions = positions, .links = flow().links, .link_views = _link_views };
+        return {
+            .views = _views,
+            .corners = cornersOf(_views, _state.positions),
+            .links = flow().links,
+            .link_ends = _link_ends,
+            .link_views = _link_views,
+        };
     }
 
     /// @brief Stores the current positions in the flow's layout as one undo step. The layout keeps whole
@@ -425,7 +431,7 @@ public:
 private:
     /// @brief The undo history of the active flow.
     /// @return its history, whose current state is the flow.
-    [[nodiscard]] const History<model::Flow> & history() const noexcept
+    [[nodiscard]] const FlowHistory & history() const noexcept
     {
         return _histories.at(_active);
     }
@@ -564,9 +570,10 @@ private:
     {
         _evaluation = engine::evaluate(_workspace.catalog, flow());
         _state.positions = readPositions(flow().layout);
-        const auto removed = [this](const std::string & id)
+        const model::IndexedNodes nodes{ flow() };
+        const auto removed = [&nodes](const std::string & id)
         {
-            return !flow().findNode(id).has_value();
+            return !nodes.findNode(id).has_value();
         };
         std::erase_if(_state.selection, removed);
         if (_state.selected_link.has_value() && !flow().findLink(*_state.selected_link).has_value())
@@ -582,22 +589,24 @@ private:
     /// @return the positions of the nodes of @p flow.
     [[nodiscard]] static Positions positionsOfNodes(const model::Flow & flow, Positions positions)
     {
-        const auto removed = [&flow](const auto & entry)
+        const model::IndexedNodes nodes{ flow };
+        const auto removed = [&nodes](const auto & entry)
         {
-            return !flow.findNode(entry.first).has_value();
+            return !nodes.findNode(entry.first).has_value();
         };
         std::erase_if(positions, removed);
         return positions;
     }
 
-    app::Workspace _workspace;                    ///< Loaded libraries and flows.
-    std::vector<std::filesystem::path> _sources;  ///< The paths the document was opened from.
-    std::size_t _active{};                        ///< Index of the active flow.
-    std::vector<History<model::Flow>> _histories; ///< States of every flow, by workspace index.
-    std::vector<model::Flow> _saved;              ///< Every flow as last read or written, by workspace index.
+    app::Workspace _workspace;                   ///< Loaded libraries and flows.
+    std::vector<std::filesystem::path> _sources; ///< The paths the document was opened from.
+    std::size_t _active{};                       ///< Index of the active flow.
+    std::vector<FlowHistory> _histories;         ///< States of every flow, by workspace index.
+    std::vector<model::Flow> _saved;             ///< Every flow as last read or written, by workspace index.
     std::expected<engine::Evaluation, std::string> _evaluation{ std::unexpected{ std::string{ "no flow loaded" } } }; ///< Its evaluation.
     std::vector<NodeView> _views;      ///< Node views of the active flow.
     std::vector<LinkView> _link_views; ///< Link views of the active flow.
+    AllLinkEnds _link_ends;            ///< Where the links of the active flow are drawn, as of its node views.
     EditorState _state;                ///< Canvas, positions and selection.
     bool _views_stale{ true };         ///< Whether the views must be rebuilt.
 };

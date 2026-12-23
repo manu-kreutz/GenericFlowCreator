@@ -90,11 +90,11 @@ void decodeLibraries(ObjectReader & root, const Catalog & catalog, Flow & flow)
     return node;
 }
 
-/// @brief Reads the "nodes" member of a flow document and adds each node with `addNode`.
-/// @param[in,out] root   the flow document; receives errors.
-/// @param[in] catalog    the loaded libraries.
-/// @param[in,out] flow   receives the valid nodes.
-void decodeNodes(ObjectReader & root, const Catalog & catalog, Flow & flow)
+/// @brief Reads the "nodes" member of a flow document and adds each node to the flow.
+/// @param[in,out] root     the flow document; receives errors.
+/// @param[in] catalog      the loaded libraries.
+/// @param[in,out] builder  receives the valid nodes.
+void decodeNodes(ObjectReader & root, const Catalog & catalog, FlowBuilder & builder)
 {
     const auto nodes = root.array("nodes", Presence::REQUIRED);
     if (!nodes.has_value())
@@ -104,12 +104,8 @@ void decodeNodes(ObjectReader & root, const Catalog & catalog, Flow & flow)
     for (const auto [index, element] : core::indexed(*nodes))
     {
         ObjectReader reader = root.child(element, root.at("nodes").child(index));
-        auto added = addNode(catalog, flow, decodeNode(reader));
-        if (added.has_value())
-        {
-            flow = std::move(*added);
-        }
-        else
+        const auto added = builder.addNode(catalog, decodeNode(reader));
+        if (!added.has_value())
         {
             reader.report(reader.location(), added.error());
         }
@@ -148,34 +144,39 @@ void decodeNodes(ObjectReader & root, const Catalog & catalog, Flow & flow)
     return link;
 }
 
-/// @brief Reads the optional "links" member of a flow document and adds each link with `connect`.
-/// @param[in,out] root   the flow document; receives errors.
-/// @param[in] catalog    the loaded libraries.
-/// @param[in,out] flow   receives the valid links.
-void decodeLinks(ObjectReader & root, const Catalog & catalog, Flow & flow)
+/// @brief Reads the optional "links" member of a flow document and adds each link to the flow.
+/// @param[in,out] root     the flow document; receives errors, also for links that close a cycle.
+/// @param[in] catalog      the loaded libraries.
+/// @param[in,out] builder  receives the valid links.
+void decodeLinks(ObjectReader & root, const Catalog & catalog, FlowBuilder & builder)
 {
     const auto links = root.array("links", Presence::OPTIONAL);
     if (!links.has_value())
     {
         return;
     }
+    std::vector<std::size_t> elements; // per link of the flow: its position in the document
     for (const auto [index, element] : core::indexed(*links))
     {
         ObjectReader reader = root.child(element, root.at("links").child(index));
-        const auto link = decodeLink(reader);
+        auto link = decodeLink(reader);
         if (!link.has_value())
         {
             continue;
         }
-        auto connected = connect(catalog, flow, *link);
-        if (connected.has_value())
+        const auto added = builder.addLink(catalog, std::move(*link));
+        if (added.has_value())
         {
-            flow = std::move(*connected);
+            elements.push_back(index);
         }
         else
         {
-            reader.report(reader.location(), connected.error());
+            reader.report(reader.location(), added.error());
         }
+    }
+    for (const std::size_t closing : cycleClosingLinks(builder.flow()))
+    {
+        root.report(root.at("links").child(elements.at(closing)), cycleReason(builder.flow().links.at(closing)));
     }
 }
 
@@ -220,9 +221,10 @@ void encodeLabelAndParameters(data::Object & object, const std::string & label, 
 [[nodiscard]] data::Array encodeLinks(const Catalog & catalog, const Flow & flow)
 {
     // A pin that cannot be resolved is written as a single pin; the flow is saved as it is.
+    const IndexedNodes nodes{ flow };
     const auto written = [&](const PinRef & ref)
     {
-        return data::Value{ writtenPin(catalog, flow, ref) };
+        return data::Value{ writtenPin(catalog, nodes, ref) };
     };
     const auto encode_link = [&](const Link & link)
     {
@@ -246,9 +248,9 @@ export namespace gfc::model {
 
 /// @brief Decodes a flow document.
 ///
-/// Nodes and links go through the same edit operations as interactive edits (`addNode`, `connect`),
-/// so a loaded flow obeys exactly the same rules. The same operations complete `Flow::libraries`: it names
-/// every library whose types the flow uses, also if the document leaves one out.
+/// Nodes and links are added with the same `FlowBuilder` as by interactive edits, so a loaded flow obeys
+/// exactly the same rules. The builder also completes `Flow::libraries`: it names every library whose types
+/// the flow uses, also if the document leaves one out.
 /// @param[in] catalog   the loaded libraries.
 /// @param[in] document  the flow document (any format, see ARC-008).
 /// @param[in] source    file path or name used in diagnostics.
@@ -265,10 +267,12 @@ export namespace gfc::model {
     }
     detail::checkFormat(root);
 
-    Flow flow;
-    detail::decodeLibraries(root, catalog, flow);
-    detail::decodeNodes(root, catalog, flow);
-    detail::decodeLinks(root, catalog, flow);
+    Flow with_libraries;
+    detail::decodeLibraries(root, catalog, with_libraries);
+    FlowBuilder builder{ std::move(with_libraries) };
+    detail::decodeNodes(root, catalog, builder);
+    detail::decodeLinks(root, catalog, builder);
+    Flow flow = std::move(builder).finish();
     if (const auto layout = root.optional("layout"))
     {
         flow.layout = *layout;

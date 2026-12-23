@@ -118,7 +118,7 @@ domain (see the dependency rules in requirements §11). nlohmann/json and spdlog
 | What | Interface | Current implementation | To exchange or add |
 |------|-----------|------------------------|--------------------|
 | **File format** (ARC-008) | `data::FormatImplementation` concept, stored as `data::Format` (type-erased value) in a `data::FormatSet` | `io::json::Json` | Write a type with `name`, `extensions`, `parse`, `write`; add it to the `FormatSet` in the front-end's `main`. Nothing else changes, because validation happens on `data::Value`. |
-| **Front-end** (ARC-004) | `gfc.app` + `gfc.engine` + `gfc.model` edit operations | `gfc-cli` | A new front-end calls the same functions. Undo/redo is a list of `Flow` values. |
+| **Front-end** (ARC-004) | `gfc.app` + `gfc.engine` + `gfc.model` edit operations | `gfc-cli` | A new front-end calls the same functions. Undo/redo keeps the current `Flow` and what each edit changed. |
 | **Units and kinds** (UNT-005) | `units::Registry` | Built-in catalogue (`:catalogue`) + `kinds`/`units` sections of libraries | New unit or derived kind: JSON. New base dimension or kind with special semantics: one line in the catalogue. |
 | **Domain knowledge** | Libraries (`gfc.library/1`) | `power.events` | New JSON library; no code change. |
 | **Formula functions** | Built-in function set in `gfc.expr` | `sum min max avg abs sqrt if positions` | Add a case to `:check` and `:evaluate` (pure functions over `Value`). |
@@ -194,9 +194,9 @@ flowchart TB
     files[/"files and directories"/] --> load["app::load"]
     load --> parse["Format::parse"] --> value["data::Value"]
     value -- "format: gfc.library/1" --> addLibrary["model::addLibrary(Catalog, doc) → Catalog<br/>schema · units · kinds · index sets · pin types<br/>every formula parsed and checked"]
-    value -- "format: gfc.flow/1" --> decodeFlow["model::decodeFlow(Catalog, doc) → Flow<br/>addNode and connect: same rules as edits"]
+    value -- "format: gfc.flow/1" --> decodeFlow["model::decodeFlow(Catalog, doc) → Flow<br/>FlowBuilder: same rules as edits"]
     addLibrary --> decodeFlow
-    decodeFlow --> edits["edits: addNode · connect · setParameter · removeNode<br/>setLinkType · setLinkParameter<br/>(Flow → Flow)"]
+    decodeFlow --> edits["edits: addNode · connect · setParameter · removeNodes<br/>setLinkType · setLinkParameter<br/>(Flow → Flow)"]
     edits --> evaluateFlow["engine::evaluate(Catalog, Flow) → Evaluation<br/>topological order · per node: values → outputs → checks<br/>then per typed link: values → caption → checks"]
     evaluateFlow --> show["front-end: print (CLI) · colour nodes (GUI)"]
     edits --> save["app::saveFlow"]
@@ -397,6 +397,12 @@ file in the same folder, which then replaces the old file. A failed save keeps t
 Syntax trees are stored as flat arrays with children before parents. Checker and evaluator walk them
 in a loop, so even `1+1+…+1` with thousands of terms needs no recursion.
 
+Loading, evaluating, editing and drawing take a time that grows with the size of the flow, not with its square,
+so a file within the size limit cannot keep the program busy for minutes. Code that looks something up for every
+node or link therefore uses an index (`core::PositionIndex`, `model::IndexedNodes`) instead of searching the
+whole list each time, and cycles are found with one search over all links (`model::cycleClosingLinks`).
+[`tests/benchmark`](../tests/benchmark/README.md) measures this.
+
 ## 10. Testing
 
 | Level | Where | What |
@@ -405,6 +411,7 @@ in a loop, so even `1+1+…+1` with thousands of terms needs no recursion.
 | Integration | `tests/unit/engine`, `tests/unit/app` | the festival example end to end, file handling |
 | System | `tests/system` | the real `gfc-cli` on the examples and on invalid files |
 | GUI | `tests/unit/ui`, `tests/unit/editor`, `tests/unit/gui` | the ImGui-free GUI logic directly; panels, menus, dialogs and docking headless: real ImGui frames without a renderer, driven by mouse and keyboard events |
+| Performance | `tests/benchmark` | how the times grow with the size of a flow; run by hand in a release build |
 | Fuzz | `tests/fuzz` | command line, JSON, quantity strings, formulas, GUI settings files (AFL++, corpus replayed in every build) |
 | Sanitizers | preset `gcc-asan-ubsan`, `gcc-tsan` | all tests under AddressSanitizer + UndefinedBehaviorSanitizer (abort on the first finding) and ThreadSanitizer |
 

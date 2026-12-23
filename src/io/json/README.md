@@ -5,6 +5,10 @@ The JSON file format: translates between JSON text and `data::Value` (ARC-008). 
 knows about JSON. nlohmann/json is linked privately. Member order is kept (`ordered_json`), integral
 numbers are written without fraction, and nesting deeper than 128 levels is rejected.
 
+Reading builds the `data::Value` directly while nlohmann/json parses the text (its SAX interface): the
+`TreeBuilder` receives every value and key, and stops at a duplicate key or at too deep nesting. A large
+file is therefore held in memory once, not twice, and the time to read it grows with its size.
+
 ## Component diagram
 
 ```mermaid
@@ -18,8 +22,8 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    text[/"JSON text"/] -- "parse (depth ≤ 128)" --> nl["nlohmann::ordered_json"]
-    nl -- "toValue" --> value["data::Value"]
-    nl -- "syntax error" --> diag["core::Diagnostic<br/>file:line:column"]
+    text[/"JSON text"/] -- "sax_parse" --> builder["TreeBuilder<br/>depth ≤ 128, unique keys"]
+    builder --> value["data::Value"]
+    builder -- "syntax error, duplicate key, too deep" --> diag["core::Diagnostic<br/>file:line:column"]
     value -- "toJson" --> nl2["nlohmann::ordered_json"] -- "dump(2)" --> out[/"JSON text"/]
 ```

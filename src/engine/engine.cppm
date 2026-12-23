@@ -219,19 +219,71 @@ enum class Section : std::uint8_t
     return core::error(location, std::move(message));
 }
 
+/// @brief The links into every node by node id, as indices into `Flow::links`. A view of the flow (D-18).
+using IncomingLinks = std::map<std::string_view, std::vector<std::size_t>>;
+
+/// @brief Groups the links of a flow by the node they lead to, so evaluating a node does not search all links.
+/// @param[in] flow  the flow; it must outlive the result.
+/// @return the links into every node that has any.
+[[nodiscard]] IncomingLinks incomingLinks(const model::Flow & flow)
+{
+    IncomingLinks incoming;
+    for (const auto [index, link] : core::indexed(flow.links))
+    {
+        incoming[link.to.node].push_back(index);
+    }
+    return incoming;
+}
+
+/// The flow being evaluated: what stays the same for all of its nodes and links. A view (D-18) of the flow,
+/// which outlives it.
+class EvaluatedFlow
+{
+public:
+    /// @brief Prepares the evaluation of a flow.
+    /// @param[in] flow  the flow.
+    explicit EvaluatedFlow(const model::Flow & flow) :
+        _links(flow.links),
+        _nodes(flow),
+        _incoming(incomingLinks(flow))
+    {}
+
+    /// @brief The nodes by id.
+    /// @return the indexed nodes.
+    [[nodiscard]] const model::IndexedNodes & nodes() const noexcept
+    {
+        return _nodes;
+    }
+
+    /// @brief The links into a node.
+    /// @param[in] node  the node id.
+    /// @return a view of the links, in flow order; empty if no link leads to the node.
+    [[nodiscard]] auto linksInto(std::string_view node) const
+    {
+        const auto found = _incoming.find(node);
+        const std::span<const std::size_t> indices = found == _incoming.end() ? std::span<const std::size_t>{} : found->second;
+        const auto link_at = [links = _links](std::size_t index) -> const model::Link &
+        {
+            return links.at(index);
+        };
+        return indices | std::views::transform(link_at);
+    }
+
+private:
+    std::span<const model::Link> _links; ///< The links of the flow.
+    model::IndexedNodes _nodes;          ///< The nodes of the flow by id.
+    IncomingLinks _incoming;             ///< The links into every node.
+};
+
 /// @brief Collects what arrives at the input pins of a node over its links.
-/// @param[in] flow     the flow.
+/// @param[in] flow     the evaluated flow.
 /// @param[in] outputs  the outputs of all nodes evaluated so far.
 /// @param[in] node     the node id.
 /// @return one arrival per linked input pin of @p node.
-[[nodiscard]] InputArrivals arrivalsAt(const model::Flow & flow, const OutputStore & outputs, std::string_view node)
+[[nodiscard]] InputArrivals arrivalsAt(const EvaluatedFlow & flow, const OutputStore & outputs, std::string_view node)
 {
-    const auto into_node = [node](const model::Link & link)
-    {
-        return link.to.node == node;
-    };
     InputArrivals arrivals;
-    for (const model::Link & link : flow.links | std::views::filter(into_node))
+    for (const model::Link & link : flow.linksInto(node))
     {
         const PinKey source{ .node = link.from.node, .pin = link.from.pin };
         const auto pin = outputs.find(source);
@@ -545,12 +597,12 @@ void evaluateChecks(const model::Catalog & catalog,
 
 /// @brief Evaluates one node: values, then outputs, then checks.
 /// @param[in] catalog  the loaded libraries.
-/// @param[in] flow     the flow.
+/// @param[in] flow     the evaluated flow.
 /// @param[in] node     the node.
 /// @param[in,out] outputs  the outputs of all nodes evaluated so far; receives the node's outputs.
 /// @return the node's values, outputs, check outcomes and errors.
 [[nodiscard]] NodeResult
-    evaluateNode(const model::Catalog & catalog, const model::Flow & flow, const model::Node & node, OutputStore & outputs)
+    evaluateNode(const model::Catalog & catalog, const EvaluatedFlow & flow, const model::Node & node, OutputStore & outputs)
 {
     NodeResult result{ .node = node.id, .values = {}, .outputs = {}, .checks = {}, .diagnostics = {} };
     const auto type = catalog.findNodeType(node.type);
@@ -600,17 +652,17 @@ void evaluateChecks(const model::Catalog & catalog,
 /// @brief Evaluates one link with a type: its values, then its checks, from the fields its source node
 /// computed for the linked output pin.
 /// @param[in] catalog  the loaded libraries.
-/// @param[in] flow     the flow.
+/// @param[in] flow     the evaluated flow.
 /// @param[in] link     the link; it has a type.
 /// @param[in] outputs  the outputs of all nodes.
 /// @return the link's values, check outcomes and errors.
 [[nodiscard]] LinkResult
-    evaluateLink(const model::Catalog & catalog, const model::Flow & flow, const model::Link & link, const OutputStore & outputs)
+    evaluateLink(const model::Catalog & catalog, const EvaluatedFlow & flow, const model::Link & link, const OutputStore & outputs)
 {
     GFC_ASSERT(link.typed());
     LinkResult result;
     result.to = link.to;
-    result.link = model::linkName(catalog, flow, link);
+    result.link = model::linkName(catalog, flow.nodes(), link);
     result.type = link.type;
     const auto type = catalog.findLinkType(link.type);
     if (!type.has_value())
@@ -654,16 +706,17 @@ export namespace gfc::engine {
     {
         return std::unexpected{ order.error() };
     }
+    const detail::EvaluatedFlow evaluated{ flow };
     detail::OutputStore outputs;
     std::vector<NodeResult> results(flow.nodes.size());
     for (const std::size_t index : *order)
     {
-        results.at(index) = detail::evaluateNode(catalog, flow, flow.nodes.at(index), outputs);
+        results.at(index) = detail::evaluateNode(catalog, evaluated, flow.nodes.at(index), outputs);
     }
     std::vector<LinkResult> links;
     for (const model::Link & link : flow.links | std::views::filter(&model::Link::typed))
     {
-        links.push_back(detail::evaluateLink(catalog, flow, link, outputs));
+        links.push_back(detail::evaluateLink(catalog, evaluated, link, outputs));
     }
     return Evaluation{ .nodes = std::move(results), .links = std::move(links) };
 }

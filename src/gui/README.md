@@ -61,7 +61,7 @@ flowchart TB
         commands[":commands<br/>editor commands"]
         edits[":edits<br/>PlaceNode · RemoveNodes · ConnectPins · DisconnectPin · SetParameter"]
         document[":document<br/>flows · history · evaluation"]
-        interaction[":interaction · :hit_test · :painter · :layout"]
+        interaction[":interaction · :hit_test · :painter · :layout · :flow_change"]
     end
     subgraph ui["gfc.ui"]
         command[":command<br/>Command · CommandRegistry · Shortcut"]
@@ -100,7 +100,7 @@ flowchart LR
     edit --> apply["Document::apply(edit)"]
     session --> apply
     apply -- "refused" --> notice["reason: at the pointer while dragging (GUI-004),<br/>in the status bar otherwise"]
-    apply -- "new Flow" --> history["undo history<br/>(list of Flow values)"]
+    apply -- "new Flow" --> history["undo history<br/>(FlowChange per step)"]
     history --> eval["engine::evaluate"] --> views["node views · problems · inspector"]
     history -- "save" --> save["app::saveFlow"]
 ```

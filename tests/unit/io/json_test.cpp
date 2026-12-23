@@ -48,6 +48,25 @@ TEST(Json, RejectsDeepNesting)
     EXPECT_TRUE(result.error().message.contains("nests deeper"));
 }
 
+TEST(Json, AcceptsTheDeepestAllowedNesting)
+{
+    const std::string deepest = std::string(gfc::io::json::MAX_DEPTH, '[') + "1" + std::string(gfc::io::json::MAX_DEPTH, ']');
+    EXPECT_TRUE(gfc::io::json::Json::parse(deepest, "deep.json").has_value());
+}
+
+TEST(Json, ReadsAndWritesLargeObjectsInTheOrderOfTheirMembers)
+{
+    // Searching all earlier members for every new one would take minutes here.
+    constexpr int MEMBERS = 100'000;
+    gfc::data::Object members;
+    for (const int number : std::views::iota(0, MEMBERS))
+    {
+        members.push_back({ .key = std::format("member {}", MEMBERS - number), .value = { static_cast<double>(number) } });
+    }
+    const Value large{ std::move(members) };
+    EXPECT_TRUE(gfc::io::json::Json::parse(gfc::io::json::Json::write(large), "large.json") == large);
+}
+
 TEST(Json, RejectsAKeyThatAppearsTwice)
 {
     const auto error = [](std::string_view text)

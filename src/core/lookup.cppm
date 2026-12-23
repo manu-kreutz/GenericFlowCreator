@@ -104,4 +104,56 @@ template<std::ranges::viewable_range Range>
     return std::views::zip(std::views::iota(std::size_t{ 0 }), std::forward<Range>(range));
 }
 
+/// @brief The positions of the elements of a list by their key, for lookups that a loop repeats for many
+///        elements: findFirst then takes a time proportional to the square of the list. The index does not
+///        follow later changes of the list.
+/// @tparam Key  the key of an element, e.g. the id of a node; ordered, so untrusted keys cannot slow it down
+///              as they could slow down a hash table.
+template<std::totally_ordered Key>
+class PositionIndex
+{
+public:
+    /// @brief Creates the index of an empty list.
+    PositionIndex() = default;
+
+    /// @brief Indexes a list.
+    /// @tparam Range       the list.
+    /// @tparam Projection  maps an element to its key, e.g. a member pointer.
+    /// @param[in] range       the elements; of elements with the same key the first one is found.
+    /// @param[in] projection  the projection.
+    template<std::ranges::input_range Range, typename Projection>
+    PositionIndex(const Range & range, Projection projection)
+    {
+        for (const auto & element : range)
+        {
+            append(Key{ std::invoke(projection, element) });
+        }
+    }
+
+    /// @brief Adds the key of the next element of the list.
+    /// @param[in] key  the key.
+    /// @return true if no earlier element has this key.
+    bool append(Key key)
+    {
+        const std::size_t position = _size;
+        ++_size;
+        return _positions.try_emplace(std::move(key), position).second;
+    }
+
+    /// @brief Finds an element.
+    /// @tparam Needle  a type that is ordered with the keys.
+    /// @param[in] key  the key.
+    /// @return the position of the first element with this key, or std::nullopt.
+    template<std::totally_ordered_with<Key> Needle>
+    [[nodiscard]] std::optional<std::size_t> find(const Needle & key) const
+    {
+        const auto found = _positions.find(key);
+        return found == _positions.end() ? std::nullopt : std::optional{ found->second };
+    }
+
+private:
+    std::map<Key, std::size_t, std::less<>> _positions; ///< Position by key.
+    std::size_t _size{};                                ///< Number of indexed elements.
+};
+
 } // namespace gfc::core

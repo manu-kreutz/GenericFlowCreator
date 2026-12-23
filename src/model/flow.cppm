@@ -42,9 +42,9 @@ struct PinRef
     std::string pin;     ///< Pin name.
     std::size_t index{}; ///< Index within the pin group (0 for single pins).
 
-    /// @brief Compares all members.
-    /// @return true if both objects are equal member by member.
-    [[nodiscard]] bool operator==(const PinRef &) const = default;
+    /// @brief Orders pins by node, name and index.
+    /// @return the ordering of both pins.
+    [[nodiscard]] auto operator<=>(const PinRef &) const = default;
 };
 
 /// @brief Formats a pin reference as it is written in flow files.
@@ -124,7 +124,7 @@ struct Link
 };
 
 /// The document a user edits and saves. A regular value type: every edit produces a new flow, so
-/// undo/redo is a list of flows.
+/// undo and redo can store what changed between two flows.
 struct Flow
 {
     std::vector<std::string> libraries; ///< Ids of the libraries the flow needs.
@@ -152,5 +152,43 @@ struct Flow
     /// @return true if both objects are equal member by member.
     [[nodiscard]] bool operator==(const Flow &) const = default;
 };
+
+/// @brief Something that finds the nodes of a flow by id: the flow itself, or an index for many lookups.
+template<typename T>
+concept NodeFinder = requires(const T & nodes, std::string_view id) {
+    { nodes.findNode(id) } -> std::same_as<core::OptionalRef<Node>>;
+};
+
+/// The nodes of a flow with an index by id, for code that looks up many of them. A view of the flow (D-18): it
+/// must not outlive the flow, and the nodes must not change.
+class IndexedNodes
+{
+public:
+    /// @brief Indexes the nodes of a flow.
+    /// @param[in] flow  the flow.
+    explicit IndexedNodes(const Flow & flow) :
+        _nodes(flow.nodes),
+        _positions(flow.nodes, &Node::id)
+    {}
+
+    /// @brief Looks up a node.
+    /// @param[in] id  the node id.
+    /// @return the node with id @p id, or std::nullopt.
+    [[nodiscard]] core::OptionalRef<Node> findNode(std::string_view id) const
+    {
+        const auto position = _positions.find(id);
+        if (!position.has_value())
+        {
+            return std::nullopt;
+        }
+        return _nodes.at(*position);
+    }
+
+private:
+    std::span<const Node> _nodes;                     ///< The nodes.
+    core::PositionIndex<std::string_view> _positions; ///< Position of every node by its id.
+};
+
+static_assert(NodeFinder<Flow> && NodeFinder<IndexedNodes>);
 
 } // namespace gfc::model
