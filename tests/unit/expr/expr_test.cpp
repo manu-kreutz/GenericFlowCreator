@@ -236,6 +236,18 @@ TEST_F(ExprTest, EvaluatesLogic)
     EXPECT_EQ(run("if(1 > 2, 1 / 0, 7)"), std::vector<double>{ 7.0 });
 }
 
+TEST_F(ExprTest, ComparisonsIgnoreRoundingErrors)
+{
+    // 0.1 + 0.2 is 0.30000000000000004 in binary floating point.
+    EXPECT_EQ(run("0.1 + 0.2 <= 0.3 and 0.3 >= 0.1 + 0.2 and 0.1 + 0.2 == 0.3"), std::vector<double>{ 1.0 });
+    EXPECT_EQ(run("0.1 + 0.2 > 0.3 or 0.3 < 0.1 + 0.2 or 0.1 + 0.2 != 0.3"), std::vector<double>{ 0.0 });
+    // Real differences count, however small or large the values are.
+    EXPECT_EQ(run("1.00001 > 1 and 1 < 1.00001 and 1.00001 != 1"), std::vector<double>{ 1.0 });
+    EXPECT_EQ(run("1.00001 <= 1 or 1 >= 1.00001 or 1.00001 == 1"), std::vector<double>{ 0.0 });
+    EXPECT_EQ(run("2e-12 > 1e-12 and 2e12 > 1e12 and 1e-12 > 0 and -1 < 1"), std::vector<double>{ 1.0 });
+    EXPECT_EQ(run("0 == 0 and 0 <= 0 and not (0 < 0)"), std::vector<double>{ 1.0 });
+}
+
 TEST_F(ExprTest, ReportsEvaluationErrors)
 {
     EXPECT_EQ(runError("1 / 0"), "division by zero");

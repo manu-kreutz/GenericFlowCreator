@@ -57,4 +57,55 @@ TEST(Logger, WritesAllLevelsWithCallSite)
     EXPECT_TRUE(content.contains(std::format("logger_test.cpp:{}] critical 6", line))) << content;
 }
 
+/// @brief A user's environment without a configured log path.
+/// @return only HOME is set.
+[[nodiscard]] gfc::log::LogEnvironment homeOnly()
+{
+    return { .log_path = std::nullopt, .built_in = {}, .xdg_state_home = std::nullopt, .local_app_data = std::nullopt, .home = "/home/me" };
+}
+
+TEST(LogDestination, PrefersTheConfiguredPathThenTheUsersFolder)
+{
+    gfc::log::LogEnvironment environment = homeOnly();
+    EXPECT_EQ(gfc::log::logDestination(environment), "/home/me/.local/state/GenericFlowCreator/log/");
+    environment.local_app_data = "/local";
+    EXPECT_EQ(gfc::log::logDestination(environment), "/local/GenericFlowCreator/log/");
+    environment.xdg_state_home = "/state";
+    EXPECT_EQ(gfc::log::logDestination(environment), "/state/GenericFlowCreator/log/");
+    environment.built_in = "/opt/log/";
+    EXPECT_EQ(gfc::log::logDestination(environment), "/opt/log/");
+    environment.log_path = "/tmp/my.log";
+    EXPECT_EQ(gfc::log::logDestination(environment), "/tmp/my.log");
+}
+
+TEST(LogDestination, IgnoresEmptyVariables)
+{
+    gfc::log::LogEnvironment environment = homeOnly();
+    environment.log_path = "";
+    environment.xdg_state_home = "";
+    EXPECT_EQ(gfc::log::logDestination(environment), "/home/me/.local/state/GenericFlowCreator/log/");
+    environment.home = "";
+    EXPECT_EQ(gfc::log::logDestination(environment), std::nullopt);
+}
+
+// Every test runs in a process of its own, so this one creates the process wide logger itself.
+TEST(Logger, WritesToTheErrorOutputIfTheFileCannotBeWritten)
+{
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "gfc_logger_test_no_folder";
+    std::ofstream{ file } << "a file, so no folder can be created here";
+    const std::string log_path = (file / "log" / "").string();
+    ASSERT_TRUE(gfc::core::setEnvVariable(gfc::core::EnvVarName{ "GFC_LOG_PATH" }, log_path, gfc::core::Overwrite::YES).has_value());
+
+    ::testing::internal::CaptureStderr();
+    gfc::log::info("still {}", "running");
+    gfc::log::Logger::instance().flush();
+    const std::string output = ::testing::internal::GetCapturedStderr();
+    std::filesystem::remove(file);
+
+    EXPECT_TRUE(gfc::log::Logger::instance().filePath().empty());
+    EXPECT_TRUE(output.contains("cannot be written, logging to the error output")) << output;
+    EXPECT_TRUE(output.contains(log_path)) << output;
+    EXPECT_TRUE(output.contains("still running")) << output;
+}
+
 } // namespace

@@ -82,8 +82,24 @@ using ElementOperation = std::function_ref<double(double, double)>;
     return value ? 1.0 : 0.0;
 }
 
-/// @brief Applies a binary operator to one element of each operand. Comparisons use the quiet comparison
-/// functions, so NaN never raises a floating-point exception.
+/// Largest relative difference of two numbers that comparisons treat as equal. Rounding errors of a formula
+/// are around 1e-15 of its value, and no rating or measured value is known to 1e-9.
+inline constexpr double COMPARISON_TOLERANCE = 1e-9;
+
+/// @brief Tells whether two numbers are equal except for rounding errors.
+/// @param[in] left   a number.
+/// @param[in] right  another number.
+/// @return true if they differ by at most COMPARISON_TOLERANCE of the larger one.
+[[nodiscard]] bool nearlyEqual(double left, double right) noexcept
+{
+    // |l − r| ≤ ε · max(|l|, |r|): relative, because values in SI units span many orders of magnitude.
+    const double magnitude = std::max(std::abs(left), std::abs(right));
+    return std::islessequal(std::abs(left - right), COMPARISON_TOLERANCE * magnitude);
+}
+
+/// @brief Applies a binary operator to one element of each operand. Comparisons treat nearly equal numbers
+/// as equal, so a value that reaches its limit exactly does not exceed it because of a rounding error. They
+/// use the quiet comparison functions, so NaN never raises a floating-point exception.
 /// @param[in] op     the operator.
 /// @param[in] left   the element of the left operand.
 /// @param[in] right  the element of the right operand.
@@ -97,17 +113,17 @@ using ElementOperation = std::function_ref<double(double, double)>;
     case BinaryOperator::AND:
         return truth(isTrue(left) && isTrue(right));
     case BinaryOperator::LESS:
-        return truth(std::isless(left, right));
+        return truth(std::isless(left, right) && !nearlyEqual(left, right));
     case BinaryOperator::LESS_EQUAL:
-        return truth(std::islessequal(left, right));
+        return truth(std::isless(left, right) || nearlyEqual(left, right));
     case BinaryOperator::GREATER:
-        return truth(std::isgreater(left, right));
+        return truth(std::isgreater(left, right) && !nearlyEqual(left, right));
     case BinaryOperator::GREATER_EQUAL:
-        return truth(std::isgreaterequal(left, right));
+        return truth(std::isgreater(left, right) || nearlyEqual(left, right));
     case BinaryOperator::EQUAL:
-        return truth(!std::islessgreater(left, right));
+        return truth(nearlyEqual(left, right));
     case BinaryOperator::NOT_EQUAL:
-        return truth(std::islessgreater(left, right));
+        return truth(!nearlyEqual(left, right));
     case BinaryOperator::ADD:
         return left + right;
     case BinaryOperator::SUBTRACT:

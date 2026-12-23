@@ -12,11 +12,18 @@ information.
 | `:lookup` | `OptionalRef<T>`, `findFirst`, `findFirstIf`, `alternative`, `indexed` |
 | `:text` | `parseNumber`, `parseWholeNumber`, `prefixLength`, `suffixLength` |
 | `:strong_type` | `StrongType<T, Tag>` for type-safe ids |
-| `:logger` | `gfc::log::info/warn/error` with call-site capture (spdlog) |
+| `:logger` | `gfc::log::info/warn/error` with call-site capture (spdlog); see below for where the log is written |
 | `:environment` | reading and setting environment variables |
 | `:files` | `replaceFile`: writes a file completely or not at all |
 | `:timestamp`, `:build_info` | time stamps, project name and version |
 | `include/gfc/contracts.hpp` | `GFC_PRE`, `GFC_POST`, `GFC_ASSERT` (C++26 contracts) |
+
+## Where the log is written
+
+The first of these that is set: `$GFC_LOG_PATH` (a directory ending in `/`, or a file), the CMake option
+`GFC_LOG_PATH`, and the folder `GenericFlowCreator/log/` below `$XDG_STATE_HOME`, `%LOCALAPPDATA%` or
+`$HOME/.local/state`. If the file cannot be written, the log goes to the error output, so a missing log never
+stops the application.
 
 ## Component diagram
 

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 import std;
+import gfc.core;
 import gfc.data;
 import gfc.io.json;
 
@@ -45,6 +46,25 @@ TEST(Json, RejectsDeepNesting)
     const auto result = gfc::io::json::Json::parse(deep, "deep.json");
     ASSERT_FALSE(result.has_value());
     EXPECT_TRUE(result.error().message.contains("nests deeper"));
+}
+
+TEST(Json, RejectsAKeyThatAppearsTwice)
+{
+    const auto error = [](std::string_view text)
+    {
+        const auto result = gfc::io::json::Json::parse(text, "twice.json");
+        return result.has_value() ? gfc::core::Diagnostic{} : result.error();
+    };
+
+    const gfc::core::Diagnostic top = error(R"({"nodes": [1], "links": [], "nodes": []})");
+    EXPECT_EQ(top.message, "member 'nodes' appears twice");
+    EXPECT_EQ(top.location.source, "twice.json");
+    EXPECT_EQ(top.location.pointer, "/nodes");
+    EXPECT_EQ(error(R"({"a": [0, [], {"b": {}}, {"c": 1, "d": {"e": 1, "e": 2}}]})").location.pointer, "/a/3/d/e");
+    EXPECT_EQ(error(R"([{"a": 1}, {"": 1, "": 2}])").location.pointer, "/1/");
+
+    // The same key in different objects is fine.
+    EXPECT_TRUE(gfc::io::json::Json::parse(R"([{"a": {"a": 1}}, {"a": 2}])", "fine.json").has_value());
 }
 
 TEST(Json, WritesNonFiniteNumbersAsNull)

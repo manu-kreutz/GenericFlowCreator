@@ -66,8 +66,8 @@ set(GFC_CONTRACT_SEMANTIC
 set_property(CACHE GFC_CONTRACT_SEMANTIC PROPERTY STRINGS ignore observe enforce quick_enforce)
 # Run-time defaults
 set(GFC_LOG_PATH
-    "${CMAKE_INSTALL_PREFIX}/log/"
-    CACHE STRING "Default directory for GFC log files"
+    ""
+    CACHE STRING "Default directory for GFC log files, ending in '/'; empty: a folder of the user"
 )
 
 # --- Global flags ---------------------------------------------------------------------------------

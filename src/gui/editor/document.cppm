@@ -80,6 +80,10 @@ public:
         document._workspace = app::load(paths, formats);
         document._sources.assign(paths.begin(), paths.end());
         document._saved = document._workspace.flows | std::views::values | std::ranges::to<std::vector>();
+        for (const model::Flow & flow : document._saved)
+        {
+            document._histories.emplace_back(flow);
+        }
         if (!document._workspace.flows.empty())
         {
             document.activate(0);
@@ -105,7 +109,7 @@ public:
     /// @return true if at least one flow was loaded.
     [[nodiscard]] bool hasFlow() const noexcept
     {
-        return _history.has_value();
+        return !_histories.empty();
     }
 
     /// @brief The index of the active flow.
@@ -115,20 +119,14 @@ public:
         return _active;
     }
 
-    /// @brief Activates a flow: evaluates it and resets selection and undo history. The current flow, with
-    /// its changes, is kept in the workspace and stays unsaved until it is saved.
+    /// @brief Activates a flow: evaluates it and resets the selection. The current flow keeps its changes,
+    /// which stay unsaved until it is saved, and its undo history.
     /// @param[in] index  the index into workspace().flows.
     void activate(std::size_t index) GFC_PRE(index < workspace().flows.size())
     {
-        if (_history.has_value())
-        {
-            _workspace.flows.at(_active).second = _history->current();
-        }
         _active = index;
-        const model::Flow & flow = _workspace.flows.at(index).second;
-        _history.emplace(flow);
-        _evaluation = engine::evaluate(_workspace.catalog, flow);
-        _state.positions = readPositions(flow.layout);
+        _evaluation = engine::evaluate(_workspace.catalog, flow());
+        _state.positions = readPositions(flow().layout);
         _state.selection.clear();
         _state.selected_link.reset();
         _views_stale = true;
@@ -141,6 +139,7 @@ public:
         model::Flow flow;
         flow.libraries = _workspace.catalog.libraries | std::views::transform(&model::Library::id) | std::ranges::to<std::vector>();
         _workspace.flows.emplace_back(std::filesystem::path{}, flow);
+        _histories.emplace_back(flow);
         _saved.push_back(std::move(flow));
         activate(_workspace.flows.size() - 1);
     }
@@ -156,7 +155,7 @@ public:
     /// @return the current state of the active flow.
     [[nodiscard]] const model::Flow & flow() const GFC_PRE(hasFlow())
     {
-        return _history->current();
+        return history().current();
     }
 
     /// @brief The file of the active flow.
@@ -264,7 +263,7 @@ public:
         model::Flow next = flow();
         next.layout = std::move(layout);
         _state.positions = readPositions(next.layout);
-        return _history->push(std::move(next));
+        return _histories.at(_active).push(std::move(next));
     }
 
     /// @brief Applies an edit to the active flow as one undo step: the flow is evaluated again and the node
@@ -317,27 +316,27 @@ public:
     /// @return true if an older state exists.
     [[nodiscard]] bool canUndo() const noexcept
     {
-        return _history.has_value() && _history->canUndo();
+        return hasFlow() && history().canUndo();
     }
 
     /// @brief Tells whether a step can be redone.
     /// @return true if a newer state exists.
     [[nodiscard]] bool canRedo() const noexcept
     {
-        return _history.has_value() && _history->canRedo();
+        return hasFlow() && history().canRedo();
     }
 
     /// @brief Undoes the last step.
     void undo() GFC_PRE(canUndo())
     {
-        _history->undo();
+        _histories.at(_active).undo();
         restoreFromFlow();
     }
 
     /// @brief Redoes the last undone step.
     void redo() GFC_PRE(canRedo())
     {
-        _history->redo();
+        _histories.at(_active).redo();
         restoreFromFlow();
     }
 
@@ -345,7 +344,7 @@ public:
     /// @return true if there are unsaved changes.
     [[nodiscard]] bool dirty() const noexcept
     {
-        return _history.has_value() && _history->current() != _saved.at(_active);
+        return hasFlow() && history().current() != _saved.at(_active);
     }
 
     /// @brief Tells whether any loaded flow differs from its file: the active one or one edited before
@@ -424,6 +423,13 @@ public:
     }
 
 private:
+    /// @brief The undo history of the active flow.
+    /// @return its history, whose current state is the flow.
+    [[nodiscard]] const History<model::Flow> & history() const noexcept
+    {
+        return _histories.at(_active);
+    }
+
     /// @brief The problems found while loading the files.
     /// @return one problem per load diagnostic.
     [[nodiscard]] std::vector<Problem> loadProblems() const
@@ -511,13 +517,12 @@ private:
         }
     }
 
-    /// @brief The current state of a loaded flow: the history's state for the active flow, the workspace's
-    /// copy (with the changes made while it was active) for every other.
+    /// @brief The current state of a loaded flow, with the changes made since it was loaded.
     /// @param[in] index  the index into workspace().flows.
     /// @return the flow.
     [[nodiscard]] const model::Flow & currentFlow(std::size_t index) const
     {
-        return _history.has_value() && index == _active ? _history->current() : _workspace.flows.at(index).second;
+        return _histories.at(index).current();
     }
 
     /// @brief Writes one loaded flow to its file and records it as saved.
@@ -549,7 +554,7 @@ private:
     void commit(model::Flow next)
     {
         next.layout = writePositions(next.layout, positionsOfNodes(next, readPositions(next.layout)));
-        _history->push(std::move(next));
+        _histories.at(_active).push(std::move(next));
         restoreFromFlow();
     }
 
@@ -588,7 +593,7 @@ private:
     app::Workspace _workspace;                    ///< Loaded libraries and flows.
     std::vector<std::filesystem::path> _sources;  ///< The paths the document was opened from.
     std::size_t _active{};                        ///< Index of the active flow.
-    std::optional<History<model::Flow>> _history; ///< States of the active flow.
+    std::vector<History<model::Flow>> _histories; ///< States of every flow, by workspace index.
     std::vector<model::Flow> _saved;              ///< Every flow as last read or written, by workspace index.
     std::expected<engine::Evaluation, std::string> _evaluation{ std::unexpected{ std::string{ "no flow loaded" } } }; ///< Its evaluation.
     std::vector<NodeView> _views;      ///< Node views of the active flow.

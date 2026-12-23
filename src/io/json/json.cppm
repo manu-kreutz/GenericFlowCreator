@@ -16,6 +16,100 @@ struct TooDeep : std::runtime_error
     using std::runtime_error::runtime_error;
 };
 
+/// @brief Thrown by the parser callback when an object contains a key twice; caught in `Json::parse`.
+struct DuplicateKey : std::runtime_error
+{
+    /// @brief Describes the key.
+    /// @param[in] key       the key.
+    /// @param[in] location  the member that repeats it.
+    DuplicateKey(std::string_view key, core::Location location) :
+        std::runtime_error{ std::format("member '{}' appears twice", key) },
+        member{ std::move(location) }
+    {}
+
+    core::Location member; ///< The member that repeats the key.
+};
+
+/// Finds keys that appear twice in an object while a document is parsed. The parsed document cannot tell: it
+/// keeps only one of the members.
+class DuplicateKeyCheck
+{
+public:
+    /// @brief Follows the parser into, through and out of objects and arrays.
+    /// @param[in] event   what was parsed.
+    /// @param[in] parsed  the key, if @p event is one.
+    /// @param[in] root    the location of the document, for the error.
+    /// @throws DuplicateKey if the key appeared in the same object before.
+    void follow(nlohmann::ordered_json::parse_event_t event, const nlohmann::ordered_json & parsed, const core::Location & root)
+    {
+        switch (event) // GCOVR_EXCL_BR_LINE: exhaustive switch over nlohmann's parse events
+        {
+        case nlohmann::ordered_json::parse_event_t::object_start:
+        case nlohmann::ordered_json::parse_event_t::array_start:
+            countElement();
+            _levels.emplace_back();
+            break;
+        case nlohmann::ordered_json::parse_event_t::object_end:
+        case nlohmann::ordered_json::parse_event_t::array_end:
+            _levels.pop_back();
+            break;
+        case nlohmann::ordered_json::parse_event_t::value:
+            countElement();
+            break;
+        case nlohmann::ordered_json::parse_event_t::key:
+            enterMember(parsed.get<std::string>(), root);
+            break;
+        }
+    }
+
+private:
+    /// An object or array that is being parsed.
+    struct Level
+    {
+        std::set<std::string> keys; ///< The keys of an object so far; empty for an array.
+        std::string key;            ///< The current key of an object.
+        std::size_t elements{};     ///< Number of values so far.
+    };
+
+    /// @brief Counts a value of the innermost object or array.
+    void countElement()
+    {
+        if (!_levels.empty())
+        {
+            ++_levels.back().elements;
+        }
+    }
+
+    /// @brief Records a key of the innermost object.
+    /// @param[in] key   the key.
+    /// @param[in] root  the location of the document, for the error.
+    /// @throws DuplicateKey if the object has the key already.
+    void enterMember(std::string key, const core::Location & root)
+    {
+        Level & object = _levels.back();
+        object.key = std::move(key);
+        if (!object.keys.insert(object.key).second)
+        {
+            throw DuplicateKey{ object.key, location(root) };
+        }
+    }
+
+    /// @brief The location of the member or element that is being parsed.
+    /// @param[in] root  the location of the document.
+    /// @return the location below @p root.
+    [[nodiscard]] core::Location location(const core::Location & root) const
+    {
+        core::Location here = root;
+        for (const Level & level : _levels)
+        {
+            here = level.keys.empty() ? here.child(level.elements - 1) : here.child(level.key);
+        }
+        return here;
+    }
+
+    std::vector<Level> _levels; ///< The open objects and arrays, outermost first.
+};
+
 /// @brief Converts a parsed nlohmann document into a GFC document tree.
 /// @param[in] json  the parsed document, at most MAX_DEPTH levels deep.
 /// @return the equivalent document tree.
@@ -176,30 +270,37 @@ public:
         return { ".json" };
     }
 
-    /// @brief Parses JSON text (RFC 8259, no comments).
+    /// @brief Parses JSON text (RFC 8259, no comments). An object must not contain a key twice (JSN-004).
     /// @param[in] text    the document.
     /// @param[in] source  name used in diagnostics.
-    /// @return the document tree, or a diagnostic with the byte offset of the syntax error.
+    /// @return the document tree, or a diagnostic with the byte offset of the syntax error or the location of
+    ///         the repeated key.
     [[nodiscard]] static std::expected<data::Value, core::Diagnostic> parse(std::string_view text, std::string_view source)
     {
-        const auto limit_depth = [](int depth, nlohmann::ordered_json::parse_event_t /*event*/, nlohmann::ordered_json & /*parsed*/)
+        const core::Location document{ .source = std::string{ source }, .pointer = {}, .column = std::nullopt };
+        detail::DuplicateKeyCheck duplicate_keys;
+        const auto check = [&](int depth, nlohmann::ordered_json::parse_event_t event, const nlohmann::ordered_json & parsed)
         {
             if (std::cmp_greater_equal(depth, MAX_DEPTH))
             {
                 throw detail::TooDeep{ "nesting too deep" };
             }
+            duplicate_keys.follow(event, parsed, document);
             return true;
         };
 
-        const core::Location document{ .source = std::string{ source }, .pointer = {}, .column = std::nullopt };
         try
         {
-            const auto parsed = nlohmann::ordered_json::parse(text, limit_depth);
+            const auto parsed = nlohmann::ordered_json::parse(text, check);
             return detail::toValue(parsed);
         }
         catch (const nlohmann::ordered_json::exception & exception)
         {
             return std::unexpected{ core::error(document, exception.what()) };
+        }
+        catch (const detail::DuplicateKey & exception)
+        {
+            return std::unexpected{ core::error(exception.member, exception.what()) };
         }
         catch (const detail::TooDeep &)
         {

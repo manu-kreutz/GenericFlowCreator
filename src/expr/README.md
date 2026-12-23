@@ -6,6 +6,10 @@ before parents), checked once when a library is loaded (dimension, kind and shap
 sub-expression) and evaluated many times. Neither checking nor evaluation recurses, so deeply nested
 or very long formulas are safe.
 
+Comparisons treat numbers that differ by at most 1e-9 of the larger one as equal
+(`COMPARISON_TOLERANCE`), so a current of exactly 32 A does not exceed a rating of 32 A because of a
+rounding error. The tolerance is relative: compare `a <= b`, not `a - b <= 0`, where rounding errors remain.
+
 | Partition | Purpose |
 |-----------|---------|
 | `:syntax` | tokenizer, recursive-descent parser with a nesting limit, `Syntax`, `FormulaError` |

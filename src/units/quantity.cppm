@@ -166,6 +166,10 @@ private:
         {
             return std::unexpected{ power.error() };
         }
+        if (!isSupportedExponent(*power)) // checked first: the smallest int has no negative
+        {
+            return parseError("dimension exponent out of range", symbol_column);
+        }
         const int signed_power = combination == Combination::DIVIDE ? -*power : *power;
         const Factor factor{ .unit = *unit, .power = signed_power, .symbol_column = symbol_column };
         return include(registry, factor);

@@ -56,7 +56,7 @@ flowchart LR
 | JSN-001 | A document SHALL be one JSON object (RFC 8259), encoded as UTF-8 without a byte order mark. | enforced |
 | JSN-002 | The first member SHALL be `format`, with the value `gfc.<kind>/<major>`, e.g. `gfc.library/1`. | enforced (presence and value); planned (position) |
 | JSN-003 | Unknown members SHALL be rejected. Extensions go into a member the format reserves for them (today only `layout` in flows). | enforced |
-| JSN-004 | An object SHALL NOT contain the same key twice. | planned |
+| JSN-004 | An object SHALL NOT contain the same key twice. | enforced |
 | JSN-005 | Comments, trailing commas, `NaN` and `Infinity` SHALL NOT be used. GFC files are plain JSON, not JSON5. | enforced |
 | JSN-006 | Library files SHALL be named `<library id>.json`, e.g. `power.events.json`. Flow files are named freely and end in `.json`. | planned |
 
