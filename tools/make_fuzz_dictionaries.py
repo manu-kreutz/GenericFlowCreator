@@ -228,6 +228,21 @@ def settings_dictionary() -> str:
     })
 
 
+def recovery_dictionary() -> str:
+    """Builds the dictionary of the file with unsaved changes (src/gui/editor/recovery.cppm).
+
+    :returns: the content of recovery.dict.
+    """
+    source = read("src/gui/editor/recovery.cppm")
+    members = sorted(set(re.findall(r'\.key = "([a-z_]+)"', source)))
+    tag = re.findall(r'RECOVERY_FORMAT = "([^"]+)"', source)
+    return write("recovery", {
+        "member names (right)": [f'"{m}"' for m in members] + [f'"{m}":' for m in members],
+        "member names (typos)": sorted({f'"{t}"' for m in members for t in typo_variants(m)}),
+        "format tags": [f'"{t}"' for t in tag] + ['"gfc.recovery/2"', '"gfc.recovery"'],
+    })
+
+
 def dictionaries() -> dict[str, str]:
     """Builds every dictionary file.
 
@@ -269,6 +284,7 @@ def dictionaries() -> dict[str, str]:
         }),
         "json.dict": write("json", {"JSON tokens (right and wrong)": JSON_TOKENS}),
         "settings.dict": settings_dictionary(),
+        "recovery.dict": recovery_dictionary(),
         "cli.dict": write("cli", {
             "commands and options (right)": cli_words(),
             "commands and options (typos)": sorted({t for w in cli_words() for t in typo_variants(w)}),

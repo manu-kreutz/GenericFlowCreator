@@ -16,6 +16,7 @@ import gfc.gui.settings;
 import gfc.ui;
 import gfc.ui.imgui;
 
+export import :autosave;
 export import :canvas_view;
 export import :dock;
 export import :file_browser;
@@ -25,6 +26,7 @@ export import :panel;
 export import :panels;
 export import :path_dialog;
 export import :replace_dialog;
+export import :restore_dialog;
 export import :shortcuts_panel;
 export import :title_bar;
 export import :unsaved_dialog;
@@ -41,11 +43,12 @@ export namespace gfc::gui {
     return formats.formats() | std::views::transform(&data::Format::extensions) | std::views::join | std::ranges::to<std::vector>();
 }
 
-/// Where the user's settings come from and go to.
+/// Where the user's settings and unsaved changes come from and go to.
 struct SettingsStore
 {
-    Settings settings;                         ///< The settings read at the start.
-    std::optional<std::filesystem::path> file; ///< Where they are written at the end; nullopt: nowhere.
+    Settings settings;                             ///< The settings read at the start.
+    std::optional<std::filesystem::path> file;     ///< Where they are written at the end; nullopt: nowhere.
+    std::optional<std::filesystem::path> recovery; ///< Folder for unsaved changes (GUI-010); nullopt: they are not stored.
 };
 
 /// The areas of the work area below the menu bar.
@@ -82,6 +85,7 @@ public:
         _formats(formats),
         _bench(std::move(formats), std::move(store.settings)),
         _settings_file(std::move(store.file)),
+        _recovery_folder(std::move(store.recovery)),
         _initial_paths(std::move(paths)),
         _caption_height(caption_height)
     {
@@ -123,7 +127,8 @@ public:
         _panels.push_back(std::move(panel));
     }
 
-    /// @brief Applies the theme of the settings and opens the paths given at construction.
+    /// @brief Applies the theme of the settings, opens the paths given at construction and looks for unsaved
+    /// changes that a crash left behind.
     /// @param[in,out] context  the application services.
     void onAttach(ui::AppContext & context)
     {
@@ -136,11 +141,13 @@ public:
         {
             _bench.open(_initial_paths);
         }
+        startAutosave();
     }
 
-    /// @brief Writes the settings, if they have a file.
+    /// @brief Writes the settings, if they have a file. Unsaved changes stay stored unless the user quit.
     void onDetach()
     {
+        _autosave.end(_bench.session(), _ending);
         if (!_settings_file.has_value())
         {
             return;
@@ -160,7 +167,9 @@ public:
     {
         if (std::holds_alternative<ui::WindowCloseRequested>(event))
         {
-            return !_bench.session().requestQuit(); // handled (the window stays open) while the user is asked
+            const bool may_quit = _bench.session().requestQuit();
+            _ending = may_quit ? Ending::CONFIRMED : Ending::UNEXPECTED;
+            return !may_quit; // handled (the window stays open) while the user is asked
         }
         const auto * dropped = std::get_if<ui::FilesDropped>(&event);
         if (dropped == nullptr)
@@ -193,6 +202,11 @@ public:
         _path_dialog.draw(_bench);
         replaceDialog(_bench.session());
         unsavedDialog(_bench);
+        restoreDialog(_autosave, _bench.session());
+        if (const ui::FrameWait wait = _autosave.update(_bench.session(), ui::FrameClock::now()); wait.has_value())
+        {
+            context.requestRedrawIn(*wait);
+        }
         carryOut(_bench.takeRequests(), context);
     }
 
@@ -203,6 +217,22 @@ private:
     {
         const ImGuiViewport & viewport = *ImGui::GetMainViewport();
         return ui::Rect::fromSize(ui::imgui::fromImVec(viewport.WorkPos), ui::imgui::fromImVec(viewport.WorkSize));
+    }
+
+    /// @brief Claims a recovery file and reads what a crash left behind. Without one the editor works, but
+    /// unsaved changes do not survive a crash, which the log tells.
+    void startAutosave()
+    {
+        if (!_recovery_folder.has_value())
+        {
+            return;
+        }
+        auto file = RecoveryFile::claim(*_recovery_folder, _formats);
+        if (!file.has_value())
+        {
+            log::warn("recovery: no file can be used in {}; unsaved changes will not survive a crash", _recovery_folder->string());
+        }
+        _autosave = Autosave{ std::move(file) };
     }
 
     /// @brief Asks the window for the current title if it changed.
@@ -258,6 +288,7 @@ private:
         {
             if (std::holds_alternative<CloseApplication>(request))
             {
+                _ending = Ending::CONFIRMED;
                 context.requestClose();
             }
             else if (const auto * theme = std::get_if<ChangeTheme>(&request))
@@ -271,15 +302,18 @@ private:
         }
     }
 
-    data::FormatSet _formats;                            ///< File formats (for the settings file).
-    Workbench _bench;                                    ///< State and commands of the front-end.
-    std::optional<std::filesystem::path> _settings_file; ///< Where the settings are written.
-    std::vector<AnyPanel> _panels;                       ///< The panels, in the order they were added.
-    std::vector<std::filesystem::path> _initial_paths;   ///< Opened when the layer is attached.
-    float _caption_height;                               ///< Height of a custom title bar.
-    std::string _shown_title;                            ///< The title last sent to the window.
-    Dockspace _dock;                                     ///< The dockspace.
-    PathDialog _path_dialog{ extensionsOf(_formats) };   ///< The Open and Save as dialog.
+    data::FormatSet _formats;                              ///< File formats (for the settings file).
+    Workbench _bench;                                      ///< State and commands of the front-end.
+    std::optional<std::filesystem::path> _settings_file;   ///< Where the settings are written.
+    std::optional<std::filesystem::path> _recovery_folder; ///< Where unsaved changes are stored.
+    Autosave _autosave;                                    ///< Stores unsaved changes and offers lost ones.
+    Ending _ending{ Ending::UNEXPECTED };                  ///< Whether the user quit.
+    std::vector<AnyPanel> _panels;                         ///< The panels, in the order they were added.
+    std::vector<std::filesystem::path> _initial_paths;     ///< Opened when the layer is attached.
+    float _caption_height;                                 ///< Height of a custom title bar.
+    std::string _shown_title;                              ///< The title last sent to the window.
+    Dockspace _dock;                                       ///< The dockspace.
+    PathDialog _path_dialog{ extensionsOf(_formats) };     ///< The Open and Save as dialog.
 };
 
 } // namespace gfc::gui

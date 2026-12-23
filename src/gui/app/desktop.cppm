@@ -26,6 +26,7 @@ struct ConfigFiles
 {
     std::optional<std::filesystem::path> settings; ///< The settings file; nullopt: not stored.
     std::filesystem::path layout;                  ///< ImGui's layout file; empty: not stored.
+    std::optional<std::filesystem::path> recovery; ///< Folder for unsaved changes; nullopt: not stored.
 };
 
 /// @brief Finds the configuration files in the user's configuration folder (see configDirectory).
@@ -35,15 +36,15 @@ struct ConfigFiles
     const auto directory = configDirectory(readConfigEnvironment());
     if (!directory.has_value())
     {
-        log::warn("no configuration folder known: settings and layout are not stored");
+        log::warn("no configuration folder known: settings, layout and unsaved changes are not stored");
         return {};
     }
     std::error_code error;
     std::filesystem::create_directories(*directory, error); // ImGui writes the layout file but no folder
-    return { .settings = *directory / "settings.json", .layout = *directory / "layout.ini" };
+    return { .settings = *directory / "settings.json", .layout = *directory / "layout.ini", .recovery = *directory / "recovery" };
 }
 
-/// @brief Reads the user's settings, logging what had to be skipped.
+/// @brief Reads the user's settings, logging what had to be skipped, and names the folder for unsaved changes.
 /// @param[in] files    the configuration files.
 /// @param[in] formats  the supported file formats.
 /// @return the settings and where to write them.
@@ -58,7 +59,7 @@ struct ConfigFiles
     {
         log::warn("settings: {}", warning);
     }
-    return { .settings = std::move(loaded.settings), .file = files.settings };
+    return { .settings = std::move(loaded.settings), .file = files.settings, .recovery = files.recovery };
 }
 
 /// @brief Builds the backends, pushes the editor layer and runs the main loop until the window closes.

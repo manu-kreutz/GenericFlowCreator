@@ -1,0 +1,1 @@
+{"format": "gfc.recovery/1", "sources": ["/a", "/b.json"], "flows": [{"path": "", "flow": {"format": "gfc.flow/1", "libraries": ["power.events"], "nodes": [], "links": []}}, {"path": "", "flow": {"format": "gfc.flow/1", "libraries": ["power.events"], "nodes": [], "links": []}}]}

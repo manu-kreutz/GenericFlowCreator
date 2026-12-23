@@ -21,6 +21,7 @@ import :hit_test;
 import :interaction;
 import :layout;
 import :node_view;
+import :recovery;
 import :state;
 
 export namespace gfc::editor {
@@ -136,11 +137,7 @@ public:
     /// until it is saved with saveAs, and no unsaved changes until it is edited.
     void newFlow()
     {
-        model::Flow flow;
-        flow.libraries = _workspace.catalog.libraries | std::views::transform(&model::Library::id) | std::ranges::to<std::vector>();
-        _workspace.flows.emplace_back(std::filesystem::path{}, flow);
-        _histories.emplace_back(flow);
-        _saved.push_back(std::move(flow));
+        addEmptyFlow({});
         activate(_workspace.flows.size() - 1);
     }
 
@@ -269,6 +266,7 @@ public:
         model::Flow next = flow();
         next.layout = std::move(layout);
         _state.positions = readPositions(next.layout);
+        ++_revision;
         return _histories.at(_active).push(std::move(next));
     }
 
@@ -418,6 +416,60 @@ public:
         return written;
     }
 
+    /// @brief Counts the changes of the flows, so that a caller notices whether something changed since it last
+    /// looked. Opening files starts a new document and a new count.
+    /// @return the number of edits, undone and redone steps.
+    [[nodiscard]] std::size_t revision() const noexcept
+    {
+        return _revision;
+    }
+
+    /// @brief The changes that closing the document would lose, to be stored in a recovery file (GUI-010).
+    /// @return every flow that differs from its file, and the paths to open before restoring them.
+    [[nodiscard]] Recovery unsavedChanges() const
+    {
+        Recovery recovery{ .sources = _sources | std::views::transform(absolutePath) | std::ranges::to<std::vector>(), .flows = {} };
+        for (const auto [index, entry] : core::indexed(_workspace.flows))
+        {
+            if (currentFlow(index) != _saved.at(index))
+            {
+                recovery.flows.push_back({
+                    .path = absolutePath(entry.first),
+                    .content = model::encodeFlow(_workspace.catalog, currentFlow(index)),
+                });
+            }
+        }
+        return recovery;
+    }
+
+    /// @brief Applies unsaved changes from a recovery file to the loaded flows, each as one undo step, so
+    /// undoing it gives the flow as it is in its file. A flow whose file is not loaded is added. The first
+    /// restored flow is activated; flows that do not fit the loaded libraries become problems.
+    /// @param[in] unsaved  the changed flows (untrusted).
+    /// @return the number of restored flows.
+    std::size_t restore(std::span<const UnsavedFlow> unsaved)
+    {
+        std::vector<std::size_t> restored;
+        for (const UnsavedFlow & changed : unsaved)
+        {
+            auto flow = model::decodeFlow(_workspace.catalog, changed.content, displayName(changed.path));
+            if (!flow.has_value())
+            {
+                _workspace.diagnostics.append_range(flow.error());
+                continue;
+            }
+            const std::size_t index = indexOf(changed.path);
+            _histories.at(index).push(std::move(*flow));
+            restored.push_back(index);
+        }
+        if (!restored.empty())
+        {
+            ++_revision;
+            activate(restored.front());
+        }
+        return restored.size();
+    }
+
     /// @brief Collects everything that went wrong: load diagnostics, evaluation errors and failed checks.
     /// @return the problems, errors first.
     [[nodiscard]] std::vector<Problem> problems() const
@@ -429,6 +481,48 @@ public:
     }
 
 private:
+    /// @brief The path of a file or folder independent of the working directory.
+    /// @param[in] path  the path; empty for a new flow.
+    /// @return the absolute path without "." and ".."; empty if @p path is.
+    [[nodiscard]] static std::filesystem::path absolutePath(const std::filesystem::path & path)
+    {
+        if (path.empty())
+        {
+            return path;
+        }
+        std::error_code error;
+        return std::filesystem::absolute(path, error).lexically_normal();
+    }
+
+    /// @brief Finds the loaded flow of a file and adds an empty one if there is none.
+    /// @param[in] path  the file; empty for a new flow, which is always added.
+    /// @return the index into workspace().flows.
+    [[nodiscard]] std::size_t indexOf(const std::filesystem::path & path)
+    {
+        const auto is_file = [&path](const auto & entry)
+        {
+            return !path.empty() && absolutePath(entry.first) == path;
+        };
+        const auto found = std::ranges::find_if(_workspace.flows, is_file);
+        if (found == _workspace.flows.end())
+        {
+            addEmptyFlow(path);
+            return _workspace.flows.size() - 1;
+        }
+        return static_cast<std::size_t>(std::distance(_workspace.flows.begin(), found));
+    }
+
+    /// @brief Adds an empty flow that uses every loaded library.
+    /// @param[in] path  its file; empty for a new flow.
+    void addEmptyFlow(const std::filesystem::path & path)
+    {
+        model::Flow flow;
+        flow.libraries = _workspace.catalog.libraries | std::views::transform(&model::Library::id) | std::ranges::to<std::vector>();
+        _workspace.flows.emplace_back(path, flow);
+        _histories.emplace_back(flow);
+        _saved.push_back(std::move(flow));
+    }
+
     /// @brief The undo history of the active flow.
     /// @return its history, whose current state is the flow.
     [[nodiscard]] const FlowHistory & history() const noexcept
@@ -568,6 +662,7 @@ private:
     /// layout and keeps only the selected nodes that still exist.
     void restoreFromFlow()
     {
+        ++_revision;
         _evaluation = engine::evaluate(_workspace.catalog, flow());
         _state.positions = readPositions(flow().layout);
         const model::IndexedNodes nodes{ flow() };
@@ -601,6 +696,7 @@ private:
     app::Workspace _workspace;                   ///< Loaded libraries and flows.
     std::vector<std::filesystem::path> _sources; ///< The paths the document was opened from.
     std::size_t _active{};                       ///< Index of the active flow.
+    std::size_t _revision{};                     ///< Number of changes, see revision().
     std::vector<FlowHistory> _histories;         ///< States of every flow, by workspace index.
     std::vector<model::Flow> _saved;             ///< Every flow as last read or written, by workspace index.
     std::expected<engine::Evaluation, std::string> _evaluation{ std::unexpected{ std::string{ "no flow loaded" } } }; ///< Its evaluation.

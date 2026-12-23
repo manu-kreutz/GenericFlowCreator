@@ -21,6 +21,7 @@ import :interaction;
 import :layout;
 import :node_view;
 import :painter;
+import :recovery;
 import :state;
 
 export namespace gfc::editor {
@@ -103,6 +104,25 @@ public:
             return;
         }
         open(action.paths);
+    }
+
+    /// @brief Restores the unsaved changes of a session that ended unexpectedly (GUI-010): opens the files it
+    /// had open, replacing the current document, and applies the changes on top, which stay unsaved.
+    /// @param[in] recovery  the unsaved changes (untrusted).
+    /// @return true if every flow was restored; otherwise the reasons are among the problems.
+    bool restore(const Recovery & recovery)
+    {
+        open(recovery.sources);
+        const std::size_t restored = _document.restore(recovery.flows);
+        const bool complete = restored == recovery.flows.size();
+        _notice = Notice{
+            .severity = complete ? core::Severity::INFO : core::Severity::ERROR,
+            .text = std::format("Restored {} of {} flow(s) with unsaved changes{}",
+                                restored,
+                                recovery.flows.size(),
+                                complete ? "" : ", see Problems"),
+        };
+        return complete;
     }
 
     /// @brief Asks to quit the application.

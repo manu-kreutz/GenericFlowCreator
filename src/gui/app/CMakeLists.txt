@@ -22,6 +22,7 @@ target_sources(
            CXX_MODULES
            FILES
            app.cppm
+           autosave.cppm
            canvas_view.cppm
            dock.cppm
            file_browser.cppm
@@ -31,6 +32,7 @@ target_sources(
            panels.cppm
            path_dialog.cppm
            replace_dialog.cppm
+           restore_dialog.cppm
            shortcuts_panel.cppm
            title_bar.cppm
            unsaved_dialog.cppm

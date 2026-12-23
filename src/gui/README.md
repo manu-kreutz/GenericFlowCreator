@@ -13,6 +13,7 @@ What a user can do today:
 - open, reload, create (File > New flow), save and save under another name (File > Save as); Open and
   Save as show a file browser with an address bar to type or paste a path into. Save as asks before it
   replaces an existing file, and a failed save keeps the old file;
+- get unsaved changes back after a crash: the next start offers to restore or discard them (GUI-010);
 - move around by dragging the empty canvas (left, middle or right button) or with the arrow keys, zoom
   with the wheel, select a box with a Ctrl- or Shift-drag;
 - place nodes from the Library panel (click or drag onto the canvas) or the canvas context menu;
@@ -54,14 +55,15 @@ flowchart TB
         panels[":panels · :canvas_view · :shortcuts_panel<br/>Flows · Problems · Library · Inspector · Canvas · Shortcuts"]
         dock[":dock<br/>Dockspace · default arrangement"]
         menus[":menus · :keys<br/>menus and shortcuts from the registry"]
-        dialogs[":path_dialog · :replace_dialog · :unsaved_dialog · :title_bar"]
+        dialogs[":path_dialog · :replace_dialog · :unsaved_dialog · :restore_dialog · :title_bar"]
+        autosave[":autosave<br/>Autosave · RecoveryFile"]
     end
     subgraph editor["gfc.editor"]
         session[":session<br/>Session"]
         commands[":commands<br/>editor commands"]
         edits[":edits<br/>PlaceNode · RemoveNodes · ConnectPins · DisconnectPin · SetParameter"]
         document[":document<br/>flows · history · evaluation"]
-        interaction[":interaction · :hit_test · :painter · :layout · :flow_change"]
+        interaction[":interaction · :hit_test · :painter · :layout · :flow_change · :recovery"]
     end
     subgraph ui["gfc.ui"]
         command[":command<br/>Command · CommandRegistry · Shortcut"]
@@ -75,7 +77,8 @@ flowchart TB
 
     main --> desktop
     desktop --> layer & settings & backends
-    layer --> workbench & panels & dock & menus & dialogs
+    layer --> workbench & panels & dock & menus & dialogs & autosave
+    autosave --> session & gfcapp
     panels --> panel
     workbench --> session & commands & command & settings
     commands --> session & command
@@ -114,6 +117,20 @@ flowchart LR
     use -- "onDetach: saveSettings" --> file
 ```
 
+Unsaved changes take their own way (GUI-010). A recovery file holds the changed flows and the paths that were
+open. It never replaces a file of the user, and restoring applies the changes on top of the files as one undo step:
+
+```mermaid
+flowchart LR
+    edit(["edit"]) -- "at most 10 s later" --> store["Autosave::update"] --> file[("recovery/recovery-N.json")]
+    saved(["saved · undone · user quit"]) -- "remove" --> file
+    crash(["crash · kill · GPU error"]) -. "file stays" .-> file
+    file -- "next start: RecoveryFile::claim" --> ask{"Restore?"}
+    ask -- "Restore" --> restore["Session::restore<br/>open the paths, apply the changes"]
+    ask -- "Discard" --> gone(["removed"])
+    restore -- "something does not fit" --> kept[("recovery/kept-….json")]
+```
+
 ## Extending the GUI
 
 | To add | Do this | Nothing else changes |
@@ -130,3 +147,7 @@ flowchart LR
 `$HOME/.config/GenericFlowCreator`. A missing file gives the defaults. A damaged, unknown or too large
 file (over 1 MiB) gives the defaults and a warning in the log; entries that cannot be read are skipped
 one by one, so one bad shortcut does not reset the rest (GUI-006).
+
+The subfolder `recovery/` holds unsaved changes: `recovery-N.json` for each running instance (up to 16), and next to
+it `recovery-N.lock`, whose lock tells whether that instance still runs. Files called `kept-….json` could not be
+read or restored completely; the application never deletes them, and the log names each one.

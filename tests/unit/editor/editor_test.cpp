@@ -2262,6 +2262,63 @@ TEST_F(OpenSession, SavesAndConfirms)
     EXPECT_FALSE(enabled(gfc::editor::command_id::SAVE));
 }
 
+TEST_F(OpenSession, RestoresTheChangesOfEveryFlow)
+{
+    ASSERT_TRUE(session().placeNode("consumer.three_phase", {}));
+    const gfc::model::Flow edited = session().document().flow();
+    session().newFlow();
+    ASSERT_TRUE(session().placeNode("consumer.three_phase", {}));
+    const gfc::model::Flow added = session().document().flow();
+    const gfc::editor::Recovery changes = session().document().unsavedChanges();
+    ASSERT_EQ(changes.flows.size(), 2U);
+    EXPECT_EQ(gfc::editor::decodeRecovery(gfc::editor::encodeRecovery(changes)), changes);
+
+    Session next{ formats() };
+    EXPECT_TRUE(next.restore(changes));
+
+    EXPECT_EQ(next.document().workspace().flows.size(), session().document().workspace().flows.size());
+    EXPECT_EQ(next.document().flow(), edited); // the first restored flow is shown
+    EXPECT_TRUE(next.document().hasUnsavedChanges());
+    next.activateFlow(next.document().workspace().flows.size() - 1);
+    EXPECT_EQ(next.document().flow(), added);
+    EXPECT_FALSE(next.document().hasFile());
+    next.undo();
+    EXPECT_TRUE(next.document().flow().nodes.empty());
+}
+
+TEST_F(OpenSession, RestoresAFlowWhoseFileIsGone)
+{
+    ASSERT_TRUE(session().placeNode("consumer.three_phase", {}));
+    const gfc::model::Flow edited = session().document().flow();
+    const gfc::editor::Recovery changes = session().document().unsavedChanges();
+    const std::filesystem::path file = session().document().path();
+    std::filesystem::remove(file);
+
+    Session next{ formats() };
+    ASSERT_TRUE(next.restore(changes));
+
+    EXPECT_EQ(next.document().flow(), edited);
+    next.save(); // writes the file again
+    EXPECT_TRUE(std::filesystem::exists(file));
+}
+
+TEST(Recovery, RejectsIncompleteDocuments)
+{
+    const auto parse = [](std::string_view text)
+    {
+        const auto document = gfc::io::json::Json::parse(text, "recovery.json");
+        return gfc::editor::decodeRecovery(document.value());
+    };
+    EXPECT_TRUE(parse(R"({"format": "gfc.recovery/1", "sources": ["a"], "flows": [{"path": "", "flow": null}]})").has_value());
+    EXPECT_FALSE(parse(R"([])").has_value());
+    EXPECT_FALSE(parse(R"({"format": "gfc.flow/1", "sources": [], "flows": []})").has_value());
+    EXPECT_FALSE(parse(R"({"format": "gfc.recovery/1", "flows": []})").has_value());
+    EXPECT_FALSE(parse(R"({"format": "gfc.recovery/1", "sources": []})").has_value());
+    EXPECT_FALSE(parse(R"({"format": "gfc.recovery/1", "sources": [1], "flows": []})").has_value());
+    EXPECT_FALSE(parse(R"({"format": "gfc.recovery/1", "sources": [], "flows": [{"flow": null}]})").has_value());
+    EXPECT_FALSE(parse(R"({"format": "gfc.recovery/1", "sources": [], "flows": [{"path": ""}]})").has_value());
+}
+
 TEST_F(OpenSession, ReportsAFailedSave)
 {
     frame(press(centreOf("gen")));
