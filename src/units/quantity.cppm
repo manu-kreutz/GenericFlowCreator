@@ -20,8 +20,15 @@ struct Quantity
     std::optional<KindId> kind; ///< Named kind, or empty for an unnamed quantity.
 
     /// @brief Compares all members.
-    /// @return true if both objects are equal member by member.
-    [[nodiscard]] bool operator==(const Quantity &) const = default;
+    ///
+    /// The values are compared exactly on purpose: this tells whether a parameter was changed, not whether two
+    /// results are the same up to rounding.
+    /// @param[in] other  the quantity to compare with.
+    /// @return true if value, dimension and kind are equal.
+    [[nodiscard]] bool operator==(const Quantity & other) const noexcept
+    {
+        return std::equal_to<>{}(value, other.value) && dimension == other.dimension && kind == other.kind;
+    }
 };
 
 /// A failed parse of a unit or quantity text.

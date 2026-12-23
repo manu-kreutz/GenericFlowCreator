@@ -89,21 +89,110 @@ export namespace gfc::editor {
     return best;
 }
 
+/// @brief The smallest rectangle around the four points of a Bézier curve. The curve never leaves it, because
+/// every point of the curve is a weighted mean of the four points.
+/// @param[in] points  start, two control points and end.
+/// @return the rectangle.
+[[nodiscard]] ui::Rect curveBounds(const ui::Bezier & points)
+{
+    const auto [left, right] = std::ranges::minmax(points | std::views::transform(&ui::Vec2::x));
+    const auto [top, bottom] = std::ranges::minmax(points | std::views::transform(&ui::Vec2::y));
+    return { .min = { .x = left, .y = top }, .max = { .x = right, .y = bottom } };
+}
+
+/// Where a pin is drawn, found once so that drawing does not search for it in every frame.
+struct PinPlace
+{
+    std::size_t node{}; ///< The index of the node view.
+    ui::Vec2 offset;    ///< The pin centre relative to the node's corner.
+};
+
+/// Where both ends of a link are drawn.
+struct LinkEnds
+{
+    PinPlace from; ///< The output pin.
+    PinPlace to;   ///< The input pin.
+};
+
+/// The ends of every link of a flow; std::nullopt for a link to a node or pin that does not exist.
+using AllLinkEnds = std::vector<std::optional<LinkEnds>>;
+
+/// @brief Finds the pins of all links in the node views.
+/// @param[in] views  the node views.
+/// @param[in] links  the links.
+/// @return the ends, in the order of @p links.
+[[nodiscard]] AllLinkEnds linkEnds(std::span<const NodeView> views, std::span<const model::Link> links)
+{
+    const core::PositionIndex<std::string_view> index_of{ views, &NodeView::id };
+    const auto place_of = [&](const model::PinRef & ref) -> std::optional<PinPlace>
+    {
+        const auto node = index_of.find(ref.node);
+        if (!node.has_value())
+        {
+            return std::nullopt;
+        }
+        const auto place = [&node](const PinView & pin)
+        {
+            return PinPlace{ .node = *node, .offset = pin.offset };
+        };
+        return findPin(views.at(*node), ref).transform(place);
+    };
+    const auto ends_of = [&](const model::Link & link) -> std::optional<LinkEnds>
+    {
+        const auto from = place_of(link.from);
+        const auto to = place_of(link.to);
+        if (!from.has_value() || !to.has_value())
+        {
+            return std::nullopt;
+        }
+        return LinkEnds{ .from = *from, .to = *to };
+    };
+    return links | std::views::transform(ends_of) | std::ranges::to<AllLinkEnds>();
+}
+
+/// @brief Lists the corners of all nodes in the order of their views.
+/// @param[in] views      the node views.
+/// @param[in] positions  the positions by node id.
+/// @return the top-left corner per view; the origin for a node without a position.
+[[nodiscard]] std::vector<ui::Vec2> cornersOf(std::span<const NodeView> views, const Positions & positions)
+{
+    const auto corner_of = [&positions](const NodeView & view)
+    {
+        const auto position = positions.find(view.id);
+        return position == positions.end() ? ui::Vec2{} : position->second;
+    };
+    return views | std::views::transform(corner_of) | std::ranges::to<std::vector>();
+}
+
 /// The drawn flow, as needed for hit testing and painting. A view of the document (D-18): it is built
 /// per frame and never outlives the document it views.
 struct Scene
 {
-    std::span<const NodeView> views;                  ///< Node views, in the order of `flow.nodes`.
-    std::ranges::ref_view<const Positions> positions; ///< Position of every node.
-    std::span<const model::Link> links;               ///< The links of the flow.
-    std::span<const LinkView> link_views;             ///< Labels and states of the links, in the order of `links`.
+    std::span<const NodeView> views;                    ///< Node views, in the order of `flow.nodes`.
+    std::vector<ui::Vec2> corners;                      ///< The top-left corner of every node (cornersOf).
+    std::span<const model::Link> links;                 ///< The links of the flow.
+    std::span<const std::optional<LinkEnds>> link_ends; ///< Where the links are drawn, in the order of `links` (linkEnds).
+    std::span<const LinkView> link_views;               ///< Labels and states of the links, in the order of `links`.
 
-    /// @brief Finds the view of a link.
+    /// @brief Finds a link.
     /// @param[in] to  the input pin of the link.
-    /// @return the view, or std::nullopt if the link has none.
-    [[nodiscard]] core::OptionalRef<LinkView> linkView(const model::PinRef & to) const
+    /// @return the index of the link, or std::nullopt.
+    [[nodiscard]] std::optional<std::size_t> findLink(const model::PinRef & to) const
     {
-        return core::findFirst(link_views, to, &LinkView::to);
+        const auto found = std::ranges::find(links, to, &model::Link::to);
+        return found == links.end() ? std::nullopt : std::optional{ static_cast<std::size_t>(found - links.begin()) };
+    }
+
+    /// @brief The view of a link.
+    /// @param[in] link  the index of the link.
+    /// @return the view, or std::nullopt if the link has none.
+    [[nodiscard]] core::OptionalRef<LinkView> linkView(std::size_t link) const
+    {
+        if (link >= link_views.size())
+        {
+            return std::nullopt;
+        }
+        return link_views.at(link);
     }
 
     /// @brief Finds the view of a node.
@@ -121,11 +210,7 @@ struct Scene
     /// @pre @p index is a valid view index.
     [[nodiscard]] ui::Rect rect(std::size_t index) const GFC_PRE(index < views.size())
     {
-        const NodeView & view = views.at(index);
-        const Positions & placed = positions.base();
-        const auto position = placed.find(view.id);
-        const ui::Vec2 corner = position == placed.end() ? ui::Vec2{} : position->second;
-        return ui::Rect::fromSize(corner, view.size);
+        return ui::Rect::fromSize(corners.at(index), views.at(index).size);
     }
 
     /// @brief Finds the view of a pin.
@@ -162,7 +247,8 @@ struct Scene
         return findPin(view, ref).transform(centre_of);
     }
 
-    /// @brief The curve of a link.
+    /// @brief The curve of a link that need not be one of `links`; searches its pins. Right after an edit,
+    /// when `link_ends` still belong to the flow before it, this one is to be used.
     /// @param[in] link  the link.
     /// @return the curve, or std::nullopt if a pin of the link does not exist.
     [[nodiscard]] std::optional<ui::Bezier> curve(const model::Link & link) const
@@ -176,12 +262,26 @@ struct Scene
         return linkCurve(*from, *to);
     }
 
-    /// @brief The pill of a link's label, centred on the middle B(½) of its curve.
-    /// @param[in] link  the link.
-    /// @return the rectangle in canvas coordinates, or std::nullopt if the link has no label or no curve.
-    [[nodiscard]] std::optional<ui::Rect> labelRect(const model::Link & link) const
+    /// @brief The curve of a link.
+    /// @param[in] link  the index of the link.
+    /// @return the curve, or std::nullopt if a pin of the link does not exist.
+    /// @pre @p link is a valid link index.
+    [[nodiscard]] std::optional<ui::Bezier> curve(std::size_t link) const GFC_PRE(link < link_ends.size())
     {
-        const auto view = linkView(link.to);
+        const auto curve_between = [this](const LinkEnds & ends)
+        {
+            return linkCurve(corners.at(ends.from.node) + ends.from.offset, corners.at(ends.to.node) + ends.to.offset);
+        };
+        return link_ends.at(link).transform(curve_between);
+    }
+
+    /// @brief The pill of a link's label, centred on the middle B(½) of its curve.
+    /// @param[in] link  the index of the link.
+    /// @return the rectangle in canvas coordinates, or std::nullopt if the link has no label or no curve.
+    /// @pre @p link is a valid link index.
+    [[nodiscard]] std::optional<ui::Rect> labelRect(std::size_t link) const GFC_PRE(link < link_ends.size())
+    {
+        const auto view = linkView(link);
         const auto points = curve(link);
         if (!view.has_value() || view->label.empty() || !points.has_value())
         {
@@ -226,7 +326,8 @@ struct Scene
     return std::nullopt;
 }
 
-/// @brief Finds the pin closest to a point within a radius.
+/// @brief Finds the pin closest to a point within a radius. Pins lie on the edges of their nodes, so only
+/// nodes near the point are searched.
 /// @param[in] scene   the drawn flow.
 /// @param[in] point   the canvas point.
 /// @param[in] radius  the largest distance in canvas units.
@@ -240,10 +341,14 @@ struct Scene
     float best_distance = radius * radius;
     for (const auto & [index, view] : std::views::enumerate(scene.views))
     {
-        const ui::Vec2 origin = scene.rect(static_cast<std::size_t>(index)).min;
+        const ui::Rect rect = scene.rect(static_cast<std::size_t>(index));
+        if (!rect.expanded(radius).contains(point))
+        {
+            continue;
+        }
         for (const PinView & pin : view.pins)
         {
-            const float distance = ui::lengthSquared(origin + pin.offset - point);
+            const float distance = ui::lengthSquared(rect.min + pin.offset - point);
             if (distance <= best_distance)
             {
                 best_distance = distance;
@@ -264,10 +369,10 @@ struct Scene
 {
     std::optional<std::size_t> best;
     float best_distance = tolerance;
-    for (const auto & [index, link] : std::views::enumerate(scene.links))
+    for (std::size_t index = 0; index < scene.links.size(); ++index)
     {
-        const auto curve = scene.curve(link);
-        if (!curve.has_value())
+        const auto curve = scene.curve(index);
+        if (!curve.has_value() || !curveBounds(*curve).expanded(tolerance).contains(point))
         {
             continue;
         }
@@ -275,7 +380,7 @@ struct Scene
         if (distance <= best_distance)
         {
             best_distance = distance;
-            best = static_cast<std::size_t>(index);
+            best = index;
         }
     }
     return best;
@@ -288,12 +393,12 @@ struct Scene
 /// @return the index of the link, or std::nullopt.
 [[nodiscard]] std::optional<std::size_t> linkLabelAt(const Scene & scene, ui::Vec2 point)
 {
-    for (const auto & [index, link] : std::views::enumerate(scene.links) | std::views::reverse)
+    for (const std::size_t index : std::views::iota(std::size_t{ 0 }, scene.links.size()) | std::views::reverse)
     {
-        const auto rect = scene.labelRect(link);
+        const auto rect = scene.labelRect(index);
         if (rect.has_value() && rect->contains(point))
         {
-            return static_cast<std::size_t>(index);
+            return index;
         }
     }
     return std::nullopt;

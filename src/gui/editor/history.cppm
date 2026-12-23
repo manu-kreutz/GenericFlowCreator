@@ -2,16 +2,57 @@ module;
 
 #include "gfc/contracts.hpp"
 
-// Undo and redo for value types: a flow is a value, so the history is simply a list of flows.
+// Undo and redo for value types: the current value and the changes that lead to it and beyond it.
 export module gfc.editor:history;
 
 import std;
 
 export namespace gfc::editor {
 
-/// A bounded undo/redo history of values.
-/// @tparam T  the stored value type.
+/// @brief The difference between two versions of a value, which turns either version into the other.
+template<typename C, typename T>
+concept ChangeOf = std::movable<C> && requires(const C & change, T & value, const T & version) {
+    { C::between(version, version) } -> std::same_as<C>;
+    { change.apply(value) } -> std::same_as<void>;
+    { change.revert(value) } -> std::same_as<void>;
+};
+
+/// The simplest change: both versions, for small values.
+/// @tparam T  the value type.
 template<std::regular T>
+struct Replacement
+{
+    T before; ///< The older version.
+    T after;  ///< The newer version.
+
+    /// @brief Stores two versions.
+    /// @param[in] before  the older version.
+    /// @param[in] after   the newer version.
+    /// @return the change.
+    [[nodiscard]] static Replacement between(const T & before, const T & after)
+    {
+        return { .before = before, .after = after };
+    }
+
+    /// @brief Turns the older version into the newer one.
+    /// @param[out] value  the older version.
+    void apply(T & value) const
+    {
+        value = after;
+    }
+
+    /// @brief Turns the newer version into the older one.
+    /// @param[out] value  the newer version.
+    void revert(T & value) const
+    {
+        value = before;
+    }
+};
+
+/// A bounded undo/redo history of a value.
+/// @tparam T       the value type.
+/// @tparam Change  how a step is stored; for large values a type that keeps only what differs.
+template<std::regular T, ChangeOf<T> Change = Replacement<T>>
 class History
 {
 public:
@@ -22,17 +63,17 @@ public:
     /// @param[in] limit    the largest number of undo steps kept; older ones are dropped.
     /// @pre @p limit is positive.
     explicit History(T initial, std::size_t limit = DEFAULT_LIMIT) :
+        _current(std::move(initial)),
         _limit(limit)
     {
         GFC_ASSERT(limit > 0); // precondition; GFC_PRE is not checked in templates (gfc/contracts.hpp)
-        _states.push_back(std::move(initial));
     }
 
     /// @brief The current value.
     /// @return the value at the current position.
     [[nodiscard]] const T & current() const noexcept
     {
-        return _states.at(_position);
+        return _current;
     }
 
     /// @brief Records a new value. Discards the redo steps; ignores a value equal to the current one.
@@ -44,13 +85,14 @@ public:
         {
             return false;
         }
-        _states.erase(_states.begin() + static_cast<std::ptrdiff_t>(_position) + 1, _states.end());
-        _states.push_back(std::move(value));
-        if (_states.size() > _limit + 1)
+        _changes.erase(_changes.begin() + static_cast<std::ptrdiff_t>(_position), _changes.end());
+        _changes.push_back(Change::between(_current, value));
+        if (_changes.size() > _limit)
         {
-            _states.erase(_states.begin());
+            _changes.erase(_changes.begin());
         }
-        _position = _states.size() - 1;
+        _position = _changes.size();
+        _current = std::move(value);
         return true;
     }
 
@@ -65,7 +107,7 @@ public:
     /// @return true if a newer value exists.
     [[nodiscard]] bool canRedo() const noexcept
     {
-        return _position + 1 < _states.size();
+        return _position < _changes.size();
     }
 
     /// @brief Goes back one step.
@@ -75,6 +117,7 @@ public:
     {
         GFC_ASSERT(canUndo()); // precondition; GFC_PRE is not checked in templates (gfc/contracts.hpp)
         --_position;
+        _changes.at(_position).revert(_current);
         return current();
     }
 
@@ -84,6 +127,7 @@ public:
     const T & redo()
     {
         GFC_ASSERT(canRedo()); // precondition; GFC_PRE is not checked in templates (gfc/contracts.hpp)
+        _changes.at(_position).apply(_current);
         ++_position;
         return current();
     }
@@ -96,9 +140,10 @@ public:
     }
 
 private:
-    std::vector<T> _states;  ///< All values, oldest first.
-    std::size_t _position{}; ///< Index of the current value.
-    std::size_t _limit;      ///< Largest number of undo steps.
+    T _current;                   ///< The current value.
+    std::vector<Change> _changes; ///< All steps, oldest first: those before `_position` can be undone, the others redone.
+    std::size_t _position{};      ///< Number of steps that lead to the current value.
+    std::size_t _limit;           ///< Largest number of undo steps.
 };
 
 } // namespace gfc::editor

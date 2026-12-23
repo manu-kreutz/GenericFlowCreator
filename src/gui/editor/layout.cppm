@@ -401,6 +401,51 @@ namespace detail {
 
 } // namespace detail
 
+/// The member of a flow's layout member that holds the node positions.
+inline constexpr std::string_view POSITIONS_KEY = "nodes";
+
+/// @brief Finds the stored node positions of a flow's layout member.
+/// @param[in] layout  the layout member.
+/// @return one member per node, or std::nullopt if there is no object of positions.
+[[nodiscard]] core::OptionalRef<data::Object> storedPositions(const data::Value & layout)
+{
+    return layout.find(POSITIONS_KEY).and_then(&data::Value::asObject);
+}
+
+/// @brief Finds the stored node positions of a flow's layout member, to change them.
+/// @param[in] layout  the layout member.
+/// @return one member per node, or std::nullopt if there is no object of positions.
+[[nodiscard]] std::optional<data::Object &> storedPositions(data::Value & layout)
+{
+    if (!std::holds_alternative<data::Object>(layout.content))
+    {
+        return std::nullopt;
+    }
+    auto & members = std::get<data::Object>(layout.content);
+    const auto nodes = std::ranges::find(members, POSITIONS_KEY, &data::Member::key);
+    if (nodes == members.end() || !std::holds_alternative<data::Object>(nodes->value.content))
+    {
+        return std::nullopt;
+    }
+    return std::get<data::Object>(nodes->value.content);
+}
+
+/// @brief Copies a flow's layout member without the node positions.
+/// @param[in] layout  the layout member.
+/// @return the copy; an object of positions is empty in it.
+[[nodiscard]] data::Value withoutPositions(const data::Value & layout)
+{
+    if (!storedPositions(layout).has_value())
+    {
+        return layout;
+    }
+    const auto without = [](const data::Member & member)
+    {
+        return member.key == POSITIONS_KEY ? data::Member{ .key = member.key, .value = { data::Object{} } } : member;
+    };
+    return data::Value{ *layout.asObject() | std::views::transform(without) | std::ranges::to<data::Object>() };
+}
+
 /// @brief Reads node positions from a flow's layout member: `{"nodes": {"<id>": {"x": 1, "y": 2}}}`.
 /// Malformed entries, non-finite numbers and coordinates beyond MAX_COORDINATE are skipped.
 /// @param[in] layout  the layout member.
@@ -408,7 +453,7 @@ namespace detail {
 [[nodiscard]] Positions readPositions(const data::Value & layout) GFC_POST(result : detail::allFinite(result))
 {
     Positions positions;
-    const auto nodes = layout.find("nodes").and_then(&data::Value::asObject);
+    const auto nodes = storedPositions(layout);
     if (!nodes.has_value())
     {
         return positions;
@@ -440,10 +485,10 @@ namespace detail {
     data::Object members = layout.asObject().value_or(data::Object{});
     const auto is_nodes = [](const data::Member & member)
     {
-        return member.key == "nodes";
+        return member.key == POSITIONS_KEY;
     };
     std::erase_if(members, is_nodes);
-    members.push_back({ .key = "nodes", .value = { std::move(nodes) } });
+    members.push_back({ .key = std::string{ POSITIONS_KEY }, .value = { std::move(nodes) } });
     return data::Value{ std::move(members) };
 }
 

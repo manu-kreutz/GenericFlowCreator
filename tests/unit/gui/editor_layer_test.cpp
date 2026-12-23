@@ -1447,7 +1447,7 @@ TEST_F(ExampleLayer, OpensADoubleClickedCableLabelInTheInspector)
     bench().run(gfc::editor::command_id::RESET_ZOOM); // labels are drawn from DETAIL_ZOOM on
     settle(layer, context);
     const gfc::editor::Scene scene = layer.session().document().scene();
-    const auto label = scene.labelRect(*flow().findLink(foodFeed()));
+    const auto label = scene.labelRect(*scene.findLink(foodFeed()));
     ASSERT_TRUE(label.has_value());
     // A corner of the label, off the curve through its middle.
     const gfc::ui::Vec2 corner = inView(layer, label->min + gfc::ui::Vec2{ .x = 3.0F, .y = 3.0F });

@@ -185,25 +185,29 @@ struct NodeView
     return evaluatedStatus(result->complete(), result->checks);
 }
 
-/// @brief Tells whether a link starts or ends at a pin.
+/// The pins at which a link starts or ends.
+using LinkedPins = std::set<model::PinRef>;
+
+/// @brief Collects the linked pins of a flow.
 /// @param[in] flow  the flow.
-/// @param[in] ref   the pin.
-/// @return true if the pin is linked.
-[[nodiscard]] bool isLinked(const model::Flow & flow, const model::PinRef & ref)
+/// @return both pins of every link.
+[[nodiscard]] LinkedPins linkedPins(const model::Flow & flow)
 {
-    const auto touches_pin = [&ref](const model::Link & link)
+    LinkedPins linked;
+    for (const model::Link & link : flow.links)
     {
-        return link.from == ref || link.to == ref;
-    };
-    return std::ranges::any_of(flow.links, touches_pin);
+        linked.insert(link.from);
+        linked.insert(link.to);
+    }
+    return linked;
 }
 
 /// @brief Adds the pins of a node type, inputs first; a pin group adds one pin per member.
-/// @param[in]     flow  the flow, to tell linked pins.
-/// @param[in]     node  the node.
-/// @param[in]     type  its node type.
-/// @param[in,out] view  receives the pins (positions are set when the view is placed).
-void addPins(const model::Flow & flow, const model::Node & node, const model::NodeType & type, NodeView & view)
+/// @param[in]     linked  the linked pins of the flow.
+/// @param[in]     node    the node.
+/// @param[in]     type    its node type.
+/// @param[in,out] view    receives the pins (positions are set when the view is placed).
+void addPins(const LinkedPins & linked, const model::Node & node, const model::NodeType & type, NodeView & view)
 {
     for (const model::Direction direction : { model::Direction::INPUT, model::Direction::OUTPUT })
     {
@@ -216,7 +220,7 @@ void addPins(const model::Flow & flow, const model::Node & node, const model::No
             for (const std::size_t index : std::views::iota(std::size_t{ 0 }, pin.count))
             {
                 model::PinRef ref{ .node = node.id, .pin = pin.name, .index = index };
-                const bool linked = isLinked(flow, ref);
+                const bool is_linked = linked.contains(ref);
                 // Members of a group are numbered from 1 for people.
                 const std::size_t number = index + 1;
                 std::string label = model::pinKind(pin.count) == model::PinKind::GROUP ? std::format("{} {}", pin.name, number) : pin.name;
@@ -226,7 +230,7 @@ void addPins(const model::Flow & flow, const model::Node & node, const model::No
                     .label = std::move(label),
                     .type = pin.type,
                     .offset = {},
-                    .linked = linked,
+                    .linked = is_linked,
                     .label_width = {},
                 });
             }
@@ -236,10 +240,10 @@ void addPins(const model::Flow & flow, const model::Node & node, const model::No
 
 /// @brief Adds what the node type defines: the pins and one row per parameter.
 /// @param[in]     catalog  the loaded libraries.
-/// @param[in]     flow     the flow.
+/// @param[in]     linked   the linked pins of the flow.
 /// @param[in]     node     the node.
 /// @param[in,out] view     receives pins and rows, or an error badge if the type is unknown.
-void addTypeContent(const model::Catalog & catalog, const model::Flow & flow, const model::Node & node, NodeView & view)
+void addTypeContent(const model::Catalog & catalog, const LinkedPins & linked, const model::Node & node, NodeView & view)
 {
     const auto type = catalog.findNodeType(node.type);
     if (!type.has_value())
@@ -249,7 +253,7 @@ void addTypeContent(const model::Catalog & catalog, const model::Flow & flow, co
         return;
     }
     view.type_title = type->title;
-    addPins(flow, node, *type, view);
+    addPins(linked, node, *type, view);
     for (const model::Parameter & parameter : type->parameters)
     {
         const auto override_value = node.parameters.find(parameter.name);
@@ -360,14 +364,13 @@ void addResultContent(const model::Catalog & catalog, const engine::NodeResult &
     std::ranges::move(resultBadges(result.checks, result.diagnostics), std::back_inserter(view.badges));
 }
 
-/// A link as drawn: the label on its wire and its state, and for the inspector what its type computed.
+/// A link as drawn: the label on its wire, its state and its problems.
 struct LinkView
 {
     model::PinRef to;              ///< The link's input pin, which identifies it.
     std::string label;             ///< Text on the wire, e.g. "H07RN-F 5G4 · 50 m"; empty for none.
     NodeStatus status{};           ///< Overall state; OK for a link without a type.
     ui::Vec2 label_size;           ///< Size of the label's pill in canvas units: text plus padding; zero without a label.
-    std::vector<RowView> rows;     ///< Computed values of a typed link.
     std::vector<BadgeView> badges; ///< Failed checks and errors of a typed link.
 
     /// @brief Compares all members.
@@ -375,41 +378,26 @@ struct LinkView
     [[nodiscard]] bool operator==(const LinkView &) const = default;
 };
 
-/// @brief Finds the evaluation result of a typed link.
-/// @param[in] link        the link.
-/// @param[in] evaluation  the evaluation of the flow, or std::nullopt if it could not be evaluated.
-/// @return the result, or std::nullopt for a link without a type or without an evaluation.
-[[nodiscard]] core::OptionalRef<engine::LinkResult> linkResultOf(const model::Link & link, core::OptionalRef<engine::Evaluation> evaluation)
-{
-    return evaluation.and_then(
-        [&link](const engine::Evaluation & complete)
-        {
-            return complete.findLink(link.to);
-        });
-}
-
-/// @brief Derives the overall state of a link from the evaluation of its flow.
-/// @param[in] link        the link.
-/// @param[in] evaluation  the evaluation of the flow, or std::nullopt if it could not be evaluated.
+/// @brief Derives the overall state of a link from its evaluation result.
+/// @param[in] link    the link.
+/// @param[in] result  the result of a typed link, or std::nullopt if it was not evaluated.
 /// @return OK for a link without a type; for a typed link the state of its result (UNEVALUATED without one).
-[[nodiscard]] NodeStatus linkStatus(const model::Link & link, core::OptionalRef<engine::Evaluation> evaluation)
+[[nodiscard]] NodeStatus linkStatus(const model::Link & link, core::OptionalRef<engine::LinkResult> result)
 {
     if (!link.typed())
     {
         return NodeStatus::OK;
     }
-    const auto result = linkResultOf(link, evaluation);
     return result.has_value() ? evaluatedStatus(result->complete(), result->checks) : NodeStatus::UNEVALUATED;
 }
 
 /// @brief Builds the text on the wire of a link: its label or its type's title, then the caption its type
 /// computes, e.g. "H07RN-F 5G4 · 50 m".
-/// @param[in] catalog     the loaded libraries (the type's title).
-/// @param[in] link        the link.
-/// @param[in] evaluation  the evaluation of the flow (the caption), or std::nullopt.
+/// @param[in] catalog  the loaded libraries (the type's title).
+/// @param[in] link     the link.
+/// @param[in] result   the result of a typed link (the caption), or std::nullopt.
 /// @return the text; the label alone for a link without a type (often empty).
-[[nodiscard]] std::string
-    linkLabel(const model::Catalog & catalog, const model::Link & link, core::OptionalRef<engine::Evaluation> evaluation)
+[[nodiscard]] std::string linkLabel(const model::Catalog & catalog, const model::Link & link, core::OptionalRef<engine::LinkResult> result)
 {
     if (!link.typed())
     {
@@ -418,7 +406,6 @@ struct LinkView
     const auto type = catalog.findLinkType(link.type);
     const std::string & title = type.has_value() ? type->title : link.type;
     const std::string & name = link.label.empty() ? title : link.label;
-    const auto result = linkResultOf(link, evaluation);
     if (!result.has_value() || result->caption.empty())
     {
         return name;
@@ -427,25 +414,36 @@ struct LinkView
 }
 
 /// @brief Builds the view of a link, without measuring its label.
-/// @param[in] catalog     the loaded libraries.
-/// @param[in] link        the link.
-/// @param[in] evaluation  the evaluation of the flow, or std::nullopt.
+/// @param[in] catalog  the loaded libraries.
+/// @param[in] link     the link.
+/// @param[in] result   the result of a typed link, or std::nullopt if it was not evaluated.
 /// @return the view; its label width is 0.
-[[nodiscard]] LinkView linkView(const model::Catalog & catalog, const model::Link & link, core::OptionalRef<engine::Evaluation> evaluation)
+[[nodiscard]] LinkView linkView(const model::Catalog & catalog, const model::Link & link, core::OptionalRef<engine::LinkResult> result)
 {
     LinkView view;
     view.to = link.to;
-    view.label = linkLabel(catalog, link, evaluation);
-    view.status = linkStatus(link, evaluation);
-    if (const auto result = linkResultOf(link, evaluation); result.has_value())
+    view.label = linkLabel(catalog, link, result);
+    view.status = linkStatus(link, result);
+    if (result.has_value())
     {
-        for (const engine::NamedValue & value : result->values)
-        {
-            addValueRows(catalog, value, view.rows);
-        }
         view.badges = resultBadges(result->checks, result->diagnostics);
     }
     return view;
+}
+
+/// @brief Lists the computed values of a typed link. They are not part of its view, because only the inspector
+/// shows them, for one link at a time.
+/// @param[in] catalog  the loaded libraries (units and index set labels).
+/// @param[in] result   the result of the link.
+/// @return the rows, in definition order.
+[[nodiscard]] std::vector<RowView> linkRows(const model::Catalog & catalog, const engine::LinkResult & result)
+{
+    std::vector<RowView> rows;
+    for (const engine::NamedValue & value : result.values)
+    {
+        addValueRows(catalog, value, rows);
+    }
+    return rows;
 }
 
 /// Builds the node views of one flow.
@@ -472,12 +470,12 @@ public:
 
     /// @brief Builds the view of one node.
     /// @param[in] catalog  the loaded libraries.
-    /// @param[in] flow     the flow.
+    /// @param[in] linked   the linked pins of the flow.
     /// @param[in] node     a node of the flow.
     /// @param[in] result   its evaluation result, or std::nullopt if the flow was not evaluated.
     /// @return the node view with its size and pin positions.
     [[nodiscard]] NodeView build(const model::Catalog & catalog,
-                                 const model::Flow & flow,
+                                 const LinkedPins & linked,
                                  const model::Node & node,
                                  core::OptionalRef<engine::NodeResult> result) const
     {
@@ -496,7 +494,7 @@ public:
             .label_column = {},
             .sublabel_column = {},
         };
-        addTypeContent(catalog, flow, node, view);
+        addTypeContent(catalog, linked, node, view);
         if (result.has_value())
         {
             addResultContent(catalog, *result, view);
@@ -508,14 +506,27 @@ public:
     /// @brief Builds the views of all links of a flow: label, width of the label and state.
     /// @param[in] catalog     the loaded libraries.
     /// @param[in] flow        the flow.
-    /// @param[in] evaluation  the evaluation of the flow, or std::nullopt if it could not be evaluated.
+    /// @param[in] evaluation  the evaluation of this flow, or std::nullopt if it could not be evaluated.
     /// @return one view per link, in the order of the flow's links.
     [[nodiscard]] std::vector<LinkView>
         buildLinks(const model::Catalog & catalog, const model::Flow & flow, core::OptionalRef<engine::Evaluation> evaluation) const
     {
-        const auto view_of = [&](const model::Link & link)
+        std::size_t typed_links = 0; // the evaluation has one result per typed link, in the same order
+        const auto next_result = [&](const model::Link & link) -> core::OptionalRef<engine::LinkResult>
         {
-            LinkView view = linkView(catalog, link, evaluation);
+            if (!link.typed() || !evaluation.has_value())
+            {
+                return std::nullopt;
+            }
+            const std::size_t position = typed_links;
+            ++typed_links;
+            return evaluation->links.at(position);
+        };
+        std::vector<LinkView> views;
+        views.reserve(flow.links.size());
+        for (const model::Link & link : flow.links)
+        {
+            LinkView view = linkView(catalog, link, next_result(link));
             if (!view.label.empty())
             {
                 // The pill holds the text with padding on every side: text + 2·padding by text size + 2·margin.
@@ -525,29 +536,29 @@ public:
                     .y = _style.text_size + (2.0F * _style.link_label_margin),
                 };
             }
-            return view;
-        };
-        return flow.links | std::views::transform(view_of) | std::ranges::to<std::vector>();
+            views.push_back(std::move(view));
+        }
+        return views;
     }
 
     /// @brief Builds the views of all nodes of a flow.
     /// @param[in] catalog     the loaded libraries.
     /// @param[in] flow        the flow.
-    /// @param[in] evaluation  the evaluation of the flow, or std::nullopt if it could not be evaluated.
+    /// @param[in] evaluation  the evaluation of this flow, or std::nullopt if it could not be evaluated.
     /// @return one view per node, in the order of the flow's nodes.
     [[nodiscard]] std::vector<NodeView>
         buildAll(const model::Catalog & catalog, const model::Flow & flow, core::OptionalRef<engine::Evaluation> evaluation) const
     {
+        const LinkedPins linked = linkedPins(flow);
         std::vector<NodeView> views;
         views.reserve(flow.nodes.size());
-        for (const model::Node & node : flow.nodes)
+        for (const auto [index, node] : core::indexed(flow.nodes))
         {
-            const auto result_of_node = [&node](const engine::Evaluation & complete)
+            const auto result_of_node = [index](const engine::Evaluation & complete) -> const engine::NodeResult &
             {
-                return complete.find(node.id);
+                return complete.nodes.at(index); // one result per node, in the same order
             };
-            const auto result = evaluation.and_then(result_of_node);
-            views.push_back(build(catalog, flow, node, result));
+            views.push_back(build(catalog, linked, node, evaluation.transform(result_of_node)));
         }
         return views;
     }

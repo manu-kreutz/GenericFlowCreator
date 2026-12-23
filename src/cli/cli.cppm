@@ -173,23 +173,6 @@ struct EvaluationSummary
     std::size_t warnings{}; ///< Failed checks of severity warning.
 };
 
-/// @brief Finds the nodes whose outputs are not linked (e.g. the supply): the roots of the result tree.
-/// @param[in] flow  the flow.
-/// @return the indices of the root nodes, in flow order.
-[[nodiscard]] std::vector<std::size_t> rootNodes(const model::Flow & flow)
-{
-    const auto is_root = [&](std::size_t index)
-    {
-        const std::string & id = flow.nodes.at(index).id;
-        const auto leaves_node = [&id](const model::Link & link)
-        {
-            return link.from.node == id;
-        };
-        return std::ranges::none_of(flow.links, leaves_node);
-    };
-    return std::views::iota(std::size_t{ 0 }, flow.nodes.size()) | std::views::filter(is_root) | std::ranges::to<std::vector>();
-}
-
 /// A node of the result tree that is still to be printed.
 struct PendingNode
 {
@@ -198,25 +181,89 @@ struct PendingNode
     std::optional<std::size_t> link; ///< Index of the link over which it feeds its parent (none for a root).
 };
 
-/// @brief Finds the nodes that feed a node, i.e. whose outputs are linked to its inputs.
-/// @param[in] flow  the flow.
-/// @param[in] fed   the fed node in the result tree.
-/// @return the feeding nodes one level deeper, with the links they feed over, in link order.
-[[nodiscard]] std::vector<PendingNode> feedingNodes(const model::Flow & flow, const PendingNode & fed)
+/// The shape of the result tree of a flow: which nodes are its roots and which nodes feed which. Built once,
+/// so printing a node does not search all nodes and links.
+class ResultTree
 {
-    const auto pending = [&](std::size_t link)
+public:
+    /// @brief Finds the roots and the feeding nodes.
+    /// @param[in] flow  a flow whose links refer to its nodes.
+    explicit ResultTree(const model::Flow & flow) :
+        _feeds(flow.nodes.size()),
+        _is_root(flow.nodes.size(), true)
     {
-        const auto source = std::ranges::find(flow.nodes, flow.links.at(link).from.node, &model::Node::id);
-        const auto node = static_cast<std::size_t>(std::distance(flow.nodes.begin(), source));
-        return PendingNode{ .node = node, .depth = fed.depth + 1, .link = link };
-    };
-    const std::string & id = flow.nodes.at(fed.node).id;
-    const auto enters_node = [&](std::size_t link)
+        const core::PositionIndex<std::string_view> nodes{ flow.nodes, &model::Node::id };
+        for (const auto [index, link] : core::indexed(flow.links))
+        {
+            const std::size_t source = nodes.find(link.from.node).value();
+            const std::size_t target = nodes.find(link.to.node).value();
+            _feeds.at(target).push_back({ .link = index, .source = source });
+            _is_root.at(source) = false;
+        }
+    }
+
+    /// @brief The nodes whose outputs are not linked (e.g. the supply).
+    /// @return the root nodes, in flow order.
+    [[nodiscard]] std::vector<PendingNode> roots() const
     {
-        return flow.links.at(link).to.node == id;
+        const auto is_root = [this](std::size_t node)
+        {
+            return _is_root.at(node);
+        };
+        const auto pending = [](std::size_t node)
+        {
+            return PendingNode{ .node = node, .depth = 0, .link = std::nullopt };
+        };
+        return std::views::iota(std::size_t{ 0 }, _is_root.size()) | std::views::filter(is_root) | std::views::transform(pending)
+               | std::ranges::to<std::vector>();
+    }
+
+    /// @brief The nodes that feed a node, i.e. whose outputs are linked to its inputs.
+    /// @param[in] fed  the fed node in the result tree.
+    /// @return the feeding nodes one level deeper, with the links they feed over, in link order.
+    [[nodiscard]] std::vector<PendingNode> feedingNodes(const PendingNode & fed) const
+    {
+        const auto pending = [&fed](const Feed & feed)
+        {
+            return PendingNode{ .node = feed.source, .depth = fed.depth + 1, .link = feed.link };
+        };
+        return _feeds.at(fed.node) | std::views::transform(pending) | std::ranges::to<std::vector>();
+    }
+
+private:
+    /// A link into a node.
+    struct Feed
+    {
+        std::size_t link{};   ///< Index of the link in the flow.
+        std::size_t source{}; ///< Index of the node the link comes from.
     };
-    return std::views::iota(std::size_t{ 0 }, flow.links.size()) | std::views::filter(enters_node) | std::views::transform(pending)
-           | std::ranges::to<std::vector>();
+
+    std::vector<std::vector<Feed>> _feeds; ///< Per node: the links into it, in flow order.
+    std::vector<bool> _is_root;            ///< Per node: whether no link leaves it.
+};
+
+/// Number of tree levels that are indented. Deeper nodes show their level as a number instead: in a long chain
+/// the indentation would otherwise take far more space than the results.
+constexpr std::size_t INDENTED_LEVELS = 32;
+
+/// @brief The indentation of a node in the result tree.
+/// @param[in] depth  the depth of the node (0 for a root).
+/// @return the spaces before its lines.
+[[nodiscard]] std::string indentation(std::size_t depth)
+{
+    constexpr std::size_t INDENT_WIDTH = 4;
+    const std::size_t width = std::min(depth, INDENTED_LEVELS) * INDENT_WIDTH;
+    return std::format("{:{}}", "", width);
+}
+
+/// @brief The name of a node in the result tree: its label or, without one, its id.
+/// @param[in] node   the node.
+/// @param[in] depth  its depth, which is written in front if the indentation does not show it.
+/// @return the name.
+[[nodiscard]] std::string nodeName(const model::Node & node, std::size_t depth)
+{
+    const std::string & label = node.label.empty() ? node.id : node.label;
+    return depth <= INDENTED_LEVELS ? label : std::format("[level {}] {}", depth, label);
 }
 
 /// @brief Prints the values, failed checks and errors of one node or link.
@@ -272,7 +319,7 @@ EvaluationSummary printLink(std::ostream & out, std::string_view indent, const m
 
 /// @brief Prints the result tree of a flow: every node with its values and failed checks, followed by the
 /// nodes that feed it (indented), each after the link with a type it feeds over. Nodes reachable on several
-/// paths are printed once.
+/// paths are printed once; nodes deeper than INDENTED_LEVELS show their level as a number.
 /// @param[in,out] out         where to print.
 /// @param[in] catalog     the loaded libraries.
 /// @param[in] flow        the flow.
@@ -281,46 +328,42 @@ EvaluationSummary printLink(std::ostream & out, std::string_view indent, const m
 EvaluationSummary
     printEvaluation(std::ostream & out, const model::Catalog & catalog, const model::Flow & flow, const engine::Evaluation & evaluation)
 {
-    constexpr std::size_t INDENT_WIDTH = 4;
-    static constexpr std::size_t ROOT_DEPTH = 0;
     EvaluationSummary summary;
-    // Explicit stack instead of recursion; reversed so the first root is printed first.
-    const auto at_root_depth = [](std::size_t index)
+    const auto add = [&summary](const EvaluationSummary & part)
     {
-        return PendingNode{ .node = index, .depth = ROOT_DEPTH, .link = std::nullopt };
+        summary.errors += part.errors;
+        summary.warnings += part.warnings;
     };
-    auto stack = rootNodes(flow) | std::views::reverse | std::views::transform(at_root_depth) | std::ranges::to<std::vector>();
+    const ResultTree tree{ flow };
+    const core::PositionIndex<model::PinRef> link_results{ evaluation.links, &engine::LinkResult::to };
+    // Explicit stack instead of recursion; reversed so the first root is printed first.
+    auto stack = tree.roots() | std::views::reverse | std::ranges::to<std::vector>();
     std::vector<bool> printed(flow.nodes.size(), false);
     while (!stack.empty())
     {
-        const auto [index, depth, link] = stack.back();
+        const PendingNode pending = stack.back();
         stack.pop_back();
-        const model::Node & node = flow.nodes.at(index);
-        const std::size_t indent_width = depth * INDENT_WIDTH;
-        const std::string indent(indent_width, ' ');
-        const auto link_result = link.and_then(
-            [&](std::size_t at)
+        const model::Node & node = flow.nodes.at(pending.node);
+        const std::string indent = indentation(pending.depth);
+        const auto result_position = pending.link.and_then(
+            [&](std::size_t link)
             {
-                return evaluation.findLink(flow.links.at(at).to);
+                return link_results.find(flow.links.at(link).to);
             });
-        if (link_result.has_value())
+        if (result_position.has_value())
         {
-            const EvaluationSummary link_summary = printLink(out, indent, catalog, *link_result);
-            summary.errors += link_summary.errors;
-            summary.warnings += link_summary.warnings;
+            add(printLink(out, indent, catalog, evaluation.links.at(*result_position)));
         }
-        const std::string_view label = node.label.empty() ? std::string_view{ node.id } : std::string_view{ node.label };
-        if (printed.at(index))
+        const std::string name = nodeName(node, pending.depth);
+        if (printed.at(pending.node))
         {
-            std::println(out, "{}{} ({}, see above)", indent, label, node.id);
+            std::println(out, "{}{} ({}, see above)", indent, name, node.id);
             continue;
         }
-        printed.at(index) = true;
-        std::println(out, "{}{} ({}: {})", indent, label, node.id, node.type);
-        const EvaluationSummary node_summary = printResult(out, indent, catalog, evaluation.nodes.at(index));
-        summary.errors += node_summary.errors;
-        summary.warnings += node_summary.warnings;
-        stack.append_range(feedingNodes(flow, { .node = index, .depth = depth, .link = link }) | std::views::reverse);
+        printed.at(pending.node) = true;
+        std::println(out, "{}{} ({}: {})", indent, name, node.id, node.type);
+        add(printResult(out, indent, catalog, evaluation.nodes.at(pending.node)));
+        stack.append_range(tree.feedingNodes(pending) | std::views::reverse);
     }
     return summary;
 }

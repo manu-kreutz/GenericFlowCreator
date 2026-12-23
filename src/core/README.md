@@ -9,7 +9,7 @@ information.
 | Partition | Purpose |
 |-----------|---------|
 | `:diagnostics` | `Severity`, `Location` (file, JSON pointer, column), `Diagnostic`, `format` |
-| `:lookup` | `OptionalRef<T>`, `findFirst`, `findFirstIf`, `alternative`, `indexed` |
+| `:lookup` | `OptionalRef<T>`, `findFirst`, `findFirstIf`, `alternative`, `indexed`; `PositionIndex` for many lookups in one list |
 | `:text` | `parseNumber`, `parseWholeNumber`, `prefixLength`, `suffixLength` |
 | `:strong_type` | `StrongType<T, Tag>` for type-safe ids |
 | `:logger` | `gfc::log::info/warn/error` with call-site capture (spdlog); see below for where the log is written |

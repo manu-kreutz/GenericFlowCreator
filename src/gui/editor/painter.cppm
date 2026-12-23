@@ -176,12 +176,13 @@ public:
         list().pushClip(view_rect);
         list().fillRect(view_rect, { .color = _palette.background });
         paintGrid(state.canvas, view_size);
-        paintLinks(scene, state, overlay);
+        const ui::Rect visible = state.canvas.visible(view_size);
+        paintLinks(scene, state, overlay, visible);
         if (state.canvas.zoom() >= DETAIL_ZOOM)
         {
-            paintLinkLabels(scene, state, overlay.rewired_link);
+            paintLinkLabels(scene, state, overlay.rewired_link, visible);
         }
-        paintNodes(scene, state, overlay, state.canvas.visible(view_size));
+        paintNodes(scene, state, overlay, visible);
         if (!overlay.rewired_link.has_value())
         {
             paintLinkHandles(scene, state);
@@ -300,24 +301,27 @@ private:
         }
     }
 
-    /// @brief Paints the links; the selected link, links of selected nodes and the hovered link are
+    /// @brief Paints the visible links; the selected link, links of selected nodes and the hovered link are
     /// highlighted, and a typed link whose checks fail takes the colour of its state.
     /// @param[in] scene    the drawn flow.
     /// @param[in] state    canvas and selection.
     /// @param[in] overlay  the link under the pointer and the link being re-wired (not drawn).
-    void paintLinks(const Scene & scene, const EditorState & state, const Overlay & overlay)
+    /// @param[in] visible  the visible canvas area.
+    void paintLinks(const Scene & scene, const EditorState & state, const Overlay & overlay, const ui::Rect & visible)
     {
-        for (const auto & [index, link] : std::views::enumerate(scene.links))
+        // Half a line sticks out of its curve; the width of the thickest line keeps it painted at the view's edge.
+        const ui::Rect area = visible.expanded(_style.link_thickness * HIGHLIGHT_GROWTH);
+        for (const auto [index, link] : core::indexed(scene.links))
         {
-            const auto curve = scene.curve(link);
-            if (!curve.has_value() || overlay.rewired_link == link.to)
+            const auto curve = scene.curve(index);
+            if (!curve.has_value() || !curveBounds(*curve).overlaps(area) || overlay.rewired_link == link.to)
             {
                 continue;
             }
-            const bool highlighted = overlay.hovered_link == static_cast<std::size_t>(index) || state.selection.contains(link.from.node)
-                                     || state.selection.contains(link.to.node);
+            const bool highlighted =
+                overlay.hovered_link == index || state.selection.contains(link.from.node) || state.selection.contains(link.to.node);
             const LinkLook look = linkLook(state.selected_link == link.to, highlighted);
-            list().bezier(state.canvas.toView(*curve), linkStroke(look, linkColor(scene.linkView(link.to)), state.canvas.zoom()));
+            list().bezier(state.canvas.toView(*curve), linkStroke(look, linkColor(scene.linkView(index)), state.canvas.zoom()));
         }
     }
 
@@ -355,17 +359,21 @@ private:
     /// @param[in] scene    the drawn flow.
     /// @param[in] state    canvas and selection.
     /// @param[in] rewired  the link being re-wired, whose label is not drawn.
-    void paintLinkLabels(const Scene & scene, const EditorState & state, const std::optional<model::PinRef> & rewired)
+    /// @param[in] visible  the visible canvas area.
+    void paintLinkLabels(const Scene & scene,
+                         const EditorState & state,
+                         const std::optional<model::PinRef> & rewired,
+                         const ui::Rect & visible)
     {
         const float zoom = state.canvas.zoom();
-        for (const model::Link & link : scene.links)
+        for (const auto [index, link] : core::indexed(scene.links))
         {
-            const auto rect = scene.labelRect(link);
-            if (!rect.has_value() || rewired == link.to)
+            const auto rect = scene.labelRect(index);
+            if (!rect.has_value() || !rect->overlaps(visible) || rewired == link.to)
             {
                 continue;
             }
-            const auto view = scene.linkView(link.to);
+            const auto view = scene.linkView(index);
             const ui::Rect pill = state.canvas.toView(*rect);
             const float rounding = pill.size().y * 0.5F; // fully round ends
             const ui::Color border = state.selected_link == link.to ? _palette.accent : linkColor(view);
@@ -404,8 +412,11 @@ private:
     /// @return the centre of its output pin, or std::nullopt if the link or the pin does not exist.
     [[nodiscard]] static std::optional<ui::Vec2> selectedSource(const Scene & scene, const model::PinRef & to)
     {
-        const auto link = std::ranges::find(scene.links, to, &model::Link::to);
-        return link == scene.links.end() ? std::nullopt : scene.pinCenter(link->from);
+        const auto source_of = [&scene](std::size_t link)
+        {
+            return scene.pinCenter(scene.links.at(link).from);
+        };
+        return scene.findLink(to).and_then(source_of);
     }
 
     /// @brief Paints a link being dragged: in the link colour while open, in the success colour over a pin it

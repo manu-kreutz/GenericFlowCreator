@@ -150,11 +150,20 @@ protected:
     };
     Interaction interaction;
 
+    gfc::editor::AllLinkEnds link_ends;
+
     /// @brief The scene over the fixture's views, positions and links.
-    /// @return the scene.
-    [[nodiscard]] Scene scene() const
+    /// @return the scene; valid until the next call.
+    [[nodiscard]] Scene scene()
     {
-        return { .views = views, .positions = std::ranges::ref_view{ state.positions }, .links = links, .link_views = link_views };
+        link_ends = gfc::editor::linkEnds(views, links);
+        return {
+            .views = views,
+            .corners = gfc::editor::cornersOf(views, state.positions),
+            .links = links,
+            .link_ends = link_ends,
+            .link_views = link_views,
+        };
     }
 
     /// @brief Runs one frame of interaction.
@@ -272,6 +281,79 @@ void moveNode(Document & document, const std::string & id, Vec2 delta)
     Vec2 & position = document.state().positions.at(id);
     position = position + delta;
     ASSERT_TRUE(document.commitPositions());
+}
+
+// --- Flow changes ---------------------------------------------------------------------------------
+
+TEST(ListChange, TurnsEitherVersionIntoTheOther)
+{
+    using Numbers = std::vector<int>;
+    const Numbers original{ 1, 2, 3, 4, 5 };
+    // Nothing, one and scattered elements added, removed and replaced, everything else, and nothing in common.
+    const std::vector<Numbers> versions{
+        original, { 1, 2, 9, 3, 4, 5 }, { 9, 1, 2, 3, 9, 4, 5, 9 }, { 2, 4 }, { 1, 8, 3, 8, 5 }, { 5, 4, 3, 2, 1 },
+        {},       { 2, 3, 9, 9, 9, 5 }, { 7, 7, 7, 7, 7, 7, 7 },
+    };
+    for (const Numbers & version : versions)
+    {
+        const auto change = gfc::editor::ListChange<int>::between(original, version);
+        Numbers list = original;
+        change.apply(list);
+        EXPECT_EQ(list, version);
+        change.revert(list);
+        EXPECT_EQ(list, original);
+    }
+}
+
+TEST(LayoutChange, KeepsLayoutsOfEveryShape)
+{
+    const auto layout = [](std::string_view text)
+    {
+        return gfc::io::json::Json::parse(text, "layout").value();
+    };
+    const std::vector<gfc::data::Value> versions{
+        layout("null"),
+        layout("5"),
+        layout("{}"),
+        layout(R"({"nodes": 5})"),
+        layout(R"({"nodes": {}})"),
+        layout(R"({"nodes": {"a": {"x": 1, "y": 2}}})"),
+        layout(R"({"zoom": 2, "nodes": {"a": {"x": 1, "y": 3}, "b": {"x": 0, "y": 0}}, "note": "x"})"),
+        layout(R"({"nodes": {"b": {"x": 0, "y": 0}}, "zoom": 1})"),
+    };
+    for (const auto & [before, after] : std::views::cartesian_product(versions, versions))
+    {
+        const auto change = gfc::editor::LayoutChange::between(before, after);
+        gfc::data::Value value = before;
+        change.apply(value);
+        EXPECT_EQ(value, after);
+        change.revert(value);
+        EXPECT_EQ(value, before);
+    }
+}
+
+TEST(FlowChange, LeadsFromEveryVersionOfAFlowToTheNextAndBack)
+{
+    gfc::model::Flow flow = flowOf({ "a", "b", "c" }, { link("a", "b") });
+    std::vector<gfc::model::Flow> versions{ flow };
+    flow.nodes.push_back(node("d"));
+    flow.libraries.emplace_back("power");
+    versions.push_back(flow);
+    flow.links = { link("b", "c"), link("c", "d") };
+    versions.push_back(flow);
+    flow.layout = gfc::editor::writePositions({}, { { "a", { .x = 1.0F, .y = 2.0F } } });
+    versions.push_back(flow);
+    versions.emplace_back();
+
+    for (const auto & [before, after] : versions | std::views::pairwise)
+    {
+        const auto change = gfc::editor::FlowChange::between(before, after);
+        gfc::model::Flow changed = before;
+        change.apply(changed);
+        EXPECT_EQ(changed, after);
+        change.revert(changed);
+        EXPECT_EQ(changed, before);
+    }
 }
 
 // --- Canvas ---------------------------------------------------------------------------------------
@@ -476,6 +558,15 @@ TEST_F(TwoNodes, FindsNodeRectanglesPinsAndCurves)
     EXPECT_EQ(scene().pinCenter({ .node = "a", .pin = "out", .index = 0 }), (Vec2{ .x = 100.0F, .y = 25.0F }));
     EXPECT_EQ(scene().pinCenter({ .node = "a", .pin = "missing", .index = 0 }), std::nullopt);
     EXPECT_EQ(scene().curve(link("a", "missing")), std::nullopt);
+    EXPECT_EQ(scene().curve(0), scene().curve(links.front()));
+    EXPECT_CONTRACT_VIOLATION(static_cast<void>(scene().curve(1)));
+
+    gfc::model::Link wrong_pin = link("a", "b");
+    wrong_pin.to.pin = "nope";
+    links = { link("a", "missing"), link("missing", "b"), wrong_pin };
+    EXPECT_EQ(scene().curve(0), std::nullopt);
+    EXPECT_EQ(scene().curve(1), std::nullopt);
+    EXPECT_EQ(scene().curve(2), std::nullopt);
     EXPECT_CONTRACT_VIOLATION(static_cast<void>(scene().rect(2)));
 
     state.positions.erase("b");
@@ -874,7 +965,6 @@ TEST_F(TwoNodes, SelectingNodesOrClickingTheBackgroundDeselectsTheLink)
         .label = "cable",
         .status = gfc::editor::NodeStatus::OK,
         .label_size = { .x = 40.0F, .y = 18.0F },
-        .rows = {},
         .badges = {},
     };
 }
@@ -888,7 +978,7 @@ TEST_F(TwoNodes, AClickOnALinkLabelSelectsTheLink)
 
     link_views = { labelled(b_in) };
     link_views.front().label_size = { .x = 40.0F, .y = 40.0F };
-    EXPECT_EQ(scene().labelRect(links.front()), Rect::fromCorners({ .x = 130.0F, .y = 5.0F }, { .x = 170.0F, .y = 45.0F }));
+    EXPECT_EQ(scene().labelRect(0), Rect::fromCorners({ .x = 130.0F, .y = 5.0F }, { .x = 170.0F, .y = 45.0F }));
     EXPECT_EQ(frame(at(on_label)).hovered_link, 0U);
     frame(press(on_label));
     frame(at(on_label));
@@ -988,15 +1078,45 @@ TEST_F(TwoNodes, OnlyTheEndsOfTheSelectedLinkAreMoved)
     EXPECT_TRUE(starts_new_link({ .x = 200.0F, .y = 25.0F }));
 }
 
+TEST_F(TwoNodes, PaintsOnlyWhatIsInTheView)
+{
+    link_views = { labelled(links.front().to) };
+    // The numbers of painted curves and texts.
+    using Painted = std::pair<std::ptrdiff_t, std::ptrdiff_t>;
+    const auto paint = [this](Vec2 offset, Vec2 view_size) -> Painted
+    {
+        state.canvas = {};
+        state.canvas.pan(offset);
+        gfc::editor::Painter painter{ gfc::ui::DARK_PALETTE, {} };
+        const gfc::ui::DrawList list = std::move(painter).paint(scene(), state, {}, view_size);
+        const auto is_curve = [](const gfc::ui::DrawCommand & command)
+        {
+            return std::holds_alternative<gfc::ui::BezierCommand>(command);
+        };
+        const auto is_text = [](const gfc::ui::DrawCommand & command)
+        {
+            return std::holds_alternative<gfc::ui::TextCommand>(command);
+        };
+        return { std::ranges::count_if(list.commands(), is_curve), std::ranges::count_if(list.commands(), is_text) };
+    };
+
+    EXPECT_EQ(paint({}, { .x = 400.0F, .y = 100.0F }).first, 1);
+    // Both nodes lie outside the view, but their link runs through it, with its label.
+    EXPECT_EQ(paint({ .x = -125.0F, .y = 0.0F }, { .x = 50.0F, .y = 50.0F }), (Painted{ 1, 1 }));
+    EXPECT_EQ(paint({ .x = 0.0F, .y = 500.0F }, { .x = 400.0F, .y = 100.0F }), (Painted{ 0, 0 }));
+}
+
 TEST_F(TwoNodes, FindsTheViewOfALink)
 {
     const gfc::model::PinRef b_in{ .node = "b", .pin = "in", .index = 0 };
-    EXPECT_FALSE(scene().linkView(b_in).has_value());
+    EXPECT_EQ(scene().findLink(b_in), 0U);
+    EXPECT_EQ(scene().findLink({ .node = "a", .pin = "in", .index = 0 }), std::nullopt);
+    EXPECT_FALSE(scene().linkView(0).has_value());
 
     link_views = { labelled(b_in) };
 
-    ASSERT_TRUE(scene().linkView(b_in).has_value());
-    EXPECT_EQ(scene().linkView(b_in)->label, "cable");
+    ASSERT_TRUE(scene().linkView(0).has_value());
+    EXPECT_EQ(scene().linkView(0)->label, "cable");
 }
 
 TEST_F(TwoNodes, OrientsLinksFromTheOutputAndFindsPins)
@@ -1163,7 +1283,7 @@ TEST(NodeViews, ShowAnUnknownNodeTypeAsAnError)
     const gfc::editor::NodeViewBuilder builder{ document.workspace().catalog, fixedWidth, {} };
     gfc::model::Flow flow = flowOf({ "mystery" });
 
-    const NodeView mystery = builder.build(document.workspace().catalog, flow, flow.nodes.front(), std::nullopt);
+    const NodeView mystery = builder.build(document.workspace().catalog, {}, flow.nodes.front(), std::nullopt);
 
     EXPECT_EQ(mystery.status, NodeStatus::ERROR);
     EXPECT_TRUE(mystery.pins.empty());
@@ -1180,7 +1300,7 @@ TEST(NodeViews, ShowOnlyParametersBeforeEvaluation)
     ASSERT_TRUE(found.has_value());
     const gfc::model::Node & food = *found;
 
-    const NodeView unevaluated = builder.build(document.workspace().catalog, document.flow(), food, std::nullopt);
+    const NodeView unevaluated = builder.build(document.workspace().catalog, gfc::editor::linkedPins(document.flow()), food, std::nullopt);
     const NodeView evaluated = document.views().at(*document.scene().find("food"));
 
     EXPECT_EQ(unevaluated.status, NodeStatus::UNEVALUATED);
@@ -1274,15 +1394,10 @@ TEST(LinkViews, NameTheTypeAndShowNoCaptionUntilTheLinkIsEvaluated)
     EXPECT_EQ(unevaluated.status, gfc::editor::NodeStatus::UNEVALUATED);
     EXPECT_TRUE(unevaluated.badges.empty());
 
-    gfc::engine::Evaluation evaluation;
-    const gfc::editor::LinkView without_result = gfc::editor::linkView(no_libraries, cable, evaluation);
-    EXPECT_EQ(without_result.status, gfc::editor::NodeStatus::UNEVALUATED);
-
     gfc::engine::LinkResult result;
     result.to = cable.to;
     result.diagnostics.push_back(gfc::core::error({}, "unknown link type 'cable'"));
-    evaluation.links.push_back(result);
-    const gfc::editor::LinkView failed = gfc::editor::linkView(no_libraries, cable, evaluation);
+    const gfc::editor::LinkView failed = gfc::editor::linkView(no_libraries, cable, result);
     EXPECT_EQ(failed.label, "cable"); // an empty caption adds nothing
     EXPECT_EQ(failed.status, gfc::editor::NodeStatus::ERROR);
     ASSERT_EQ(failed.badges.size(), 1U);
@@ -1297,8 +1412,8 @@ TEST(Document, ShowsTheLabelCaptionAndStateOfEveryLink)
     EXPECT_EQ(food.label, "Food court feed · 75 m");
     EXPECT_EQ(food.status, gfc::editor::NodeStatus::WARNING);
     EXPECT_GT(food.label_size.x, 0.0F);
-    EXPECT_TRUE(document.linkResult(foodFeed()).has_value());
-    EXPECT_FALSE(food.rows.empty());
+    ASSERT_TRUE(document.linkResult(foodFeed()).has_value());
+    EXPECT_FALSE(gfc::editor::linkRows(document.workspace().catalog, *document.linkResult(foodFeed())).empty());
     ASSERT_EQ(food.badges.size(), 1U);
     EXPECT_EQ(food.badges.front().severity, gfc::core::Severity::WARNING);
 
@@ -1310,7 +1425,6 @@ TEST(Document, ShowsTheLabelCaptionAndStateOfEveryLink)
     const gfc::editor::LinkView plain = linkViewOf(document, fridge);
     EXPECT_EQ(plain.label, "");
     EXPECT_EQ(plain.status, gfc::editor::NodeStatus::OK);
-    EXPECT_TRUE(plain.rows.empty());
     EXPECT_FALSE(document.linkResult(fridge).has_value());
 }
 
@@ -1464,7 +1578,7 @@ TEST(Document, ReportsAFlowThatCannotBeEvaluatedAtAll)
 TEST(Document, KeepsAtMostTheDefaultNumberOfUndoSteps)
 {
     Document document = openWithViews({ example() });
-    constexpr std::size_t STEPS = gfc::editor::History<gfc::model::Flow>::DEFAULT_LIMIT + 1;
+    constexpr std::size_t STEPS = gfc::editor::FlowHistory::DEFAULT_LIMIT + 1;
     for (std::size_t step = 0; step < STEPS; ++step)
     {
         moveNode(document, "gen", { .x = 1.0F, .y = 0.0F });

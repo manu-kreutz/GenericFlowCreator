@@ -399,14 +399,15 @@ public:
         }
         const std::string & id = *selection.begin();
         const auto view = std::ranges::find(document.views(), id, &editor::NodeView::id);
-        const auto node = document.flow().findNode(id);
-        if (!node.has_value() || view == document.views().end())
+        const auto found = document.flow().findNode(id);
+        if (!found.has_value() || view == document.views().end())
         {
             return; // the views are rebuilt in the next frame
         }
+        const model::Node node = *found; // NOLINT(performance-unnecessary-copy-initialization): an edit made below changes the flow
         _fields.follow(id);
         header(*view);
-        parameters(bench, *node);
+        parameters(bench, node);
         values(view->rows);
         badges(view->badges, palette);
     }
@@ -427,27 +428,31 @@ private:
     void drawLink(Workbench & bench, const model::PinRef & to, const ui::Palette & palette)
     {
         const editor::Document & document = bench.session().document();
-        const auto link = document.flow().findLink(to);
+        const auto found = document.flow().findLink(to);
         const auto view = std::ranges::find(document.linkViews(), to, &editor::LinkView::to);
-        if (!link.has_value() || view == document.linkViews().end())
+        if (!found.has_value() || view == document.linkViews().end())
         {
             return; // the views are rebuilt in the next frame
         }
+        const model::Link link = *found; // NOLINT(performance-unnecessary-copy-initialization): an edit made below changes the flow
         _fields.follow(to);
-        const std::string name = model::linkName(document.workspace().catalog, document.flow(), *link);
-        const std::string & title = link->label.empty() ? name : link->label;
+        const std::string name = model::linkName(document.workspace().catalog, document.flow(), link);
+        const std::string & title = link.label.empty() ? name : link.label;
         ImGui::TextUnformatted(ui::imgui::beginOf(title), ui::imgui::endOf(title));
-        if (!link->label.empty())
+        if (!link.label.empty())
         {
             mutedText(name);
         }
-        linkType(bench, *link);
-        const auto type = document.workspace().catalog.findLinkType(link->type);
+        linkType(bench, link);
+        const auto type = document.workspace().catalog.findLinkType(link.type);
         if (type.has_value())
         {
-            parameters(bench, type->parameters, link->parameters);
+            parameters(bench, type->parameters, link.parameters);
         }
-        values(view->rows);
+        if (const auto result = document.linkResult(to); result.has_value())
+        {
+            values(editor::linkRows(document.workspace().catalog, *result));
+        }
         badges(view->badges, palette);
     }
 

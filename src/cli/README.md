@@ -2,7 +2,8 @@
 
 The command-line front-end (§6 of the requirements). `gfc-cli validate PATH...` loads libraries and
 flows and reports every error; `gfc-cli evaluate PATH...` additionally evaluates every flow and prints
-values, outputs and failed checks as a tree. The logic lives in the testable module `gfc.cli`
+values, outputs and failed checks as a tree. The first 32 levels of the tree are indented; deeper nodes show
+their level as a number (`[level 33] …`), so the output of a long chain stays small. The logic lives in the testable module `gfc.cli`
 (`gfc_cli_lib`); `main.cpp` is the composition root that injects the file formats.
 
 | Exit code | Meaning |

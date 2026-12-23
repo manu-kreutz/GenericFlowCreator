@@ -158,6 +158,9 @@ endif ()
 # --- Fuzz targets (TST-004) -----------------------------------------------------------------------
 add_subdirectory(fuzz)
 
+# --- Benchmark ------------------------------------------------------------------------------------
+add_subdirectory(benchmark)
+
 # --- Source checks (DOC-002, LNG-008) -------------------------------------------------------------
 # Every function in every language is documented: C++ with @brief, @param with direction, @tparam and
 # @return - in the sources and in the tests, which Doxygen does not read; Python with a docstring with

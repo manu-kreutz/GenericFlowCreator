@@ -300,9 +300,9 @@ private:
         /// @brief Prepares a frame.
         /// @param[in] input  the pointer state.
         /// @param[in] scene  the drawn flow; a view of the document, which outlives the step.
-        Step(const PointerInput & input, const Scene & scene) :
+        Step(const PointerInput & input, Scene scene) :
             _input(input),
-            _scene(scene)
+            _scene(std::move(scene))
         {}
 
         /// @brief Starts a gesture on a button press.
