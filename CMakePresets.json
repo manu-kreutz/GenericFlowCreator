@@ -98,7 +98,10 @@
         },
         {
             "name": "gcc-fuzz",
-            "configurePreset": "gcc-fuzz"
+            "configurePreset": "gcc-fuzz",
+            "targets": [
+                "fuzz_targets"
+            ]
         },
         {
             "name": "gcc-coverage-report",

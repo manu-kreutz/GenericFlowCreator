@@ -8,7 +8,8 @@
 #            - all other presets: the same harnesses with a replay driver; the saved corpus runs as
 #              a regular CTest test, so every input that once found a bug stays a test.
 # Inputs   : GFC_FUZZ, GFC_BUILD_CLI  options; GFC_TEST_FIXTURES (tests/CMakeLists.txt)
-# Provides : executables <name>_fuzz; CTest tests fuzz.<name>.corpus; <build>/fuzz_targets.txt
+# Provides : executables <name>_fuzz; with GFC_FUZZ the target fuzz_targets, which builds all of them;
+#            CTest tests fuzz.<name>.corpus; <build>/fuzz_targets.txt
 # Usage    : ctest --preset gcc-debug -R fuzz;  cmake --workflow --preset gcc-fuzz && tools/fuzz.sh
 # ==================================================================================================
 
@@ -122,8 +123,18 @@ foreach (target flow_file_fuzz edit_session_fuzz recovery_file_fuzz)
 endforeach ()
 
 # --- Target list for tools/fuzz.sh ----------------------------------------------------------------
-# One line "<executable>|<corpus folder>|<dictionary>,<dictionary>..." per target.
 if (GFC_FUZZ)
+    # The preset gcc-fuzz builds only this target: the unit tests would take most of the build time
+    # with the instrumentation of AFL++, and the other presets run them anyway.
+    get_property(
+        _gfc_directory_targets
+        DIRECTORY
+        PROPERTY BUILDSYSTEM_TARGETS
+    )
+    list(FILTER _gfc_directory_targets INCLUDE REGEX "_fuzz$")
+    add_custom_target(fuzz_targets DEPENDS ${_gfc_directory_targets})
+
+    # One line "<executable>|<corpus folder>|<dictionary>,<dictionary>..." per target.
     get_property(_gfc_fuzz_targets GLOBAL PROPERTY GFC_FUZZ_TARGETS)
     list(JOIN _gfc_fuzz_targets "\n" _gfc_fuzz_targets)
     file(
