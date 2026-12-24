@@ -31,7 +31,8 @@
             "inherits": "base",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
-                "GFC_BUILD_TESTS": "ON"
+                "GFC_BUILD_TESTS": "ON",
+                "GFC_STATIC_RUNTIME": "ON"
             }
         },
         {

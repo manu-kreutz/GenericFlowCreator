@@ -58,6 +58,12 @@ cmake --build --preset docs
 pre-commit run --all-files               # also runs automatically on commit / push
 ```
 
+## Dependencies
+
+A new or updated dependency also needs its entry in `THIRD_PARTY_LICENSES.md` (DEP-014); the pre-commit hook
+`licences` checks this. If its code ends up in a program, add it to that program's call of
+`gfc_install_licenses` as well, and look for code of other authors inside it.
+
 ## Releases and packages
 
 1. Bump `VERSION` in `CMakeLists.txt` in a PR (`chore(release): 0.2.0`) and merge it.

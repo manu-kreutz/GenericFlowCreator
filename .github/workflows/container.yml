@@ -13,6 +13,11 @@ on:
     paths:
       - docker/**
       - tools/package.sh
+      - tools/check_licenses.py
+      - THIRD_PARTY_LICENSES.md
+      - cmake/Dependencies.cmake
+      - cmake/Licenses.cmake
+      - src/cli/CMakeLists.txt
       - .github/workflows/container.yml
       - .github/workflows/package.yml
   workflow_dispatch:

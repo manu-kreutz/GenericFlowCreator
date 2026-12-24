@@ -1,6 +1,6 @@
 # GenericFlowCreator (GFC) – Requirements
 
-> **Status:** Draft v0.12 · **Scope:** Global requirements baseline for the entire project.
+> **Status:** Draft v0.13 · **Scope:** Global requirements baseline for the entire project.
 > All design decisions, implementations and tests shall trace back to the requirement IDs in this document.
 
 ## 0. Conventions
@@ -193,7 +193,7 @@ Testing is of **utmost importance** for this project.
 | DEV-006 | Configure, build, test and coverage SHALL be possible with single commands (`cmake --workflow --preset <name>`). |
 | DEV-008 | **Issues and pull requests SHALL follow templates**: issue forms for bug reports, documentation issues and feature requests (blank issues disabled) and a pull request template (summary, linked issue, type of change, testing, checklist incl. requirement IDs). |
 | DEV-009 | Pull requests are merged by **squash merge**; the PR title therefore becomes the commit message and SHALL follow DEV-005. CI SHALL check the PR title and label the PR automatically by its type (`feat` → `enhancement`, `fix` → `bug`, `!` → `breaking-change`, …). |
-| DEV-010 | **Releases SHALL be automated**: pushing a tag `vX.Y.Z` (which must equal the CMake project version) creates a GitHub release whose notes are generated automatically, grouped by PR label, and list every merged PR with its author (`@user`) as well as all first-time contributors. The release is created as a draft with install instructions and SHALL carry a self-contained, tested Linux archive of `gfc-cli` (own C++ runtime, RUNPATH `$ORIGIN/../lib`, built by `tools/package.sh`) and its SHA-256 checksum; the maintainer adds the highlights and publishes it (v0.8). |
+| DEV-010 | **Releases SHALL be automated**: pushing a tag `vX.Y.Z` (which must equal the CMake project version) creates a GitHub release whose notes are generated automatically, grouped by PR label, and list every merged PR with its author (`@user`) as well as all first-time contributors. The release is created as a draft with install instructions and SHALL carry a self-contained, tested Linux archive of `gfc-cli` (with the C++ runtime compiled in (D-25) and the licence texts (DEP-014), built by `tools/package.sh`) and its SHA-256 checksum; the maintainer adds the highlights and publishes it (v0.8). |
 | DEV-011 | GitHub Actions workflow files SHALL be checked with **actionlint** (pre-commit). |
 | DEV-012 | CI SHALL be split into the workflows **CI** (build, tests, coverage) and **Quality** (pre-commit, clang-tidy, sanitizers, fuzzing), each ending in one aggregate job (`ci-ok`, `quality-ok`) that is the required status check of `main`. Pull requests that change only documentation SHALL skip the build, sanitizer and fuzz jobs and still pass both checks (v0.8). |
 | DEV-013 | A **container image** of `gfc-cli` SHALL be published to GHCR (`ghcr.io/<owner>/gfc`): `latest` and `sha-<commit>` from `main`, `X.Y.Z` and `X.Y` from release tags. It SHALL contain the same archive as the release (DEV-010) and pass a smoke test before it is pushed; pull requests that change the image are built and smoke-tested without pushing (v0.8). |
@@ -239,7 +239,7 @@ Testing is of **utmost importance** for this project.
 General rules:
 
 - All dependencies SHALL be pinned to a version/tag and fetched via CPM.cmake.
-- Licenses of all dependencies SHALL be compatible with the project license and listed in the repository.
+- **DEP-014:** The licences of all dependencies SHALL be compatible with GFC's MIT License and listed in `THIRD_PARTY_LICENSES.md` with the version the build uses. Every release archive and container image SHALL contain the list and the original licence text of all third-party code in its programs. Both are checked automatically by `tools/check_licenses.py` (v0.13).
 - Third-party code SHALL NOT leak into public `core` interfaces unless it is part of the domain (mp-units quantities are allowed).
 
 ---
@@ -274,6 +274,7 @@ General rules:
 | D-22 | GUI settings | Theme, recent files, panel visibility and changed shortcuts are stored as `settings.json` (versioned, through `data::FormatSet`) in the user's configuration folder, next to ImGui's `layout.ini`. The file is read leniently: an entry that cannot be read is skipped with a warning, so one bad entry never resets the rest (GUI-006); it is written when the application ends. Only shortcuts that differ from the defaults are stored, so new defaults reach users who never changed them. |
 | D-23 | Contracts in instantiating units | GCC 16.2 also fails to link a translation unit that instantiates an imported template containing `contract_assert` but uses no contract itself (`__tu_has_violation` undefined). Such templates are instantiated behind a non-template function in a unit that uses contracts (e.g. `gui::Workbench::run(const ui::Command<Workbench> &)`), and tests call that function. Documented in `gfc/contracts.hpp`; to be removed when GCC is fixed. |
 | D-24 | Unsaved changes after a crash | Autosave writes recovery files in the configuration folder, never the user's own files, so a half-finished edit cannot replace a good plan (GUI-010). A recovery file holds the changed flows as flow documents plus the open paths, and restoring applies them on top of the reloaded files as one undo step. Each instance claims `recovery-N.json` with a lock on `recovery-N.lock` (`core::FileLock`); the operating system releases it even after a crash, so a file without a lock is one that was left behind. Whatever cannot be restored is set aside, not deleted. |
+| D-25 | C++ runtime in releases | The released `gfc-cli` has `libstdc++` and `libgcc` compiled in (`GFC_STATIC_RUNTIME`, preset `gcc-release`). GCC's Runtime Library Exception allows this under any licence, whereas shipping the two libraries as files, as before, would mean distributing them under the GPL, with its text and a reference to their source code. The archive also gets simpler: no `lib/` and no RUNPATH. The GUI is decided when it is packaged, because graphics drivers load a shared `libstdc++` into the same program. |
 
 ### Open points
 
