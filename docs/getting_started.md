@@ -51,6 +51,33 @@ To find the node editor in the applications menu, copy the archive's content to 
 sudo cp -r gfc-gui-v0.1.0-linux-x86_64/bin gfc-gui-v0.1.0-linux-x86_64/share /usr/local/
 ```
 
+The archive of `gfc-cli` can be copied the same way; both share the examples and schemas. The files are then here:
+
+| What | Where |
+|------|-------|
+| Programs | `/usr/local/bin/GenericFlowCreator`, `/usr/local/bin/gfc-cli` |
+| JSON schemas | `/usr/local/share/gfc/schemas/` |
+| Examples | `/usr/local/share/gfc/examples/` |
+| Licences and README | `/usr/local/share/doc/gfc/` |
+| Menu entry | `/usr/local/share/applications/GenericFlowCreator.desktop` |
+| Icon | `/usr/local/share/icons/hicolor/scalable/apps/GenericFlowCreator.svg` |
+
+The programs need neither the schemas nor the examples to run: the schemas are for editors such as VS Code (see
+below). Installed examples belong to the administrator, so save changes to them in a folder of your own with
+File > Save as.
+
+To uninstall, delete these files:
+
+```bash
+sudo rm -r /usr/local/bin/GenericFlowCreator /usr/local/bin/gfc-cli /usr/local/share/gfc /usr/local/share/doc/gfc \
+    /usr/local/share/applications/GenericFlowCreator.desktop \
+    /usr/local/share/icons/hicolor/scalable/apps/GenericFlowCreator.svg
+```
+
+If only one of the two programs was installed, `rm` reports the files of the other one as missing and deletes the
+rest. Settings, unsaved changes kept for recovery and logs are in your home folder and stay: delete
+`~/.config/GenericFlowCreator/` and `~/.local/state/GenericFlowCreator/` to remove them, too.
+
 If something is missing on the computer, the node editor says what. On Debian and Ubuntu, `sudo apt install
 libvulkan1 mesa-vulkan-drivers` installs Vulkan for Intel and AMD; NVIDIA cards use the driver of NVIDIA. The log
 is in `~/.local/state/GenericFlowCreator/log/`.
