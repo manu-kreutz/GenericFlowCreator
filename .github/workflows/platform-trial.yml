@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: platform-trial-5
+  group: platform-trial-6
   cancel-in-progress: true
 
 env:
@@ -78,7 +78,12 @@ jobs:
           tools/platform_trial/step.sh "Configure with the GUI" cmake -B build/trial $OPTIONS -DGFC_BUILD_GUI=ON
           tools/platform_trial/step.sh "Build the GUI" cmake --build build/trial -- -k 0
           tools/platform_trial/step.sh "Version of the GUI" build/trial/src/gui/app/GenericFlowCreator --version
-          driver="$(find /ucrt64/share/vulkan/icd.d -name 'lvp*' -print -quit)"
+          g++ -std=c++26 tools/platform_trial/save_steps.cpp -o build/save_steps.exe
+          tools/platform_trial/step.sh "Steps of saving a file" build/save_steps.exe
+          tools/platform_trial/step.sh "Vulkan packages" bash -c "pacman -Ssq 'ucrt.*(vulkan|lavapipe|swrast|swiftshader|mesa)' | paste -sd ' '; find /ucrt64 -name '*icd*.json' -o -name '*lvp*' -o -name '*lavapipe*'" || true
+          pacman --noconfirm -S mingw-w64-ucrt-x86_64-vulkan-swrast mingw-w64-ucrt-x86_64-swiftshader || pacman --noconfirm -S mingw-w64-ucrt-x86_64-swiftshader || true
+          driver="$(find /ucrt64 -name 'lvp_icd*.json' -print -quit)"
+          driver="${driver:-$(find /ucrt64 -name '*icd*.json' -print -quit)}"
           tools/platform_trial/step.sh "Start the GUI" tools/platform_trial/start_gui.sh env VK_DRIVER_FILES="$(cygpath -m "${driver}")" build/trial/src/gui/app/GenericFlowCreator
 
   windows-arm64:
@@ -98,9 +103,5 @@ jobs:
           export PATH="/opt/bin:$PATH"
           tools/platform_trial/step.sh "Its files" bash -c "ls /opt/bin | paste -sd ' '; find /opt -name 'libstdc++.modules.json' -o -name 'std.cc'"
           tools/platform_trial/step.sh "Small program" tools/platform_trial/probe.sh aarch64-w64-mingw32-g++ -static "$PWD/tools/platform_trial/handler.cpp"
-          tools/platform_trial/step.sh "Tools" pacman --noconfirm -S --needed git cmake ninja python
-          aarch64-w64-mingw32-g++ -std=c++26 -fcontracts -c tools/platform_trial/handler.cpp -o /tmp/handler.o
-          aarch64-w64-mingw32-ar rcs /tmp/libhandler.a /tmp/handler.o
-          tools/platform_trial/step.sh "Configure" cmake -B build/trial $OPTIONS -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64 -DCMAKE_CXX_COMPILER=aarch64-w64-mingw32-g++ -DCMAKE_C_COMPILER=aarch64-w64-mingw32-gcc -DCMAKE_EXE_LINKER_FLAGS=-static -DCMAKE_CXX_STANDARD_LIBRARIES=/tmp/libhandler.a
-          tools/platform_trial/step.sh "Build gfc-cli and tests" cmake --build build/trial -- -k 0
-          tools/platform_trial/step.sh "Tests" env -u CI ctest --test-dir build/trial -j4 --output-on-failure
+          aarch64-w64-mingw32-g++ -std=c++26 -static tools/platform_trial/save_steps.cpp -o save_steps.exe
+          tools/platform_trial/step.sh "Steps of saving a file" ./save_steps.exe

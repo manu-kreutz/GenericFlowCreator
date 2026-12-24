@@ -14,14 +14,14 @@ readonly STATUS="${PIPESTATUS[0]}"
 
 if [[ "${STATUS}" -eq 0 ]]; then
     level="notice"
-    lines="$(tail -n 8 "${LOG}")"
+    lines="$(tail -n 20 "${LOG}")"
 else
     level="error"
     # The files that could not be built, then the first error messages.
     lines="$(grep -oE '^FAILED: .*' "${LOG}" | cut -c 1-160 | sort -u | head -n 20)
-$(grep -vE '^FAILED|^/.*-D|c\+\+\.exe|ld returned|^\[[0-9]' "${LOG}" | grep -iE 'error|undefined|not found|failed|unrecognized|\*\*\*' "${LOG}" | cut -c 1-260 | sort -u | head -n 45)
+$(grep -vE '^FAILED|^/.*-D|c\+\+\.exe|ld returned|^\[[0-9]' "${LOG}" | grep -iE 'error|undefined|not found|failed|unrecognized|\*\*\*' | grep -vE 'Start +[0-9]+:| Passed ' | cut -c 1-260 | sort -u | head -n 45)
 --- end of the log ---
-$(tail -n 12 "${LOG}" | cut -c 1-400)"
+$(tail -n 45 "${LOG}" | cut -c 1-400)"
 fi
 # An annotation is one line: %, carriage return and line feed are escaped.
 lines="${lines//'%'/%25}"

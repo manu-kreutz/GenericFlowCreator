@@ -6,6 +6,8 @@ module;
 #    include <spawn.h>
 #    include <sys/wait.h>
 #    include <unistd.h>
+
+extern "C" char ** environ; // POSIX leaves the declaration to the program; only some systems have it in unistd.h
 #endif
 
 // An error message for somebody who started the program from the desktop and sees no terminal. The editor
