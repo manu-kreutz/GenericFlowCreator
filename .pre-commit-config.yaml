@@ -52,8 +52,8 @@ repos:
         entry: python3 -I tools/make_fuzz_dictionaries.py --check
         language: system
         pass_filenames: false
-        files: ^(src/units/catalogue\.cppm|src/expr/evaluate\.cppm|src/model/(library|flow)_io\.cppm|src/cli/cli\.cppm|examples/.*\.json|tests/fuzz/dictionaries/.*|tools/make_fuzz_dictionaries\.py)$
-      # The build-and-test and clang-tidy hooks run before a push only if the pushed commits change a
+        files: ^(src/units/catalogue\.cppm|src/expr/evaluate\.cppm|src/model/(library|flow)_io\.cppm|src/cli/cli\.cppm|src/gui/editor/recovery\.cppm|examples/.*\.json|tests/fuzz/dictionaries/.*|tools/make_fuzz_dictionaries\.py)$
+      # The build-and-test, clang-tidy and documentation hooks run before a push only if the pushed commits change a
       # file they depend on; CI runs both on every pull request anyway (DEV-004). The tests also check
       # the formatting and the function documentation of tools/ and of the Python and shell files in docs/.
       - id: build-and-test
@@ -69,6 +69,13 @@ repos:
         language: system
         pass_filenames: false
         files: ^(src/|tests/|cmake/|tools/clang-tidy\.sh$|CMakeLists\.txt$|CMakePresets\.json$|\.clang-tidy$|\.clangd$)
+        stages: [pre-push]
+      - id: documentation
+        name: documentation (warnings are errors)
+        entry: bash -c 'cmake --preset gcc-debug && cmake --build --preset docs'
+        language: system
+        pass_filenames: false
+        files: ^(src/|docs/|cmake/Docs\.cmake$)
         stages: [pre-push]
 
   - repo: https://github.com/compilerla/conventional-pre-commit

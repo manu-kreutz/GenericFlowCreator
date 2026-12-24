@@ -1546,7 +1546,7 @@ TEST(EditorLayer, ReportsSettingsThatCannotBeApplied)
     AppContext context = customChromeContext();
     gfc::gui::Settings settings;
     settings.shortcuts.insert_or_assign(std::string{ gfc::gui::app_command_id::NEW_FLOW }, gfc::editor::ctrl(gfc::ui::Key::O));
-    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT, { .settings = settings, .file = std::nullopt } };
+    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT, { .settings = settings, .file = std::nullopt, .recovery = std::nullopt } };
 
     layer.onAttach(context);
     settle(layer, context);
@@ -1630,7 +1630,7 @@ TEST(EditorLayer, AppliesTheSettingsAndWritesThemWhenDetached)
     gfc::gui::Settings light;
     light.theme = ThemeKind::LIGHT;
     const std::filesystem::path file = folder.path() / "settings.json";
-    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT, { .settings = light, .file = file } };
+    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT, { .settings = light, .file = file, .recovery = std::nullopt } };
 
     layer.onAttach(context);
     EXPECT_EQ(context.theme(), ThemeKind::LIGHT);
@@ -1647,11 +1647,163 @@ TEST(EditorLayer, ReportsSettingsThatCannotBeWritten)
     const HeadlessImGui imgui;
     const TemporaryFolder folder;
     const std::filesystem::path file = folder.path() / "settings.ini"; // no format for .ini
-    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT, { .settings = {}, .file = file } };
+    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT, { .settings = {}, .file = file, .recovery = std::nullopt } };
 
     layer.onDetach();
 
     EXPECT_FALSE(std::filesystem::exists(file));
+}
+
+/// Editor layers on a copy of the example that keep their unsaved changes in one recovery folder.
+class CrashRecovery : public ::testing::Test
+{
+protected:
+    HeadlessImGui imgui;
+    TemporaryFolder folder;
+    AppContext context = customChromeContext();
+
+    /// @brief Copies the example.
+    void SetUp() override
+    {
+        std::filesystem::copy(example(), documents());
+    }
+
+    /// @brief The copy of the example.
+    /// @return its folder.
+    [[nodiscard]] std::filesystem::path documents() const
+    {
+        return folder.path() / "documents";
+    }
+
+    /// @brief Starts an editor layer like the application does.
+    /// @param[in] paths  the files and folders to open.
+    /// @return the layer, attached and settled.
+    [[nodiscard]] std::unique_ptr<EditorLayer> start(std::vector<std::filesystem::path> paths)
+    {
+        gfc::gui::SettingsStore store;
+        store.recovery = folder.path() / "recovery";
+        auto layer = std::make_unique<EditorLayer>(formats(), std::move(paths), CAPTION_HEIGHT, std::move(store));
+        layer->onAttach(context);
+        settle(*layer, context);
+        return layer;
+    }
+
+    /// @brief Edits the flow and ends the layer without the user quitting, as an error of the GPU does.
+    /// @return the edited flow.
+    gfc::model::Flow editAndFail()
+    {
+        const auto layer = start({ documents() });
+        EXPECT_FALSE(dialogDrawn(gfc::gui::RESTORE_DIALOG_ID));
+        EXPECT_TRUE(layer->workbench().session().placeNode("consumer.three_phase", {}));
+        HeadlessImGui::frame(*layer, context);
+        gfc::model::Flow edited = layer->session().document().flow();
+        layer->onDetach();
+        return edited;
+    }
+
+    /// @brief A point inside a button of the "Restore unsaved changes" dialog, whose last row is "Restore" and "Discard".
+    /// @param[in] discard  whether Discard is meant.
+    /// @return the screen point.
+    [[nodiscard]] static ImVec2 button(bool discard)
+    {
+        const ImGuiWindow * dialog = ImGui::FindWindowByName(gfc::gui::RESTORE_DIALOG_ID);
+        const ImGuiStyle & style = ImGui::GetStyle();
+        const float restore_width = ImGui::CalcTextSize("Restore").x + (2.0F * style.FramePadding.x) + style.ItemSpacing.x;
+        const float bottom = dialog->Pos.y + dialog->Size.y - dialog->WindowPadding.y - (ImGui::GetFrameHeight() * 0.5F);
+        const float left = dialog->Pos.x + dialog->WindowPadding.x + (discard ? restore_width : 0.0F);
+        constexpr float INSIDE = 10.0F;
+        return { left + INSIDE, bottom };
+    }
+};
+
+TEST_F(CrashRecovery, RestoresTheChangesOnTopOfTheFiles)
+{
+    const gfc::model::Flow edited = editAndFail();
+
+    const auto layer = start({});
+    ASSERT_TRUE(dialogDrawn(gfc::gui::RESTORE_DIALOG_ID));
+    pressKeys(*layer, context, { ImGuiKey_Escape }); // no answer
+    settle(*layer, context);
+    ASSERT_TRUE(dialogDrawn(gfc::gui::RESTORE_DIALOG_ID));
+    click(*layer, context, button(false));
+    settle(*layer, context);
+
+    EXPECT_FALSE(dialogDrawn(gfc::gui::RESTORE_DIALOG_ID));
+    const gfc::editor::Document & document = layer->session().document();
+    ASSERT_TRUE(document.hasFlow());
+    EXPECT_EQ(document.flow(), edited);
+    EXPECT_TRUE(document.dirty()); // the file itself is unchanged
+    layer->workbench().session().undo();
+    EXPECT_FALSE(document.dirty());
+}
+
+TEST_F(CrashRecovery, OffersANewFlowWithoutAFile)
+{
+    {
+        const auto layer = start({ documents() });
+        layer->workbench().session().newFlow();
+        ASSERT_TRUE(layer->workbench().session().placeNode("consumer.three_phase", {}));
+        layer->onDetach();
+    }
+
+    const auto layer = start({});
+    ASSERT_TRUE(dialogDrawn(gfc::gui::RESTORE_DIALOG_ID));
+    click(*layer, context, button(false));
+    settle(*layer, context);
+
+    ASSERT_TRUE(layer->session().document().hasFlow());
+    EXPECT_FALSE(layer->session().document().hasFile());
+    EXPECT_EQ(layer->session().document().flow().nodes.size(), 1U);
+}
+
+TEST_F(CrashRecovery, DiscardsTheChangesOnlyWhenTheUserSaysSo)
+{
+    std::ignore = editAndFail();
+
+    auto layer = start({ documents() });
+    ASSERT_TRUE(dialogDrawn(gfc::gui::RESTORE_DIALOG_ID));
+    EXPECT_FALSE(layer->onEvent(gfc::ui::WindowCloseRequested{}, context)); // closed without an answer
+    layer->onDetach();
+    layer.reset(); // ends the instance, which releases its recovery file
+
+    layer = start({ documents() });
+    ASSERT_TRUE(dialogDrawn(gfc::gui::RESTORE_DIALOG_ID)); // so it is asked again
+    click(*layer, context, button(true));
+    settle(*layer, context);
+    EXPECT_FALSE(dialogDrawn(gfc::gui::RESTORE_DIALOG_ID));
+    EXPECT_FALSE(layer->session().document().dirty());
+    layer->onDetach();
+    layer.reset(); // ends the instance, which releases its recovery file
+
+    layer = start({ documents() });
+    EXPECT_FALSE(dialogDrawn(gfc::gui::RESTORE_DIALOG_ID));
+}
+
+TEST_F(CrashRecovery, OffersNothingAfterTheUserQuit)
+{
+    auto layer = start({ documents() });
+    ASSERT_TRUE(layer->workbench().session().placeNode("consumer.three_phase", {}));
+    EXPECT_TRUE(layer->onEvent(gfc::ui::WindowCloseRequested{}, context));
+    layer->workbench().answer(gfc::editor::Answer::DISCARD);
+    HeadlessImGui::frame(*layer, context);
+    ASSERT_TRUE(context.closeRequested());
+    layer->onDetach();
+    layer.reset(); // ends the instance, which releases its recovery file
+
+    layer = start({});
+    EXPECT_FALSE(dialogDrawn(gfc::gui::RESTORE_DIALOG_ID));
+}
+
+TEST_F(CrashRecovery, WorksWithoutAFolderForTheChanges)
+{
+    std::ofstream{ folder.path() / "recovery" } << "a file where the folder should be";
+
+    const auto layer = start({ documents() });
+    EXPECT_TRUE(layer->workbench().session().placeNode("consumer.three_phase", {}));
+    settle(*layer, context);
+
+    EXPECT_TRUE(layer->session().document().dirty());
+    layer->onDetach();
 }
 
 TEST(Keys, MapEveryKeyToItsOwnImGuiKey)

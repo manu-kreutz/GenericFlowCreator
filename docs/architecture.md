@@ -1,6 +1,6 @@
 # GenericFlowCreator (GFC) – Architecture
 
-> **Status:** Draft v0.3 · Traces to [requirements.md](requirements.md) (Draft v0.6).
+> **Status:** Draft v0.4 · Traces to [requirements.md](requirements.md) (Draft v0.12).
 > Describes the code as it is; change this document together with the code. All diagrams are
 > [Mermaid](https://mermaid.js.org) (DOC-007); they render on GitHub and in the Sphinx documentation.
 
@@ -389,6 +389,7 @@ functions `sum min max avg abs sqrt if positions`. Limits: 4096 characters, nest
 | Pins per group | 1024 | library decoder |
 | Numbers | finite only; overflow, division by zero and `sqrt` of negatives are evaluation errors | `gfc.units`, `gfc.expr` |
 | GUI settings file | 1 MiB; ids ≤ 64 bytes, paths ≤ 4096 bytes, ≤ 256 panels or shortcuts, 10 recent files; invalid entries are skipped with a warning | `gui::detail::MAX_*`, `Settings::MAX_RECENT` |
+| GUI recovery files | 16 MiB, 16 instances; one that cannot be read is set aside, never deleted | `app::MAX_FILE_SIZE`, `gui::RecoveryFile::MAX_INSTANCES` |
 | GUI undo history | 200 steps per flow | `editor::History::DEFAULT_LIMIT` |
 
 Files are written completely or not at all (`core::replaceFile`): flows and settings go into a temporary
@@ -401,7 +402,7 @@ Loading, evaluating, editing and drawing take a time that grows with the size of
 so a file within the size limit cannot keep the program busy for minutes. Code that looks something up for every
 node or link therefore uses an index (`core::PositionIndex`, `model::IndexedNodes`) instead of searching the
 whole list each time, and cycles are found with one search over all links (`model::cycleClosingLinks`).
-`tests/benchmark` measures this.
+`tests/benchmark` measures this (PRF-001 to PRF-004).
 
 ## 10. Testing
 
@@ -412,7 +413,7 @@ whole list each time, and cycles are found with one search over all links (`mode
 | System | `tests/system` | the real `gfc-cli` on the examples and on invalid files |
 | GUI | `tests/unit/ui`, `tests/unit/editor`, `tests/unit/gui` | the ImGui-free GUI logic directly; panels, menus, dialogs and docking headless: real ImGui frames without a renderer, driven by mouse and keyboard events |
 | Performance | `tests/benchmark` | how the times grow with the size of a flow; run by hand in a release build |
-| Fuzz | `tests/fuzz` | command line, JSON, quantity strings, formulas, GUI settings files (AFL++, corpus replayed in every build) |
+| Fuzz | `tests/fuzz` | command line, JSON, quantity strings, formulas, GUI settings and recovery files (AFL++, corpus replayed in every build) |
 | Sanitizers | preset `gcc-asan-ubsan`, `gcc-tsan` | all tests under AddressSanitizer + UndefinedBehaviorSanitizer (abort on the first finding) and ThreadSanitizer |
 
 ## 11. Roadmap
@@ -420,7 +421,7 @@ whole list each time, and cycles are found with one search over all links (`mode
 1. JSON schemas for libraries and flows (DOC-005).
 2. GUI node editor on top of `gfc.app`/`gfc.model`/`gfc.engine` (§7 of the requirements): editing,
    docking panels, commands and settings are in place; open are a native file dialog, recovery after a
-   lost GPU device, crash recovery of unsaved flows and tests on Windows and macOS.
+   lost GPU device and tests on Windows and macOS.
 3. Library features: voltage drop over cable length, simultaneity factors, energy per day.
 4. Library dependencies (`requires`) and version ranges for flows.
 

@@ -1,3 +1,17 @@
+module;
+
+// Locking files is not part of the `std` module.
+#ifdef _WIN32
+#    include <fcntl.h>
+#    include <io.h>
+#    include <share.h>
+#    include <sys/stat.h>
+#else
+#    include <fcntl.h>
+#    include <sys/file.h>
+#    include <unistd.h>
+#endif
+
 export module gfc.core:files;
 
 import std;
@@ -77,5 +91,83 @@ export namespace gfc::core {
     std::filesystem::remove(*temporary, error);
     return false;
 }
+
+/// An exclusive lock on a file, so that of several running programs only one uses what belongs to it. The
+/// operating system releases the lock when the program ends, also when it crashes; the file itself stays.
+class FileLock
+{
+public:
+    /// @brief Locks a file, which is created if it does not exist. Does not wait.
+    /// @param[in] path  the file; use one that serves only as the lock, as replacing it would lose the lock.
+    /// @return the lock, or std::nullopt if another lock holds the file or it cannot be opened.
+    [[nodiscard]] static std::optional<FileLock> acquire(const std::filesystem::path & path)
+    {
+#ifdef _WIN32
+        int descriptor = NO_FILE;
+        // Opening without sharing is the lock.
+        if (::_wsopen_s(&descriptor, path.c_str(), _O_CREAT | _O_RDWR | _O_NOINHERIT, _SH_DENYRW, _S_IREAD | _S_IWRITE) != 0)
+        {
+            return std::nullopt;
+        }
+        return FileLock{ descriptor };
+#else
+        constexpr int OWNER_ONLY = 0600;
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg, hicpp-vararg): the POSIX interface
+        const int descriptor = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, OWNER_ONLY);
+        if (descriptor == NO_FILE)
+        {
+            return std::nullopt;
+        }
+        FileLock lock{ descriptor };
+        if (::flock(descriptor, LOCK_EX | LOCK_NB) != 0)
+        {
+            return std::nullopt;
+        }
+        return lock;
+#endif
+    }
+
+    FileLock(const FileLock &) = delete ("a lock has one owner");
+    FileLock & operator=(const FileLock &) = delete ("a lock has one owner");
+
+    /// @brief Takes over a lock.
+    /// @param[in,out] other  the lock; holds nothing afterwards.
+    FileLock(FileLock && other) noexcept :
+        _descriptor(std::exchange(other._descriptor, NO_FILE))
+    {}
+
+    /// @brief Takes over a lock; the one held before is released.
+    /// @param[in,out] other  the lock; receives the one held before and releases it when destroyed.
+    /// @return this lock.
+    FileLock & operator=(FileLock && other) noexcept
+    {
+        std::swap(_descriptor, other._descriptor);
+        return *this;
+    }
+
+    /// @brief Releases the lock.
+    ~FileLock()
+    {
+        if (_descriptor != NO_FILE)
+        {
+#ifdef _WIN32
+            ::_close(_descriptor);
+#else
+            ::close(_descriptor);
+#endif
+        }
+    }
+
+private:
+    static constexpr int NO_FILE = -1; ///< The descriptor of no file.
+
+    /// @brief Owns an open file.
+    /// @param[in] descriptor  its descriptor.
+    explicit FileLock(int descriptor) noexcept :
+        _descriptor(descriptor)
+    {}
+
+    int _descriptor; ///< The locked file.
+};
 
 } // namespace gfc::core

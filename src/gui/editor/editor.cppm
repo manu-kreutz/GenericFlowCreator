@@ -14,5 +14,6 @@ export import :interaction;
 export import :layout;
 export import :node_view;
 export import :painter;
+export import :recovery;
 export import :session;
 export import :state;

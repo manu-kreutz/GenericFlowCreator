@@ -2,7 +2,7 @@
 # tests/fuzz - fuzz targets for every untrusted input (TST-004)
 # ==================================================================================================
 # Purpose  : Each target feeds arbitrary bytes into one input path (command line, JSON, quantity
-#            strings, formulas, library and flow files, edit sessions, GUI settings) and checks that
+#            strings, formulas, library and flow files, edit sessions, GUI settings, recovery files) and checks that
 #            nothing crashes and the target's invariants hold. Built in two ways:
 #            - preset gcc-fuzz (GFC_FUZZ=ON, compiler afl-g++-fast): AFL++ binaries for tools/fuzz.sh
 #            - all other presets: the same harnesses with a replay driver; the saved corpus runs as
@@ -110,7 +110,14 @@ gfc_add_fuzz_target(
     LIBRARIES gfc::gui_settings gfc::io_json
     CORPUS settings_file DICTIONARIES json.dict settings.dict
 )
-foreach (target flow_file_fuzz edit_session_fuzz)
+# The file with unsaved changes that a crash left behind; its flows are restored into the power example.
+gfc_add_fuzz_target(
+    recovery_file
+    SOURCES recovery_file_fuzz.cpp
+    LIBRARIES gfc::editor gfc::io_json
+    CORPUS recovery_file DICTIONARIES json.dict documents.dict recovery.dict
+)
+foreach (target flow_file_fuzz edit_session_fuzz recovery_file_fuzz)
     target_compile_definitions(${target} PRIVATE GFC_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples")
 endforeach ()
 

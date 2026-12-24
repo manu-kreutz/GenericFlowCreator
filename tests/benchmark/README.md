@@ -10,6 +10,9 @@ build/gcc-release/tests/benchmark/gfc_benchmark              # the default sizes
 build/gcc-release/tests/benchmark/gfc_benchmark 1000 5000    # these numbers of nodes
 ```
 
+The requirements PRF-001 to PRF-004 say how fast GFC has to be: with 1,000 nodes, load in under 100 ms, show an edit
+in under 33 ms and draw a frame in under 2 ms.
+
 Compare only numbers from the same computer and a release build. When a flow is twice as large, every time
 should about double; if it grows fourfold, something searches a whole list for every element. The usual fix
 is an index (`core::PositionIndex`, `model::IndexedNodes`).

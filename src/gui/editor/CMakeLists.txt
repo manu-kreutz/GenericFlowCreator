@@ -33,6 +33,7 @@ target_sources(
            layout.cppm
            node_view.cppm
            painter.cppm
+           recovery.cppm
            session.cppm
            state.cppm
 )

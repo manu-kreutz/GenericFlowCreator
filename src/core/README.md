@@ -14,7 +14,7 @@ information.
 | `:strong_type` | `StrongType<T, Tag>` for type-safe ids |
 | `:logger` | `gfc::log::info/warn/error` with call-site capture (spdlog); see below for where the log is written |
 | `:environment` | reading and setting environment variables |
-| `:files` | `replaceFile`: writes a file completely or not at all |
+| `:files` | `replaceFile`: writes a file completely or not at all; `FileLock`: tells running programs apart, released even after a crash |
 | `:timestamp`, `:build_info` | time stamps, project name and version |
 | `include/gfc/contracts.hpp` | `GFC_PRE`, `GFC_POST`, `GFC_ASSERT` (C++26 contracts) |
 

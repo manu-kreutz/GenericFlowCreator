@@ -1,6 +1,6 @@
 # GenericFlowCreator (GFC) – Requirements
 
-> **Status:** Draft v0.11 · **Scope:** Global requirements baseline for the entire project.
+> **Status:** Draft v0.12 · **Scope:** Global requirements baseline for the entire project.
 > All design decisions, implementations and tests shall trace back to the requirement IDs in this document.
 
 ## 0. Conventions
@@ -19,6 +19,7 @@
 | `CLI`  | Command-line tool |
 | `GUI`  | Graphical user interface |
 | `TST`  | Testing & quality |
+| `PRF`  | Performance |
 | `DEV`  | Developer environment & workflow |
 | `DOC`  | Documentation |
 | `DEP`  | Third-party dependencies |
@@ -151,6 +152,7 @@ flowchart TB
 | GUI-007 | Windowing SHALL use **GLFW** and rendering SHALL use **Vulkan** (macOS via MoltenVK). SFML SHALL NOT be used. |
 | GUI-008 | The node editor SHALL show a typed link's label, caption and state on the link (GEN-005). A link SHALL be selectable by its curve and by its label, and the ends of the selected link SHALL be movable to other pins, keeping its type and parameters, under the same rules as a new link; the Inspector SHALL let the user choose its type among the link types that fit its pins (or none) and edit its parameters, and SHALL show its computed values and failed checks (v0.11). |
 | GUI-009 | The GUI SHALL NOT redraw while nothing changes. It SHALL draw a frame on input (plus the few frames the UI toolkit needs to settle), continuously while an interaction runs (a held mouse button or key), and when a timer or a layer asks for one (tooltips, text cursor blink, `AppContext::requestRedraw`); otherwise the main loop SHALL sleep, so that an editor at rest uses close to no CPU or GPU, also with a software renderer. |
+| GUI-010 | **Unsaved changes SHALL survive a crash.** The GUI SHALL store them at most 10 s after an edit in a recovery file in the user's configuration folder, **never in the user's own files**. After an unexpected end, the next start SHALL offer to restore or discard them. Several running instances SHALL NOT share a recovery file (v0.12). |
 
 ---
 
@@ -167,6 +169,15 @@ Testing is of **utmost importance** for this project.
 | TST-005 | Contract violations (LNG-003) SHALL be testable: the test binaries install a contract-violation handler that throws, so tests verify with `EXPECT_THROW` that invalid inputs trigger the expected contract failure. |
 | TST-006 | All tests SHALL run in CI on all platforms (PLT-006); sanitizer builds SHALL run the test suite as well. |
 | TST-007 | Tests SHALL be deterministic, written with **GoogleTest** (DEP-009) and runnable via `ctest`. |
+
+### Performance
+
+| ID | Requirement |
+|----|-------------|
+| PRF-001 | Loading, saving, evaluating, editing and drawing SHALL take a time that grows **in proportion to the size of the flow**, not with its square, so a file within the size limit cannot block the program for minutes (v0.12). |
+| PRF-002 | With a flow of **1,000 nodes**, a release build on a current desktop computer SHALL **load the files in under 100 ms**, show **an edit in under 33 ms** (until its frame is ready) and **draw a frame without an edit in under 2 ms**, without the time of the GPU (v0.12). |
+| PRF-003 | An **undo step** SHALL store only what the edit changed, not a copy of the flow (v0.12). |
+| PRF-004 | The benchmark `tests/benchmark` SHALL measure PRF-001 to PRF-003. Its times depend on the computer, so CI only checks that it runs; it SHALL be run by hand for changes that can affect the times (v0.12). |
 
 ---
 
@@ -262,6 +273,7 @@ General rules:
 | D-21 | GUI panels and docking | Panels are values of any type satisfying the `Panel` concept, stored as `AnyPanel` (ARC-007). `PanelInfo` gives an id, a title, a default dock place and whether the panel starts shown. ImGui's docking keeps the user's arrangement in `layout.ini`; the default arrangement is built with `DockBuilder` on the first start and on View > Reset layout. Windows are named `Title###id`, so a changed title keeps the saved place. |
 | D-22 | GUI settings | Theme, recent files, panel visibility and changed shortcuts are stored as `settings.json` (versioned, through `data::FormatSet`) in the user's configuration folder, next to ImGui's `layout.ini`. The file is read leniently: an entry that cannot be read is skipped with a warning, so one bad entry never resets the rest (GUI-006); it is written when the application ends. Only shortcuts that differ from the defaults are stored, so new defaults reach users who never changed them. |
 | D-23 | Contracts in instantiating units | GCC 16.2 also fails to link a translation unit that instantiates an imported template containing `contract_assert` but uses no contract itself (`__tu_has_violation` undefined). Such templates are instantiated behind a non-template function in a unit that uses contracts (e.g. `gui::Workbench::run(const ui::Command<Workbench> &)`), and tests call that function. Documented in `gfc/contracts.hpp`; to be removed when GCC is fixed. |
+| D-24 | Unsaved changes after a crash | Autosave writes recovery files in the configuration folder, never the user's own files, so a half-finished edit cannot replace a good plan (GUI-010). A recovery file holds the changed flows as flow documents plus the open paths, and restoring applies them on top of the reloaded files as one undo step. Each instance claims `recovery-N.json` with a lock on `recovery-N.lock` (`core::FileLock`); the operating system releases it even after a crash, so a file without a lock is one that was left behind. Whatever cannot be restored is set aside, not deleted. |
 
 ### Open points
 

@@ -157,4 +157,37 @@ TEST_F(ReplaceFile, DoesNotReplaceAReadOnlyFile)
 #endif
 }
 
+TEST(FileLock, HasOneOwnerUntilItIsReleased)
+{
+    const fs::path file = fs::temp_directory_path() / "gfc_file_lock_test.lock";
+    std::optional<gfc::core::FileLock> first = gfc::core::FileLock::acquire(file);
+    ASSERT_TRUE(first.has_value());
+    EXPECT_FALSE(gfc::core::FileLock::acquire(file).has_value());
+
+    std::optional<gfc::core::FileLock> moved{ std::move(first) };
+    first.reset(); // the lock moved on, so nothing is released
+    EXPECT_FALSE(gfc::core::FileLock::acquire(file).has_value());
+
+    moved.reset();
+    std::optional<gfc::core::FileLock> second = gfc::core::FileLock::acquire(file);
+    ASSERT_TRUE(second.has_value());
+
+    const fs::path other_file = fs::temp_directory_path() / "gfc_file_lock_test_2.lock";
+    std::optional<gfc::core::FileLock> other = gfc::core::FileLock::acquire(other_file);
+    ASSERT_TRUE(other.has_value());
+    *second = std::move(*other); // takes over the other lock
+    other.reset();               // and gives its own one up
+    EXPECT_FALSE(gfc::core::FileLock::acquire(other_file).has_value());
+    EXPECT_TRUE(gfc::core::FileLock::acquire(file).has_value());
+
+    second.reset();
+    fs::remove(file);
+    fs::remove(other_file);
+}
+
+TEST(FileLock, NeedsAFileThatCanBeOpened)
+{
+    EXPECT_FALSE(gfc::core::FileLock::acquire(fs::temp_directory_path() / "gfc_missing_folder" / "a.lock").has_value());
+}
+
 } // namespace
