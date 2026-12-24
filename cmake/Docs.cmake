@@ -37,6 +37,9 @@ add_custom_target(
         ${CMAKE_COMMAND} -E env GFC_DOXYGEN_XML=${GFC_DOCS_DIR}/doxygen/xml
         ${SPHINX_BUILD_EXECUTABLE} -b html -W --keep-going -q ${PROJECT_SOURCE_DIR}/docs
         ${GFC_DOCS_DIR}/html
+    # The JSON schemas get a stable address below the documentation (DOC-005).
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/schemas"
+            "${GFC_DOCS_DIR}/html/schemas"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     COMMENT "Generating documentation (Doxygen + Sphinx) -> ${GFC_DOCS_DIR}/html/index.html"
     VERBATIM

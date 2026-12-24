@@ -23,7 +23,7 @@ rm -rf "${PREFIX}" "${PREFIX}.tar.gz" "${PREFIX}.tar.gz.sha256"
 cmake --install "${BUILD_DIR}" --prefix "${PREFIX}" --component cli
 
 mkdir -p "${PREFIX}/share/gfc" "${PREFIX}/share/doc/gfc"
-cp -r "${ROOT_DIR}/examples" "${PREFIX}/share/gfc/examples"
+cp -r "${ROOT_DIR}/examples" "${ROOT_DIR}/schemas" "${PREFIX}/share/gfc/"
 cp "${ROOT_DIR}/LICENSE" "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" "${ROOT_DIR}/README.md" "${PREFIX}/share/doc/gfc/"
 python3 -I "${ROOT_DIR}/tools/check_licenses.py" --package "${PREFIX}" --used-in CLI
 

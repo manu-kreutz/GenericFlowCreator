@@ -59,7 +59,7 @@ GFC is my playground for two things I enjoy:
 
 ### Highlights
 
-- **Data-defined node types**: parameters, pins, output formulas and checks are written in the library file ([JSON rulebook](docs/json_rules.md)).
+- **Data-defined node types**: parameters, pins, output formulas and checks are written in the library file ([JSON rulebook](docs/json_rules.md)), with completion and explanations in VS Code ([JSON schemas](schemas)).
 - **Unit-aware by construction**: quantities are verified against a compile-time catalogue built on [mp-units](https://github.com/mpusz/mp-units); `2 kW` and `16 A` can never be mixed up.
 - **Formula language**: parse, type-check and evaluate expressions such as `P_phase / cos_phi`, including indexed values like phases.
 - **Checks with clear messages**: rules such as *"phase imbalance of 4 kW exceeds 3 kW"* are reported per node as errors or warnings.
@@ -257,6 +257,7 @@ Every directory below has its own `README.md` with its purpose and Mermaid diagr
 | [src/app](src/app)         | `gfc.app`: loading, validating and saving, shared by all front-ends |
 | [src/cli](src/cli)         | `gfc-cli` and its testable `gfc.cli` module |
 | [src/gui](src/gui)         | GenericFlowCreator, the node editor: `gfc.ui` (GUI values, commands), `gfc.editor` (editing, undo, painting), `gfc.gui.settings`, `gfc.gui.app` (panels, docking, menus) and the GLFW + Vulkan + Dear ImGui backends |
+| [schemas](schemas)         | JSON schemas of library and flow files, for editors |
 | [examples](examples)       | libraries and flows, starting with the festival power plan |
 | [tests](tests)             | unit, system and fuzz tests |
 | [docker](docker)           | runtime container image of `gfc-cli` (published to GHCR) |

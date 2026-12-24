@@ -6,7 +6,8 @@ Sources: `src/model/flow_io.cppm`, `src/model/edit.cppm`. Flow files are named f
 
 | Member | | Type | Rules |
 |--------|---|------|-------|
-| `format` | req | string | exactly `"gfc.flow/1"`, first member |
+| `$schema` | opt | string | address of the JSON schema, for editors; before `format`; `https://manu-kreutz.github.io/GenericFlowCreator/schemas/gfc.flow-1.schema.json` or a relative path to `schemas/` |
+| `format` | req | string | exactly `"gfc.flow/1"`, first member after `$schema` |
 | `libraries` | req | array of strings | ids of all libraries whose node or link types the flow uses (`"power.events"`), all loaded; a used library that is missing here gives a warning; a library not given on the command line is looked for in the flow's own folder |
 | `nodes` | req | array | instances, see below |
 | `links` | opt | array | connections, see below |

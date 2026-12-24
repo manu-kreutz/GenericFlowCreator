@@ -30,6 +30,21 @@ The node editor opens the given files and folders; more can be opened with File 
 the window. Its settings and panel layout are kept in `~/.config/GenericFlowCreator/` (see
 `src/gui/README.md`). The `gcc-coverage` and `gcc-fuzz` builds contain no GUI executable.
 
+## Write libraries and flows in VS Code
+
+Name the JSON schema in the first line of a file. VS Code then completes members, explains them and marks
+mistakes while you type:
+
+```json
+{
+  "$schema": "https://manu-kreutz.github.io/GenericFlowCreator/schemas/gfc.flow-1.schema.json",
+  "format": "gfc.flow/1",
+```
+
+For a library, use `gfc.library-1.schema.json`. A relative path to a local copy works, too, as in `examples/power`;
+releases contain the schemas in `share/gfc/schemas`. The schema checks only the structure: units, formulas and
+references are checked by `gfc-cli validate`.
+
 ## GPU
 
 The container starts on every host. Vulkan renders on the host's GPU if Mesa has a driver for it

@@ -288,9 +288,19 @@ rule violation that the user must be able to build and then see.
 
 ## 8. File formats
 
-All documents carry a `format` tag. JSON schemas for both formats follow (DOC-005); until then the
-decoder is the reference, and it rejects unknown members. Names, values and layout follow the
-[JSON rulebook](json_rules.md) (DOC-009).
+All documents carry a `format` tag. The decoder is the reference, and it rejects unknown members. Names,
+values and layout follow the [JSON rulebook](json_rules.md) (DOC-009).
+
+Both formats have a JSON schema (DOC-005), with which an editor completes members, explains them and marks
+mistakes while typing:
+
+| Format | Schema |
+|--------|--------|
+| `gfc.library/1` | <https://manu-kreutz.github.io/GenericFlowCreator/schemas/gfc.library-1.schema.json> |
+| `gfc.flow/1` | <https://manu-kreutz.github.io/GenericFlowCreator/schemas/gfc.flow-1.schema.json> |
+
+A schema checks the structure only. Units, formulas, references and duplicate keys need `gfc-cli validate`. A
+system test compares the schemas with the decoder, so that they cannot drift apart (D-26).
 
 ### 8.1 Library (`gfc.library/1`)
 
@@ -418,12 +428,11 @@ whole list each time, and cycles are found with one search over all links (`mode
 
 ## 11. Roadmap
 
-1. JSON schemas for libraries and flows (DOC-005).
-2. GUI node editor on top of `gfc.app`/`gfc.model`/`gfc.engine` (§7 of the requirements): editing,
+1. GUI node editor on top of `gfc.app`/`gfc.model`/`gfc.engine` (§7 of the requirements): editing,
    docking panels, commands and settings are in place; open are a native file dialog, recovery after a
    lost GPU device and tests on Windows and macOS.
-3. Library features: voltage drop over cable length, simultaneity factors, energy per day.
-4. Library dependencies (`requires`) and version ranges for flows.
+2. Library features: voltage drop over cable length, simultaneity factors, energy per day.
+3. Library dependencies (`requires`) and version ranges for flows.
 
 ## 12. Open points
 

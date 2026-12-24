@@ -59,7 +59,7 @@ repos:
         entry: python3 -I tools/make_fuzz_dictionaries.py --check
         language: system
         pass_filenames: false
-        files: ^(src/units/catalogue\.cppm|src/expr/evaluate\.cppm|src/model/(library|flow)_io\.cppm|src/cli/cli\.cppm|src/gui/editor/recovery\.cppm|examples/.*\.json|tests/fuzz/dictionaries/.*|tools/make_fuzz_dictionaries\.py)$
+        files: ^(src/units/catalogue\.cppm|src/expr/evaluate\.cppm|src/model/(reader|library_io|flow_io)\.cppm|src/cli/cli\.cppm|src/gui/editor/recovery\.cppm|examples/.*\.json|tests/fuzz/dictionaries/.*|tools/make_fuzz_dictionaries\.py)$
       # Every third-party package is in the licence list, with the version the build uses (DEP-014).
       - id: licences
         name: licence list up to date
@@ -75,7 +75,7 @@ repos:
         entry: cmake --workflow --preset gcc-debug
         language: system
         pass_filenames: false
-        files: ^(src/|tests/|cmake/|tools/|examples/|docs/.*\.(py|sh)$|CMakeLists\.txt$|CMakePresets\.json$|\.clang-format$|\.cmake-format$)
+        files: ^(src/|tests/|cmake/|tools/|examples/|schemas/|docs/.*\.(py|sh)$|CMakeLists\.txt$|CMakePresets\.json$|\.clang-format$|\.cmake-format$)
         stages: [pre-push]
       - id: clang-tidy
         name: clang-tidy (via clangd, needs the gcc-debug build)
@@ -89,7 +89,7 @@ repos:
         entry: bash -c 'cmake --preset gcc-debug && cmake --build --preset docs'
         language: system
         pass_filenames: false
-        files: ^(src/|docs/|cmake/Docs\.cmake$)
+        files: ^(src/|docs/|schemas/|cmake/Docs\.cmake$)
         stages: [pre-push]
 
   - repo: https://github.com/compilerla/conventional-pre-commit

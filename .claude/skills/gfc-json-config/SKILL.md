@@ -39,7 +39,7 @@ If the script reports that a source changed its layout, read the named source fi
 
 The decoder is the final authority: `src/model/library_io.cppm` and `src/model/flow_io.cppm` (members,
 required/optional, errors), `src/model/edit.cppm` (node and link rules), `src/expr/check.cppm` (formula
-types). Naming and style follow `docs/json_rules.md` (rules `JSN-nnn`).
+types). The JSON schemas in `schemas/` describe every member; they check the structure only. Naming and style follow `docs/json_rules.md` (rules `JSN-nnn`).
 
 ## Workflow
 

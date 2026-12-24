@@ -1,0 +1,52 @@
+{
+  "$schema": "../../../../schemas/gfc.library-1.schema.json",
+  "format": "gfc.library/1",
+  "library": { "id": "test.complete", "version": "1.0.0", "description": "Uses every member of the format" },
+  "index_sets": { "phases": ["L1", "L2"] },
+  "kinds": [{ "name": "resistance_per_length", "unit": "ohm/m" }],
+  "units": [{ "symbol": "ohm_per_hm", "equals": "0.01 ohm/m", "kind": "resistance_per_length" }],
+  "pin_types": [
+    {
+      "id": "ac",
+      "description": "Two phases",
+      "fields": [{ "name": "I", "kind": "current", "over": "phases" }]
+    }
+  ],
+  "node_types": [
+    {
+      "id": "hub",
+      "title": "Hub",
+      "description": "Adds up its inputs",
+      "parameters": [{ "name": "I_max", "kind": "current", "default": "32 A", "description": "Rating" }],
+      "pins": [
+        { "name": "inputs", "direction": "input", "type": "ac", "connector": "cee16", "count": 3 },
+        { "name": "supply", "direction": "output", "type": "ac", "connector": "cee32" }
+      ],
+      "values": [{ "name": "I_sum", "formula": "sum(inputs[*].I)", "kind": "current" }],
+      "outputs": { "supply.I": "I_sum" },
+      "checks": [{ "condition": "max(I_sum) <= I_max", "severity": "warning", "message": "{max(I_sum)} is too much" }]
+    }
+  ],
+  "link_types": [
+    {
+      "id": "cable",
+      "title": "Cable",
+      "description": "A cable",
+      "carries": "ac",
+      "connectors": { "from": "cee32", "to": "cee16" },
+      "parameters": [{ "name": "length", "kind": "length", "default": "25 m", "description": "Length" }],
+      "values": [{ "name": "I_top", "formula": "max(I)", "kind": "current" }],
+      "checks": [{ "condition": "I_top <= 16 A", "severity": "error", "message": "{I_top} is too much" }],
+      "caption": "{length}",
+      "variants": [
+        {
+          "id": "cable.long",
+          "title": "Long cable",
+          "description": "A long cable",
+          "connectors": { "from": "cee32", "to": "cee16" },
+          "defaults": { "length": "50 m" }
+        }
+      ]
+    }
+  ]
+}

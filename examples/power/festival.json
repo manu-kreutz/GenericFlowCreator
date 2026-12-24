@@ -1,4 +1,5 @@
 {
+  "$schema": "../../schemas/gfc.flow-1.schema.json",
   "format": "gfc.flow/1",
   "libraries": ["power.events"],
   "nodes": [

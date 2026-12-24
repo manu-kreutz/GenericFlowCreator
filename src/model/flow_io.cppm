@@ -273,6 +273,7 @@ export namespace gfc::model {
     detail::decodeNodes(root, catalog, builder);
     detail::decodeLinks(root, catalog, builder);
     Flow flow = std::move(builder).finish();
+    flow.schema = detail::schemaAddress(root);
     if (const auto layout = root.optional("layout"))
     {
         flow.layout = *layout;
@@ -306,6 +307,10 @@ export namespace gfc::model {
         { .key = "nodes", .value = data::Value{ std::move(nodes) } },
         { .key = "links", .value = data::Value{ std::move(links) } },
     };
+    if (!flow.schema.empty())
+    {
+        document.insert(document.begin(), { .key = "$schema", .value = data::Value{ flow.schema } });
+    }
     if (!flow.layout.isNull())
     {
         document.push_back({ .key = "layout", .value = flow.layout });

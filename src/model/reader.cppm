@@ -196,6 +196,15 @@ private:
     std::vector<std::string> _known; ///< Names of all members asked for so far.
 };
 
+/// @brief Reads the optional `$schema` member of a document: the address of a JSON schema, which editors use to
+/// help with writing the file. GFC itself does not use it (DOC-005).
+/// @param[in,out] root  the document object; receives the error if the member is not a string.
+/// @return the address, or an empty text if there is none.
+[[nodiscard]] std::string schemaAddress(ObjectReader & root)
+{
+    return root.string("$schema", Presence::OPTIONAL).value_or("");
+}
+
 /// @brief Reads a string from a plain value; reports an error if it is not a string.
 /// @param[in] value        the value.
 /// @param[in] location     where the value is, for diagnostics.

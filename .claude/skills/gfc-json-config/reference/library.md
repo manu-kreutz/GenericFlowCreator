@@ -7,7 +7,8 @@ not listed here (`unknown member 'x'`).
 
 | Member | | Type | Rules |
 |--------|---|------|-------|
-| `format` | req | string | exactly `"gfc.library/1"`, first member |
+| `$schema` | opt | string | address of the JSON schema, for editors; before `format`; `https://manu-kreutz.github.io/GenericFlowCreator/schemas/gfc.library-1.schema.json` or a relative path to `schemas/` |
+| `format` | req | string | exactly `"gfc.library/1"`, first member after `$schema` |
 | `library` | req | object | header, see below |
 | `index_sets` | opt | object | `{ "<name>": ["<label>", …] }` |
 | `kinds` | opt | array | extra quantity kinds |

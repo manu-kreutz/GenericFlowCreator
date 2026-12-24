@@ -1,0 +1,13 @@
+{
+  "$schema": "../../../../schemas/gfc.flow-1.schema.json",
+  "format": "gfc.flow/1",
+  "libraries": ["test.complete"],
+  "nodes": [
+    { "id": "main", "type": "hub", "label": "Main hub", "parameters": { "I_max": "63 A" } },
+    { "id": "sub", "type": "hub" }
+  ],
+  "links": [
+    { "from": "sub.supply", "to": "main.inputs[1]", "type": "cable.long", "label": "Feed", "parameters": { "length": "75 m" } }
+  ],
+  "layout": { "nodes": { "main": { "x": 1, "y": 2 } } }
+}

@@ -343,6 +343,8 @@ TEST(FlowChange, LeadsFromEveryVersionOfAFlowToTheNextAndBack)
     versions.push_back(flow);
     flow.layout = gfc::editor::writePositions({}, { { "a", { .x = 1.0F, .y = 2.0F } } });
     versions.push_back(flow);
+    flow.schema = "flow.schema.json";
+    versions.push_back(flow);
     versions.emplace_back();
 
     for (const auto & [before, after] : versions | std::views::pairwise)
