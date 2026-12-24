@@ -30,7 +30,7 @@ export namespace gfc::editor {
 struct Problem
 {
     core::Severity severity{};         ///< Severity.
-    std::string source;                ///< File, node id or link name (e.g. "a.out -> b.in") for evaluation results.
+    std::string source;                ///< File, node name or link name (e.g. "a.out -> b.in") for evaluation results.
     std::string message;               ///< The message.
     std::optional<std::string> node;   ///< The node the problem belongs to, if any.
     std::optional<model::PinRef> link; ///< The input pin of the link the problem belongs to, if any.
@@ -569,10 +569,10 @@ private:
             };
         }
         std::vector<Problem> problems;
-        for (const engine::NodeResult & result : _evaluation->nodes)
+        for (const auto & [node, result] : std::views::zip(flow().nodes, _evaluation->nodes)) // one result per node, in the same order
         {
             Problem owner;
-            owner.source = result.node;
+            owner.source = model::displayName(node);
             owner.node = result.node;
             addResultProblems(owner, result.checks, result.diagnostics, problems);
         }
