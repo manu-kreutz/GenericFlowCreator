@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: platform-trial-3
+  group: platform-trial-4
   cancel-in-progress: true
 
 env:
@@ -120,4 +120,4 @@ jobs:
           tools/platform_trial/step.sh "Cross compiler" pacman --noconfirm -S mingw-w64-cross-mingwarm64-gcc
           export PATH="/opt/bin:$PATH"
           tools/platform_trial/step.sh "Its files" bash -c "ls /opt/bin | paste -sd ' '; find /opt -name 'libstdc++.modules.json' -o -name 'std.cc'"
-          tools/platform_trial/step.sh "Small program" tools/platform_trial/probe.sh aarch64-w64-mingw32-g++ -static
+          tools/platform_trial/step.sh "Small program" tools/platform_trial/probe.sh aarch64-w64-mingw32-g++ -static "$PWD/tools/platform_trial/handler.cpp"
