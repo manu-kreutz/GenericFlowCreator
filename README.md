@@ -34,7 +34,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/hero-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/media/hero-light.svg">
-  <img src="docs/media/hero-light.svg" width="100%" alt="The festival power plan as a node flow: six consumers feed a stage and a food court distributor, both feed a 125 A main distributor and a 100 kVA generator. Every distributor shows its current per phase; the food court warns about a phase imbalance of 4 kW.">
+  <img src="docs/media/hero-light.svg" width="100%" alt="The festival power plan as a node flow: six consumers feed a stage and a food court distributor, both feed a 125 A main distributor and a 100 kVA generator. Every distributor shows its current per phase; the food court warns about a phase imbalance of 4 kW, and its 75 m cable about a voltage drop of 7.8 %.">
 </picture>
 
 ## What is GFC?
@@ -87,7 +87,8 @@ Everything runs inside the **dev container**. The host only needs Docker and VS 
 
 > [!TIP]
 > `evaluate` prints the tree from the generator down to every consumer and ends with
-> `10 node(s), 0 error(s), 1 warning(s)`: the food court's phase imbalance from the picture above.
+> `10 node(s), 8 link(s) with a type, 0 error(s), 2 warning(s)`: the food court's phase imbalance and the voltage
+> drop on its 75 m cable, both in the picture above.
 
 4. Open the example in the node editor (the dev container forwards the window to your desktop, e.g. through WSLg):
 
