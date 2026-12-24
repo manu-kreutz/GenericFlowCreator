@@ -21,6 +21,25 @@ namespace gfc::core::detail {
 /// Most names tried for a temporary file; more than one is only needed if earlier ones were left behind.
 inline constexpr int MAX_TEMPORARY_NAMES = 100;
 
+/// @brief Creates a new, empty file and opens it. An existing file is not opened.
+/// @param[in] path     the file to create.
+/// @param[out] stream  writes to the new file; not open if the file exists or cannot be created.
+void openNewFile(const std::filesystem::path & path, std::ofstream & stream)
+{
+#ifdef _WIN32
+    // libstdc++ refuses `noreplace` for the wide file names of Windows, so the file is created before it is opened.
+    int descriptor = -1;
+    if (::_wsopen_s(&descriptor, path.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY, _SH_DENYNO, _S_IREAD | _S_IWRITE) != 0)
+    {
+        return;
+    }
+    ::_close(descriptor);
+    stream.open(path, std::ios::binary);
+#else
+    stream.open(path, std::ios::binary | std::ios::noreplace);
+#endif
+}
+
 /// @brief Creates a new, empty file in a folder and opens it. Existing files are never opened or changed.
 /// @param[in] folder   the folder; empty for the working directory.
 /// @param[out] stream  writes to the new file.
@@ -30,7 +49,7 @@ inline constexpr int MAX_TEMPORARY_NAMES = 100;
     for (const int number : std::views::iota(1, MAX_TEMPORARY_NAMES + 1))
     {
         std::filesystem::path path = folder / std::format(".gfc-save-{}.tmp", number);
-        stream.open(path, std::ios::binary | std::ios::noreplace);
+        openNewFile(path, stream);
         if (stream.is_open())
         {
             return path;
