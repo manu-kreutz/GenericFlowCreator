@@ -351,8 +351,21 @@ void addFlowDocument(Workspace & workspace, const Document & document)
     return id.has_value() ? std::optional<std::string>{ *id } : std::nullopt;
 }
 
-/// @brief Loads the libraries a flow names but that are not loaded yet from the flow's folder (not its
-/// sub-folders), so that a flow opened on its own finds the library next to it. Files that are loaded
+/// @brief Lists the files that may hold the libraries of a flow: those in the flow's own folder, then those in
+/// the folder "libraries" next to it (flows/plan.json finds libraries/power.json). Sub-folders are left out.
+/// @param[in] flow     the path of the flow.
+/// @param[in] formats  the supported formats.
+/// @return the files, sorted within each folder.
+[[nodiscard]] std::vector<std::filesystem::path> libraryCandidates(const std::filesystem::path & flow, const data::FormatSet & formats)
+{
+    const std::filesystem::path folder = flow.parent_path().empty() ? std::filesystem::path{ "." } : flow.parent_path();
+    std::vector<std::filesystem::path> files = filesIn(folder, formats);
+    files.append_range(filesIn((folder / ".." / "libraries").lexically_normal(), formats));
+    return files;
+}
+
+/// @brief Loads the libraries a flow names but that are not loaded yet from the flow's surroundings (see
+/// libraryCandidates()), so that a flow opened on its own finds its libraries. Files that are loaded
 /// already are not read again; a library that is not found stays missing and decoding the flow reports it.
 /// @param[in,out] workspace  the workspace; receives the libraries and their errors.
 /// @param[in] flow           the flow document.
@@ -372,8 +385,7 @@ void loadNeighbourLibraries(Workspace & workspace,
     {
         return;
     }
-    const std::filesystem::path folder = flow.path.parent_path().empty() ? std::filesystem::path{ "." } : flow.path.parent_path();
-    for (const std::filesystem::path & file : filesIn(folder, formats))
+    for (const std::filesystem::path & file : libraryCandidates(flow.path, formats))
     {
         if (wanted.empty() || !loaded.insert(fileIdentity(file)).second)
         {
@@ -409,7 +421,7 @@ void loadNeighbourLibraries(Workspace & workspace,
 
 /// @brief Loads libraries and flows from files and directories (CLI-002): all libraries first (in path
 /// order), then every flow against them. A library that a flow names but that none of the paths holds is
-/// looked for in the flow's folder. Documents of unknown kind are reported.
+/// looked for in the flow's folder and in the folder "libraries" next to that. Documents of unknown kind are reported.
 /// @param[in] paths    files and directories.
 /// @param[in] formats  the supported formats.
 /// @return the loaded catalog and flows with all diagnostics.

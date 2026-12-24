@@ -53,12 +53,12 @@ set_tests_properties(
 )
 
 # An overloaded distributor makes the evaluation fail.
-add_test(NAME system.cli.overloaded COMMAND gfc_cli evaluate ${_examples}/power/power.events.json
-                                            ${_data}/overloaded.json
+add_test(NAME system.cli.overloaded
+         COMMAND gfc_cli evaluate ${_examples}/libraries/power.events.json ${_data}/overloaded.json
 )
 set_tests_properties(system.cli.overloaded PROPERTIES WILL_FAIL TRUE)
 add_test(NAME system.cli.overloaded_message
-         COMMAND gfc_cli evaluate ${_examples}/power/power.events.json ${_data}/overloaded.json
+         COMMAND gfc_cli evaluate ${_examples}/libraries/power.events.json ${_data}/overloaded.json
 )
 set_tests_properties(
     system.cli.overloaded_message
@@ -67,12 +67,12 @@ set_tests_properties(
 
 # A cable that is too thin and too long for its load makes the evaluation fail (link types).
 add_test(NAME system.cli.undersized_cable
-         COMMAND gfc_cli evaluate ${_examples}/power/power.events.json
+         COMMAND gfc_cli evaluate ${_examples}/libraries/power.events.json
                  ${_data}/undersized_cable.json
 )
 set_tests_properties(system.cli.undersized_cable PROPERTIES WILL_FAIL TRUE)
 add_test(NAME system.cli.undersized_cable_message
-         COMMAND gfc_cli evaluate ${_examples}/power/power.events.json
+         COMMAND gfc_cli evaluate ${_examples}/libraries/power.events.json
                  ${_data}/undersized_cable.json
 )
 set_tests_properties(

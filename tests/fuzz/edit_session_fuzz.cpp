@@ -111,7 +111,7 @@ private:
     static const gfc::app::Workspace s_WORKSPACE = []
     {
         const gfc::data::FormatSet formats{ { gfc::io::json::format() } };
-        const std::vector<std::filesystem::path> paths{ GFC_EXAMPLES_DIR "/power" };
+        const std::vector<std::filesystem::path> paths{ GFC_EXAMPLES_DIR };
         auto loaded = gfc::app::load(paths, formats);
         if (!loaded.diagnostics.empty() || loaded.flows.size() != 1)
         {

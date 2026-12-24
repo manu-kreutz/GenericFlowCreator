@@ -1,7 +1,16 @@
 # Examples
 
-Libraries and flows that show what GFC does and that the system tests run. `power/` contains the first
-use case: the library `power.events.json` (three-phase pin type, consumers, distributors, generator,
+Libraries and flows that show what GFC does and that the system tests run:
+
+| Folder | Content |
+|--------|---------|
+| [libraries](libraries) | what can be placed: node types, link types and pin types (`gfc.library/1`) |
+| [flows](flows) | what was built with it: nodes and their links (`gfc.flow/1`) |
+
+Open the whole folder `examples` or a single flow: GFC looks for its libraries in the folder of the flow and in a
+folder `libraries` next to that.
+
+The first use case is a power plan: the library `power.events.json` (three-phase pin type, consumers, distributors, generator,
 with rules for phase current and imbalance, and H07RN-F cables in the standard sizes 5G1.5 to 5G35
 with checks for current-carrying capacity, voltage drop and loop impedance) and the flow
 `festival.json`, whose links are cables except the one to the fridge. The 75 m cable to the food court

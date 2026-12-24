@@ -39,8 +39,8 @@ protected:
     {
         fs::remove_all(directory);
         fs::create_directories(directory / "nested");
-        fs::copy_file(GFC_EXAMPLES_DIR "/power/power.events.json", directory / "nested" / "library.json");
-        fs::copy_file(GFC_EXAMPLES_DIR "/power/festival.json", directory / "festival.json");
+        fs::copy_file(GFC_EXAMPLES_DIR "/libraries/power.events.json", directory / "nested" / "library.json");
+        fs::copy_file(GFC_EXAMPLES_DIR "/flows/festival.json", directory / "festival.json");
     }
 
     /// @brief Creates or overwrites a file in the temporary directory.
@@ -80,8 +80,8 @@ TEST_F(AppTest, LoadsDirectoriesRecursively)
 TEST_F(AppTest, FindsTheLibraryOfAFlowOpenedAloneInItsFolder)
 {
     fs::create_directories(directory / "alone");
-    fs::copy_file(GFC_EXAMPLES_DIR "/power/power.events.json", directory / "alone" / "power.json");
-    fs::copy_file(GFC_EXAMPLES_DIR "/power/festival.json", directory / "alone" / "festival.json");
+    fs::copy_file(GFC_EXAMPLES_DIR "/libraries/power.events.json", directory / "alone" / "power.json");
+    fs::copy_file(GFC_EXAMPLES_DIR "/flows/festival.json", directory / "alone" / "festival.json");
     write("alone/broken.json", "{");                              // not reported: the user did not name it
     write("alone/other.json", R"({"format": "something else"})"); // nor this one
 
@@ -101,7 +101,7 @@ TEST_F(AppTest, FindsTheLibraryOfAFlowOpenedAloneInItsFolder)
 TEST_F(AppTest, LoadsOnlyTheNamedLibraryFromTheFlowsFolder)
 {
     fs::create_directories(directory / "mixed");
-    fs::copy_file(GFC_EXAMPLES_DIR "/power/power.events.json", directory / "mixed" / "power.json");
+    fs::copy_file(GFC_EXAMPLES_DIR "/libraries/power.events.json", directory / "mixed" / "power.json");
     write("mixed/no_id.json", R"({"format": "gfc.library/1", "library": {}})");
     write("mixed/other.json", R"({"format": "gfc.library/1", "library": {"id": "other"}})");
     write("mixed/a_flow.json", R"({"format": "gfc.flow/1", "libraries": [1, "power.events"], "nodes": []})");
@@ -120,8 +120,8 @@ TEST_F(AppTest, LoadsOnlyTheNamedLibraryFromTheFlowsFolder)
 TEST_F(AppTest, FindsTheLibraryOfAFlowNamedRelativeToTheWorkingDirectory)
 {
     fs::create_directories(directory / "here");
-    fs::copy_file(GFC_EXAMPLES_DIR "/power/power.events.json", directory / "here" / "power.json");
-    fs::copy_file(GFC_EXAMPLES_DIR "/power/festival.json", directory / "here" / "festival.json");
+    fs::copy_file(GFC_EXAMPLES_DIR "/libraries/power.events.json", directory / "here" / "power.json");
+    fs::copy_file(GFC_EXAMPLES_DIR "/flows/festival.json", directory / "here" / "festival.json");
     const fs::path previous = fs::current_path();
     fs::current_path(directory / "here"); // every test runs in a process of its own
 
@@ -136,8 +136,8 @@ TEST_F(AppTest, FindsTheLibraryOfAFlowNamedRelativeToTheWorkingDirectory)
 TEST_F(AppTest, SkipsFoldersOtherFilesAndTheRestOnceTheLibraryIsFound)
 {
     fs::create_directories(directory / "busy" / "folder.json"); // a folder, even with a supported extension
-    fs::copy_file(GFC_EXAMPLES_DIR "/power/power.events.json", directory / "busy" / "a_power.json");
-    fs::copy_file(GFC_EXAMPLES_DIR "/power/festival.json", directory / "busy" / "festival.json");
+    fs::copy_file(GFC_EXAMPLES_DIR "/libraries/power.events.json", directory / "busy" / "a_power.json");
+    fs::copy_file(GFC_EXAMPLES_DIR "/flows/festival.json", directory / "busy" / "festival.json");
     write("busy/notes.txt", "not a document");
     write("busy/z_broken.json", "{"); // after the library: no longer read
 
@@ -149,7 +149,50 @@ TEST_F(AppTest, SkipsFoldersOtherFilesAndTheRestOnceTheLibraryIsFound)
     EXPECT_EQ(workspace.flows.size(), 1U);
 }
 
-TEST_F(AppTest, LooksForTheLibraryOfAFlowOnlyInItsOwnFolder)
+TEST_F(AppTest, FindsTheLibraryOfAFlowInTheLibrariesFolderNextToItsFolder)
+{
+    fs::copy(GFC_EXAMPLES_DIR "/libraries", directory / "libraries");
+    fs::copy(GFC_EXAMPLES_DIR "/flows", directory / "flows");
+    write("libraries/broken.json", "{"); // not reported: the user did not name it
+
+    const std::vector<fs::path> flow_only{ directory / "flows" / "festival.json" };
+    const gfc::app::Workspace workspace = gfc::app::load(flow_only, formats);
+
+    EXPECT_TRUE(workspace.diagnostics.empty()) << messages(workspace).front();
+    EXPECT_EQ(workspace.library_count, 1U);
+    EXPECT_EQ(workspace.flows.size(), 1U);
+}
+
+TEST_F(AppTest, FindsTheLibrariesFolderFromTheFolderOfTheFlow)
+{
+    fs::copy(GFC_EXAMPLES_DIR "/libraries", directory / "libraries");
+    fs::copy(GFC_EXAMPLES_DIR "/flows", directory / "flows");
+    const fs::path previous = fs::current_path();
+    fs::current_path(directory / "flows"); // every test runs in a process of its own
+
+    const std::vector<fs::path> relative{ "festival.json" };
+    const gfc::app::Workspace workspace = gfc::app::load(relative, formats);
+    fs::current_path(previous);
+
+    EXPECT_TRUE(workspace.diagnostics.empty());
+    EXPECT_EQ(workspace.flows.size(), 1U);
+}
+
+TEST_F(AppTest, PrefersTheLibraryInTheFlowsOwnFolder)
+{
+    fs::copy(GFC_EXAMPLES_DIR "/libraries", directory / "flows");
+    fs::copy(GFC_EXAMPLES_DIR "/flows", directory / "flows");
+    fs::create_directories(directory / "libraries");
+    write("libraries/power.json", R"({"format": "gfc.library/1", "library": {"id": "power.events"}})"); // invalid: no version
+
+    const std::vector<fs::path> flow_only{ directory / "flows" / "festival.json" };
+    const gfc::app::Workspace workspace = gfc::app::load(flow_only, formats);
+
+    EXPECT_TRUE(workspace.diagnostics.empty()) << messages(workspace).front();
+    EXPECT_EQ(workspace.library_count, 1U);
+}
+
+TEST_F(AppTest, DoesNotLookForTheLibraryOfAFlowInOtherFolders)
 {
     const std::vector<fs::path> flow_only{ directory / "festival.json" }; // the library is in nested/
     const gfc::app::Workspace workspace = gfc::app::load(flow_only, formats);

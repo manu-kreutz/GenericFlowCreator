@@ -19,7 +19,7 @@ namespace {
 {
     static const gfc::editor::Document s_DOCUMENT = []
     {
-        const std::array paths{ std::filesystem::path{ GFC_EXAMPLES_DIR } / "power" };
+        const std::array paths{ std::filesystem::path{ GFC_EXAMPLES_DIR } };
         return gfc::editor::Document::open(paths, gfc::data::FormatSet{ { gfc::io::json::format() } });
     }();
     return s_DOCUMENT;

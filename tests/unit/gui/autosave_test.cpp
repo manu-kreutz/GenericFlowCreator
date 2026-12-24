@@ -62,7 +62,8 @@ protected:
     {
         fs::remove_all(root);
         fs::create_directories(root);
-        fs::copy(fs::path{ GFC_EXAMPLES_DIR } / "power", root / "documents");
+        fs::copy(GFC_EXAMPLES_DIR "/libraries", root / "documents");
+        fs::copy(GFC_EXAMPLES_DIR "/flows", root / "documents");
         const std::array paths{ root / "documents" };
         session.open(paths);
     }

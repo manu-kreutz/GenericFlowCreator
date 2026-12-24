@@ -6,7 +6,7 @@ Vulkan + Dear ImGui with docking (GUI-001, GUI-007) and uses the same modules as
 is identical in both front-ends.
 
 Start it with the files or folders to open, e.g. `build/gcc-debug/src/gui/app/GenericFlowCreator
-examples/power`. Files and folders can also be dropped onto the window or opened with File > Open.
+examples`. Files and folders can also be dropped onto the window or opened with File > Open.
 
 What a user can do today:
 

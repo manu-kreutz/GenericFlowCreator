@@ -211,7 +211,7 @@ The base is a link type of its own and can be used in flows.
 ```
 
 It carries a pin type with an `apparent_power` field `S` over an index set. For a complete cable with
-voltage drop and fault loop checks see `examples/power/power.events.json`.
+voltage drop and fault loop checks see `examples/libraries/power.events.json`.
 
 ## Design checklist
 

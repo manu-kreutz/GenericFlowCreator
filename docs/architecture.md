@@ -11,7 +11,8 @@ are not compiled into the application. They are described in JSON files and coll
 **libraries**. GFC checks every connection for physical compatibility and evaluates formulas that are
 also defined in JSON, so problems become visible while the flow is being built (GEN-001…003).
 
-The first use case is the **power plan of a festival** ([examples/power](https://github.com/manu-kreutz/GenericFlowCreator/tree/main/examples/power)):
+The first use case is the **power plan of a festival** ([library](https://github.com/manu-kreutz/GenericFlowCreator/blob/main/examples/libraries/power.events.json),
+[flow](https://github.com/manu-kreutz/GenericFlowCreator/blob/main/examples/flows/festival.json)):
 
 ```mermaid
 flowchart RL

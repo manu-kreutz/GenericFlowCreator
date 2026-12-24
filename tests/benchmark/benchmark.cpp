@@ -133,7 +133,7 @@ public:
     {
         const std::string library = "power.events.json";
         std::filesystem::create_directories(_path);
-        const std::filesystem::path example = std::filesystem::path{ GFC_EXAMPLES_DIR } / "power" / library;
+        const std::filesystem::path example = std::filesystem::path{ GFC_EXAMPLES_DIR } / "libraries" / library;
         std::filesystem::copy_file(example, _path / library, std::filesystem::copy_options::overwrite_existing);
         const std::vector<std::filesystem::path> only_library{ _path / library };
         const gfc::app::Workspace loaded = gfc::app::load(only_library, formats);

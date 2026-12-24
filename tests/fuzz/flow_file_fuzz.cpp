@@ -27,7 +27,7 @@ constexpr std::string_view SOURCE = "fuzz";
     static const gfc::model::Catalog s_CATALOG = []
     {
         const gfc::data::FormatSet formats{ { gfc::io::json::format() } };
-        const std::vector<std::filesystem::path> paths{ GFC_EXAMPLES_DIR "/power" };
+        const std::vector<std::filesystem::path> paths{ GFC_EXAMPLES_DIR };
         auto workspace = gfc::app::load(paths, formats);
         if (!workspace.diagnostics.empty() || workspace.catalog.libraries.empty())
         {

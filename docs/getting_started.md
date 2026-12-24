@@ -23,7 +23,7 @@ cmake --workflow --preset gcc-debug
 
 ```bash
 build/gcc-debug/src/cli/gfc-cli evaluate examples             # the command-line tool
-build/gcc-debug/src/gui/app/GenericFlowCreator examples/power # the node editor
+build/gcc-debug/src/gui/app/GenericFlowCreator examples       # the node editor
 ```
 
 The node editor opens the given files and folders; more can be opened with File > Open or dropped onto
@@ -41,7 +41,7 @@ mistakes while you type:
   "format": "gfc.flow/1",
 ```
 
-For a library, use `gfc.library-1.schema.json`. A relative path to a local copy works, too, as in `examples/power`;
+For a library, use `gfc.library-1.schema.json`. A relative path to a local copy works, too, as in `examples`;
 releases contain the schemas in `share/gfc/schemas`. The schema checks only the structure: units, formulas and
 references are checked by `gfc-cli validate`.
 

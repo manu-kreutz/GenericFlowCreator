@@ -31,7 +31,7 @@ static_assert(gfc::editor::SessionOwner<Workbench>);
 /// @return its folder.
 [[nodiscard]] std::filesystem::path example()
 {
-    return std::filesystem::path{ GFC_EXAMPLES_DIR } / "power";
+    return std::filesystem::path{ GFC_EXAMPLES_DIR };
 }
 
 /// @brief The supported file formats, as in main.cpp.

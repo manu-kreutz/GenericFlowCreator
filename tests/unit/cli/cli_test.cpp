@@ -107,9 +107,9 @@ TEST(CliRun, FailsWhenAnyFlowFails)
     // The overloaded flow comes first, so the festival is evaluated after a failure.
     const auto result = run({
         "evaluate",
-        GFC_EXAMPLES_DIR "/power/power.events.json",
+        GFC_EXAMPLES_DIR "/libraries/power.events.json",
         GFC_TEST_DATA_DIR "/overloaded.json",
-        GFC_EXAMPLES_DIR "/power/festival.json",
+        GFC_EXAMPLES_DIR "/flows/festival.json",
     });
     EXPECT_EQ(result.exit_code, ExitCode::VALIDATION_FAILED);
     EXPECT_TRUE(result.out.contains("phase current 41.19 A exceeds the rating of 32 A"));
@@ -118,15 +118,16 @@ TEST(CliRun, FailsWhenAnyFlowFails)
 
 TEST(CliRun, FailsOnInvalidFiles)
 {
-    // A flow without its library: the library is looked for only next to the flow.
+    // A flow without its library: there is none in its folder or in a folder "libraries" next to it.
     const auto result = run({ "validate", GFC_TEST_DATA_DIR "/overloaded.json" });
     EXPECT_EQ(result.exit_code, ExitCode::VALIDATION_FAILED);
     EXPECT_TRUE(result.err.contains("library 'power.events' is not loaded"));
 }
 
-TEST(CliRun, ValidatesAFlowWithTheLibraryNextToIt)
+TEST(CliRun, ValidatesAFlowWithoutNamingItsLibrary)
 {
-    const auto result = run({ "validate", GFC_EXAMPLES_DIR "/power/festival.json" });
+    // The library is in the folder "libraries" next to the flow's folder.
+    const auto result = run({ "validate", GFC_EXAMPLES_DIR "/flows/festival.json" });
     EXPECT_EQ(result.exit_code, ExitCode::SUCCESS) << result.err;
 }
 

@@ -102,7 +102,8 @@ Follow [reference/changes.md](reference/changes.md). In short:
 
 ## Where to save
 
-Ask where the file should go if the user did not say. Adding files under `examples/` changes the
+Ask where the file should go if the user did not say. Examples go to `examples/libraries` or `examples/flows`,
+depending on what they are. Adding files under `examples/` changes the
 counts that `tests/system/CMakeLists.txt` expects (`system.cli.validate_examples` and others match
 "N library file(s), N flow file(s)"); update those tests in the same change, or save elsewhere.
 
