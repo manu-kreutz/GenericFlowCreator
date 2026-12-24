@@ -1,0 +1,12 @@
+{
+  "$schema": "../../../../schemas/gfc.flow-1.schema.json",
+  "format": "gfc.flow/1",
+  "libraries": ["report.test"],
+  "nodes": [
+    { "id": "a", "type": "source", "label": "Source A" },
+    { "id": "b", "type": "sink" }
+  ],
+  "links": [
+    { "from": "a.out", "to": "b.in[1]", "type": "cable", "label": "Long cable" }
+  ]
+}

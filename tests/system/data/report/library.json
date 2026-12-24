@@ -1,0 +1,48 @@
+{
+  "$schema": "../../../../schemas/gfc.library-1.schema.json",
+  "format": "gfc.library/1",
+  "library": { "id": "report.test", "version": "0.1.0", "description": "Produces every member of a report" },
+  "index_sets": { "sides": ["left", "right"] },
+  "pin_types": [
+    { "id": "flow", "fields": [ { "name": "P", "kind": "power", "over": "sides" } ] }
+  ],
+  "node_types": [
+    {
+      "id": "source",
+      "title": "Source",
+      "parameters": [
+        { "name": "P", "kind": "power", "default": "0.1 kW" },
+        { "name": "way", "kind": "length", "default": "1 km" },
+        { "name": "duration", "kind": "duration", "default": "3 s" }
+      ],
+      "pins": [ { "name": "out", "direction": "output", "type": "flow" } ],
+      "values": [
+        { "name": "speed", "formula": "way / duration" },
+        { "name": "third", "formula": "P / 3" }
+      ],
+      "outputs": { "out.P": "third" },
+      "checks": [ { "condition": "P > 0 W", "severity": "error", "message": "no power" } ]
+    },
+    {
+      "id": "sink",
+      "title": "Sink",
+      "parameters": [ { "name": "zero", "kind": "power", "default": "0 W" } ],
+      "pins": [ { "name": "in", "direction": "input", "type": "flow", "count": 2 } ],
+      "values": [
+        { "name": "sum", "kind": "power", "formula": "sum(in[*].P)" },
+        { "name": "used", "formula": "sum > 0 W" },
+        { "name": "broken", "formula": "sum / zero" }
+      ]
+    }
+  ],
+  "link_types": [
+    {
+      "id": "cable",
+      "title": "Cable",
+      "carries": "flow",
+      "parameters": [ { "name": "length", "kind": "length", "default": "50 m" } ],
+      "checks": [ { "condition": "length < 10 m", "severity": "warning", "message": "{length} is long" } ],
+      "caption": "{length}"
+    }
+  ]
+}

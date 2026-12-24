@@ -1,0 +1,302 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://manu-kreutz.github.io/GenericFlowCreator/schemas/gfc.report-1.schema.json",
+  "title": "GFC report",
+  "description": "What \"gfc-cli validate --format json\" and \"gfc-cli evaluate --format json\" print. Later releases may add members, so ignore the ones you do not know.",
+  "type": "object",
+  "required": [
+    "format",
+    "command",
+    "valid",
+    "library_files",
+    "flow_files",
+    "diagnostics",
+    "flows"
+  ],
+  "properties": {
+    "format": {
+      "const": "gfc.report/1",
+      "description": "Format and version of this document."
+    },
+    "command": {
+      "enum": [
+        "validate",
+        "evaluate"
+      ],
+      "description": "The command that was run."
+    },
+    "valid": {
+      "type": "boolean",
+      "description": "Whether neither a file nor a flow has errors; warnings are allowed. Exit code 0 if true, otherwise 1."
+    },
+    "library_files": {
+      "type": "integer",
+      "description": "Number of library files found.",
+      "minimum": 0
+    },
+    "flow_files": {
+      "type": "integer",
+      "description": "Number of flow files found.",
+      "minimum": 0
+    },
+    "diagnostics": {
+      "type": "array",
+      "description": "Problems found while the files were loaded.",
+      "items": {
+        "$ref": "#/$defs/diagnostic"
+      }
+    },
+    "flows": {
+      "type": "array",
+      "description": "Results of every flow that loaded without errors; empty after \"validate\".",
+      "items": {
+        "$ref": "#/$defs/flow"
+      }
+    }
+  },
+  "$defs": {
+    "diagnostic": {
+      "type": "object",
+      "description": "A problem and where it is.",
+      "required": [
+        "severity",
+        "message"
+      ],
+      "properties": {
+        "severity": {
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ],
+          "description": "How serious the problem is."
+        },
+        "message": {
+          "type": "string",
+          "description": "Description for people; the wording may change."
+        },
+        "source": {
+          "type": "string",
+          "description": "Path of the file; for a problem of a node or link, the node id or the link."
+        },
+        "pointer": {
+          "type": "string",
+          "description": "JSON pointer (RFC 6901) to the place in the file or, for a problem of a node or link, in its type."
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Column in the formula at that place, counted from 1."
+        }
+      }
+    },
+    "flow": {
+      "type": "object",
+      "description": "Results of a flow.",
+      "required": [
+        "path",
+        "nodes",
+        "links"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path of the flow file."
+        },
+        "nodes": {
+          "type": "array",
+          "description": "Results of all nodes, in the order of the flow.",
+          "items": {
+            "$ref": "#/$defs/node"
+          }
+        },
+        "links": {
+          "type": "array",
+          "description": "Results of the links that have a type, in the order of the flow.",
+          "items": {
+            "$ref": "#/$defs/link"
+          }
+        }
+      }
+    },
+    "node": {
+      "type": "object",
+      "description": "Results of a node.",
+      "required": [
+        "id",
+        "type",
+        "values",
+        "outputs",
+        "checks",
+        "diagnostics"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id of the node."
+        },
+        "type": {
+          "type": "string",
+          "description": "Id of the node type."
+        },
+        "label": {
+          "type": "string",
+          "description": "Name shown to users, if the node has one."
+        },
+        "values": {
+          "type": "array",
+          "description": "Computed values in the order of the definition; those after a failed formula are missing.",
+          "items": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        "outputs": {
+          "type": "array",
+          "description": "Fields of the output pins, named <pin>.<field>.",
+          "items": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "description": "Outcomes of all checks; empty if the evaluation failed.",
+          "items": {
+            "$ref": "#/$defs/check"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "description": "Why the evaluation failed, e.g. a division by zero.",
+          "items": {
+            "$ref": "#/$defs/diagnostic"
+          }
+        }
+      }
+    },
+    "link": {
+      "type": "object",
+      "description": "Results of a link.",
+      "required": [
+        "from",
+        "to",
+        "type",
+        "values",
+        "checks",
+        "diagnostics"
+      ],
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "Output pin, written as in the flow file."
+        },
+        "to": {
+          "type": "string",
+          "description": "Input pin, written as in the flow file; it identifies the link."
+        },
+        "type": {
+          "type": "string",
+          "description": "Id of the link type."
+        },
+        "label": {
+          "type": "string",
+          "description": "Name shown to users, if the link has one."
+        },
+        "caption": {
+          "type": "string",
+          "description": "Short text shown on the link, e.g. 50 m, if its type defines one."
+        },
+        "values": {
+          "type": "array",
+          "description": "Computed values in the order of the definition; those after a failed formula are missing.",
+          "items": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "description": "Outcomes of all checks; empty if the evaluation failed.",
+          "items": {
+            "$ref": "#/$defs/check"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "description": "Why the evaluation failed, e.g. a division by zero.",
+          "items": {
+            "$ref": "#/$defs/diagnostic"
+          }
+        }
+      }
+    },
+    "value": {
+      "type": "object",
+      "description": "A computed value.",
+      "required": [
+        "name",
+        "value"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the value."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Kind of quantity, e.g. apparent_power; missing if the library names none."
+        },
+        "value": {
+          "description": "The exact value: a number or true/false. For a value over an index set, an object with one element per label, e.g. {\"L1\": 51.8, \"L2\": 45.8}.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/element"
+            },
+            {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "$ref": "#/$defs/element"
+              }
+            }
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "description": "SI unit of the numbers without a prefix, e.g. W, VA or m*s^-1; 1 without a dimension. Missing for true/false."
+        }
+      }
+    },
+    "element": {
+      "type": [
+        "number",
+        "boolean"
+      ],
+      "description": "A number in the SI unit, or true/false."
+    },
+    "check": {
+      "type": "object",
+      "description": "Outcome of a check.",
+      "required": [
+        "severity",
+        "passed"
+      ],
+      "properties": {
+        "severity": {
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ],
+          "description": "How serious it is if the check fails."
+        },
+        "passed": {
+          "type": "boolean",
+          "description": "Whether the condition is met."
+        },
+        "message": {
+          "type": "string",
+          "description": "What is wrong; only if the check failed."
+        }
+      }
+    }
+  }
+}

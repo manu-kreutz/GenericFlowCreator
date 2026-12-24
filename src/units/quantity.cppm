@@ -421,6 +421,27 @@ namespace detail {
     return std::format("{:.{}g} {}", shown, SIGNIFICANT_DIGITS, unit->symbol);
 }
 
+/// @brief Names the coherent SI unit in which values are stored, e.g. "W" for a power.
+/// Unnamed values use the first kind with the same dimension, as in `formatValue`.
+/// @param[in] dimension  the dimension of the value.
+/// @param[in] kind       its kind, if named.
+/// @param[in] registry   the known units.
+/// @return the unit of the kind with factor 1; if there is none, the SI base units, e.g. "m*s^-1".
+[[nodiscard]] std::string coherentUnit(const Dimension & dimension, std::optional<KindId> kind, const Registry & registry)
+{
+    static constexpr double COHERENT_FACTOR = 1.0;
+    if (!kind.has_value())
+    {
+        kind = registry.findKindByDimension(dimension);
+    }
+    const auto is_coherent = [&kind](const Unit & unit)
+    {
+        return unit.kind == kind && std::equal_to<>{}(unit.factor, COHERENT_FACTOR);
+    };
+    const auto unit = core::findFirstIf(registry.units(), is_coherent);
+    return unit.has_value() ? unit->symbol : toString(dimension);
+}
+
 /// @brief Formats a quantity, see `formatValue`.
 /// @param[in] quantity  the quantity.
 /// @param[in] registry  the known units.

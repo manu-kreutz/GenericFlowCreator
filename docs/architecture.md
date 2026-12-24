@@ -1,6 +1,6 @@
 # GenericFlowCreator (GFC) – Architecture
 
-> **Status:** Draft v0.4 · Traces to [requirements.md](requirements.md) (Draft v0.13).
+> **Status:** Draft v0.4 · Traces to [requirements.md](requirements.md) (Draft v0.14).
 > Describes the code as it is; change this document together with the code. All diagrams are
 > [Mermaid](https://mermaid.js.org) (DOC-007); they render on GitHub and in the Sphinx documentation.
 
@@ -108,7 +108,7 @@ flowchart TB
 | `gfc.engine` (`gfc_engine`) | Evaluation of flows | model | – |
 | `gfc.app` (`gfc_app`) | Use cases shared by front-ends: load, validate, save | model | – |
 | `gfc.io.json` (`gfc_io_json`) | JSON format | data | nlohmann/json (private) |
-| `gfc.cli` (`gfc_cli_lib`, `gfc-cli`) | Command-line front-end | app, engine | – |
+| `gfc.cli` (`gfc_cli_lib`, `gfc-cli`) | Command-line front-end: text for people, a report document for scripts | app, engine | – |
 | `gfc_gui` (`gfc.ui`, `gfc.editor`, `gfc.gui.settings`, `gfc.gui.app`, backends) | GUI front-end: node editor, panels, commands, settings (see `src/gui/README.md`) | app, engine, model, io.json | Dear ImGui (docking), GLFW, Vulkan (private to the backends and `gfc.gui.app`) |
 
 Only `gfc.units` exposes a third-party library (mp-units) to its users, because quantities are the
@@ -302,6 +302,10 @@ mistakes while typing:
 
 A schema checks the structure only. Units, formulas, references and duplicate keys need `gfc-cli validate`. A
 system test compares the schemas with the decoder, so that they cannot drift apart (D-26).
+
+`gfc-cli --format json` writes a third format, the report `gfc.report/1` with its own
+[schema](https://manu-kreutz.github.io/GenericFlowCreator/schemas/gfc.report-1.schema.json) (CLI-004, D-28). It
+holds all diagnostics and results, with exact values in SI units; `src/cli/README.md` has an example.
 
 ### 8.1 Library (`gfc.library/1`)
 

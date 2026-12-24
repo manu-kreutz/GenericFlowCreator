@@ -86,6 +86,8 @@ Everything runs inside the **dev container**. The host only needs Docker and VS 
    ```
 
 > [!TIP]
+> For scripts, `--format json` prints one document with exact values in SI units ([example](src/cli/README.md)).
+>
 > `evaluate` prints the tree from the generator down to every consumer and ends with
 > `10 node(s), 8 link(s) with a type, 0 error(s), 2 warning(s)`: the food court's phase imbalance and the voltage
 > drop on its 75 m cable, both in the picture above.
@@ -258,7 +260,7 @@ Every directory below has its own `README.md` with its purpose and Mermaid diagr
 | [src/app](src/app)         | `gfc.app`: loading, validating and saving, shared by all front-ends |
 | [src/cli](src/cli)         | `gfc-cli` and its testable `gfc.cli` module |
 | [src/gui](src/gui)         | GenericFlowCreator, the node editor: `gfc.ui` (GUI values, commands), `gfc.editor` (editing, undo, painting), `gfc.gui.settings`, `gfc.gui.app` (panels, docking, menus) and the GLFW + Vulkan + Dear ImGui backends |
-| [schemas](schemas)         | JSON schemas of library and flow files, for editors |
+| [schemas](schemas)         | JSON schemas of library and flow files, for editors, and of the `gfc-cli` report |
 | [examples](examples)       | `libraries/` with node and link types, `flows/` that use them; starting with the festival power plan |
 | [tests](tests)             | unit, system and fuzz tests |
 | [docker](docker)           | runtime container image of `gfc-cli` (published to GHCR) |

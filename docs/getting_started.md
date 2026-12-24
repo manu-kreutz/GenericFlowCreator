@@ -30,6 +30,18 @@ The node editor opens the given files and folders; more can be opened with File 
 the window. Its settings and panel layout are kept in `~/.config/GenericFlowCreator/` (see
 `src/gui/README.md`). The `gcc-coverage` and `gcc-fuzz` builds contain no GUI executable.
 
+## Use the results in a script
+
+`--format json` prints one document with exact values in SI units instead of text. This lists the failed checks of
+every node (`jq` is a command-line JSON processor, not part of the dev container):
+
+```bash
+gfc-cli evaluate --format json . | jq '.flows[].nodes[] | {id, failed: [.checks[] | select(.passed | not) | .message]}'
+```
+
+The exit code stays 0 without errors and 1 with errors. All members are described in
+`schemas/gfc.report-1.schema.json`.
+
 ## Write libraries and flows in VS Code
 
 Name the JSON schema in the first line of a file. VS Code then completes members, explains them and marks

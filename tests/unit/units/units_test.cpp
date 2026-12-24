@@ -162,6 +162,27 @@ TEST(FormatValue, ChoosesReadableUnits)
     EXPECT_EQ(gfc::units::formatValue(1500.0, POWER, std::nullopt, registry), "1.5 kW");
 }
 
+TEST(CoherentUnit, IsTheUnitValuesAreStoredIn)
+{
+    Registry registry = Registry::builtin();
+    const auto unit_of = [&registry](std::string_view text)
+    {
+        const auto quantity = gfc::units::parseQuantity(text, registry);
+        return gfc::units::coherentUnit(quantity->dimension, quantity->kind, registry);
+    };
+    EXPECT_EQ(unit_of("2 kW"), "W");
+    EXPECT_EQ(unit_of("2 kVA"), "VA"); // the same dimension, but another kind
+    EXPECT_EQ(unit_of("5 g"), "kg");
+    EXPECT_EQ(unit_of("20 %"), "1");
+    EXPECT_EQ(unit_of("3 V*A"), "W"); // unnamed: the first kind with this dimension, as in formatValue
+    EXPECT_EQ(unit_of("3 km/h"), "m*s^-1");
+
+    const auto speed = registry.addKind("speed", gfc::units::parseUnit("m/s", registry)->dimension);
+    ASSERT_TRUE(speed.has_value());
+    ASSERT_TRUE(registry.addUnit({ .symbol = "knot", .kind = *speed, .factor = 0.5, .display = true }).has_value());
+    EXPECT_EQ(unit_of("3 knot"), "m*s^-1"); // the kind has no unit with factor 1
+}
+
 TEST(Units, CoversParserCorners)
 {
     const Registry registry = Registry::builtin();
