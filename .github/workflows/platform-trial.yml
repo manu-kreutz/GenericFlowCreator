@@ -10,45 +10,42 @@ permissions:
   contents: read
 
 concurrency:
-  group: platform-trial-8
+  group: platform-trial-9
   cancel-in-progress: true
 
 env:
   OPTIONS: -G Ninja -DCMAKE_BUILD_TYPE=Release -DGFC_BUILD_GUI=OFF -DGFC_WARNINGS_AS_ERRORS=OFF
 
 jobs:
-  # linux-arm64: works completely, see the runs of commits 5cce0cd to 4180b01
+  # The five targets themselves are finished: see docs/platforms.md on main for the results and runs. This
+  # job tests the packages for Linux ARM64 with the workflows of the branch feat/linux-arm64.
+  package:
+    permissions: # may publish a new dev container image
+      contents: read
+      packages: write
+    uses: ./.github/workflows/package.yml
+    with:
+      suffix: linux-arm64
+      arch: arm64
 
-  # macos-arm64: gfc-cli, the tests and the node editor work, see the run of commit 16868ec
-
-  # windows-x86_64: gfc-cli and the node editor work, two tests fail, see the run of commit 16e8a97
-
-  windows-arm64:
-    runs-on: windows-11-arm
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: bash
+  plain-ubuntu:
+    needs: package
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The tests contain Unix-style paths of the repository (/d/a/...), which Windows looks for in D:\d\a.
-      - name: Make the Unix-style paths valid for Windows programs
-        shell: pwsh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: gfc-*
+          merge-multiple: true
+          path: dist
+      - name: Start the unpacked programs
         run: |
-          $drive = (Get-Location).Drive.Name
-          New-Item -ItemType Junction -Path "${drive}:\$($drive.ToLower())" -Target "${drive}:\"
-      - name: Look for a GCC for Windows on ARM64
-        shell: C:\msys64\usr\bin\bash.exe -leo pipefail {0}
-        run: |
-          cd "$(cygpath "$GITHUB_WORKSPACE")"
-          pacman -Sy > /dev/null
-          tools/platform_trial/step.sh "Cross compiler" pacman --noconfirm -S mingw-w64-cross-mingwarm64-gcc
-          export PATH="/opt/bin:$PATH"
-          tools/platform_trial/step.sh "Its files" bash -c "ls /opt/bin | paste -sd ' '; find /opt -name 'libstdc++.modules.json' -o -name 'std.cc'"
-          tools/platform_trial/step.sh "Small program" tools/platform_trial/probe.sh aarch64-w64-mingw32-g++ -static "$PWD/tools/platform_trial/handler.cpp"
-          tools/platform_trial/step.sh "Tools" pacman --noconfirm -S --needed git cmake ninja python
-          aarch64-w64-mingw32-g++ -std=c++26 -fcontracts -c tools/platform_trial/handler.cpp -o /tmp/handler.o
-          aarch64-w64-mingw32-ar rcs /tmp/libhandler.a /tmp/handler.o
-          tools/platform_trial/step.sh "Configure" cmake -B build/trial $OPTIONS -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64 -DCMAKE_CXX_COMPILER=aarch64-w64-mingw32-g++ -DCMAKE_C_COMPILER=aarch64-w64-mingw32-gcc -DCMAKE_EXE_LINKER_FLAGS=-static -DCMAKE_CXX_STANDARD_LIBRARIES=/tmp/libhandler.a
-          tools/platform_trial/step.sh "Build gfc-cli and tests" cmake --build build/trial -- -k 0
-          tools/platform_trial/step.sh "Tests" env -u CI ctest --test-dir build/trial -j4 --output-on-failure
+          tools/platform_trial/step.sh "Archives" bash -c "cd dist && ls -l && sha256sum --check *.sha256"
+          for name in gfc gfc-gui; do tar -C dist -xzf "dist/${name}-linux-arm64.tar.gz"; done
+          cli=dist/gfc-linux-arm64/bin/gfc-cli
+          gui=dist/gfc-gui-linux-arm64/bin/GenericFlowCreator
+          tools/platform_trial/step.sh "Newest glibc needed" bash -c "for f in ${cli} ${gui}; do file -b \$f | cut -c1-80; objdump -T \$f | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1; done; ldd --version | head -1"
+          tools/platform_trial/step.sh "gfc-cli" bash -c "${cli} --version; ${cli} validate dist/gfc-linux-arm64/share/gfc/examples"
+          sudo apt-get update > /dev/null && sudo apt-get install -y xvfb libvulkan1 mesa-vulkan-drivers > /dev/null
+          tools/platform_trial/step.sh "Node editor" tools/smoke_test_gui.sh "${gui}" dist/gfc-gui-linux-arm64/share/gfc/examples
