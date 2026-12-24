@@ -111,6 +111,12 @@ RUN apt-get update \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
+# --- Virtual display for the smoke test of the packaged node editor (tools/smoke_test_gui.sh, DEV-010) ---
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends xvfb \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
 # --- Node.js (runtime for the Claude Code CLI used by the VS Code extension, DEV-003) ---
 RUN curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
     && apt-get install -y --no-install-recommends nodejs \

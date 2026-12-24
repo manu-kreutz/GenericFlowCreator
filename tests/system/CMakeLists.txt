@@ -1,10 +1,11 @@
 # ==================================================================================================
-# tests/system - system tests of the real gfc-cli executable (TST-003)
+# tests/system - system tests of the real executables (TST-003)
 # ==================================================================================================
 # Purpose  : Runs gfc-cli like a user does and checks exit codes and output: help and version, the
-#            shipped examples, invalid inputs that must be rejected, and the JSON schemas.
-# Inputs   : target gfc_cli; GFC_TEST_FIXTURES (tests/CMakeLists.txt)
-# Provides : CTest tests system.cli.* and system.schemas.*
+#            shipped examples, invalid inputs that must be rejected, and the JSON schemas. Of the node
+#            editor, only what works without a window (tools/smoke_test_gui.sh does the rest).
+# Inputs   : targets gfc_cli and, with GFC_BUILD_GUI, gfc_gui; GFC_TEST_FIXTURES (tests/CMakeLists.txt)
+# Provides : CTest tests system.cli.*, system.gui.* and system.schemas.*
 # Usage    : ctest --preset gcc-debug -R system
 # ==================================================================================================
 
@@ -26,6 +27,21 @@ set_tests_properties(system.cli.unknown_option PROPERTIES WILL_FAIL TRUE)
 
 add_test(NAME system.cli.no_option COMMAND gfc_cli)
 set_tests_properties(system.cli.no_option PROPERTIES WILL_FAIL TRUE)
+
+# The node editor answers these without a display or a graphics driver.
+if (GFC_BUILD_GUI)
+    add_test(NAME system.gui.version COMMAND gfc_gui --version)
+    set_tests_properties(
+        system.gui.version PROPERTIES PASS_REGULAR_EXPRESSION
+                                      "^GenericFlowCreator ${PROJECT_VERSION}\n$"
+    )
+    add_test(NAME system.gui.help COMMAND gfc_gui --help)
+    set_tests_properties(
+        system.gui.help PROPERTIES PASS_REGULAR_EXPRESSION "Usage: GenericFlowCreator"
+    )
+    add_test(NAME system.gui.unknown_option COMMAND gfc_gui --does-not-exist)
+    set_tests_properties(system.gui.unknown_option PROPERTIES WILL_FAIL TRUE)
+endif ()
 
 # --- Shipped examples -----------------------------------------------------------------------------
 # The examples are valid and evaluate without errors; the festival has two known warnings.

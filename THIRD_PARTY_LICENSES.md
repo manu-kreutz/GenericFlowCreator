@@ -3,7 +3,7 @@
 GenericFlowCreator is released under the [MIT License](LICENSE). It contains or uses the software below,
 whose licences are all compatible with it (DEP-014).
 
-The release archive and the container image contain this file and, in `share/doc/gfc/licenses/`, the
+The release archives and the container image contain this file and, in `share/doc/gfc/licenses/`, the
 original licence text of everything that is compiled into the program.
 
 ## Dependencies
@@ -26,7 +26,7 @@ build uses, so a new or updated dependency without its entry here fails the chec
 
 ## Code of other authors inside the dependencies
 
-Some dependencies contain code of other authors that their own licence file does not name:
+Some code of other authors is compiled in, too, without being named in the licence files above:
 
 | Inside | Code | Copyright | Licence |
 |--------|------|-----------|---------|
@@ -39,6 +39,7 @@ Some dependencies contain code of other authors that their own licence file does
 | imgui | font ProggyForever | Copyright (c) 2026 Disco Hello, Copyright (c) 2019, 2023 Tristan Grimmer | MIT |
 | glfw | gamepad mappings (SDL) | Copyright (C) 1997-2013 Sam Lantinga | Zlib |
 | glfw | Wayland protocol descriptions | the authors named in `deps/wayland` of GLFW | MIT |
+| Vulkan headers of the system | Vulkan-Hpp, the C++ interface of Vulkan (GUI) | Copyright 2015-2025 The Khronos Group Inc. | Apache-2.0 OR MIT, used under MIT |
 
 The text of the MIT licence is the same for all of them; it is in `LICENSE`, with GFC's own copyright line.
 
@@ -46,8 +47,8 @@ The text of the MIT licence is the same for all of them; it is in `LICENSE`, wit
 
 The C++ runtime of GCC (`libstdc++`, `libgcc`) is under GPL-3.0-or-later with the
 [GCC Runtime Library Exception 3.1](https://www.gnu.org/licenses/gcc-exception-3.1.html). The exception
-allows programs compiled with GCC to contain the runtime under any licence. The released `gfc-cli`
-therefore has the runtime compiled in; the archive ships no separate runtime library.
+allows programs compiled with GCC to contain the runtime under any licence. The released programs
+therefore have the runtime compiled in; the archives ship no separate runtime library.
 
 ## Not part of a release
 

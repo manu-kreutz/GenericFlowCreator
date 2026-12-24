@@ -423,7 +423,8 @@ private:
         const auto best = std::ranges::max_element(devices, {}, rating);
         if (best == devices.end() || rating(*best) == GpuRating::UNSUITABLE)
         {
-            throw std::runtime_error{ "no GPU supports Vulkan 1.3 with dynamic rendering and presenting to the window" };
+            throw std::runtime_error{ "no graphics device supports Vulkan 1.3 with dynamic rendering for this window: "
+                                      "update the graphics driver" };
         }
         return std::move(*best);
     }

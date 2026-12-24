@@ -4,7 +4,7 @@
 # Purpose  : The application window: events, custom window chrome and the Vulkan surface. Satisfies
 #            the gfc::ui::PlatformBackend concept.
 # Provides : library gfc_ui_glfw (alias gfc::ui_glfw), C++ module gfc.ui.glfw
-# Depends  : public  gfc::ui glfw Vulkan::Vulkan
+# Depends  : public  gfc::ui glfw Vulkan::Headers
 #            private X11::X11 (if found) gfc::project_warnings
 # Usage    : target_link_libraries(<target> PRIVATE gfc::ui_glfw)
 # Notes    : On X11 the window manager moves and resizes the window (_NET_WM_MOVERESIZE); without X11
@@ -25,7 +25,7 @@ target_sources(
 # --- Dependencies ---------------------------------------------------------------------------------
 target_link_libraries(
     gfc_ui_glfw
-    PUBLIC gfc::ui glfw Vulkan::Vulkan
+    PUBLIC gfc::ui glfw Vulkan::Headers
     PRIVATE gfc::project_warnings
 )
 # X11 is optional: with it, window moves are handed to the window manager (smooth, snapping).

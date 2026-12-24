@@ -30,6 +30,31 @@ The node editor opens the given files and folders; more can be opened with File 
 the window. Its settings and panel layout are kept in `~/.config/GenericFlowCreator/` (see
 `src/gui/README.md`). The `gcc-coverage` and `gcc-fuzz` builds contain no GUI executable.
 
+## Install a release
+
+Every release on GitHub has two archives for Linux on x86_64 with glibc 2.38 or newer, such as Ubuntu 24.04 or
+Debian 13. Each contains the program, the examples, the JSON schemas and the licence texts:
+
+| Archive | Program | Needs |
+|---------|---------|-------|
+| `gfc-gui-vX.Y.Z-linux-x86_64.tar.gz` | the node editor, `GenericFlowCreator` | a desktop with X11 or Wayland, a graphics driver with Vulkan 1.3 |
+| `gfc-vX.Y.Z-linux-x86_64.tar.gz` | the command line, `gfc-cli` | nothing else |
+
+```bash
+tar -xzf gfc-gui-v0.1.0-linux-x86_64.tar.gz
+gfc-gui-v0.1.0-linux-x86_64/bin/GenericFlowCreator gfc-gui-v0.1.0-linux-x86_64/share/gfc/examples
+```
+
+To find the node editor in the applications menu, copy the archive's content to `/usr/local`:
+
+```bash
+sudo cp -r gfc-gui-v0.1.0-linux-x86_64/bin gfc-gui-v0.1.0-linux-x86_64/share /usr/local/
+```
+
+If something is missing on the computer, the node editor says what. On Debian and Ubuntu, `sudo apt install
+libvulkan1 mesa-vulkan-drivers` installs Vulkan for Intel and AMD; NVIDIA cards use the driver of NVIDIA. The log
+is in `~/.local/state/GenericFlowCreator/log/`.
+
 ## Use the results in a script
 
 `--format json` prints one document with exact values in SI units instead of text. This lists the failed checks of
