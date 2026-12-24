@@ -53,6 +53,13 @@ repos:
         language: system
         pass_filenames: false
         files: ^(src/units/catalogue\.cppm|src/expr/evaluate\.cppm|src/model/(library|flow)_io\.cppm|src/cli/cli\.cppm|src/gui/editor/recovery\.cppm|examples/.*\.json|tests/fuzz/dictionaries/.*|tools/make_fuzz_dictionaries\.py)$
+      # Every third-party package is in the licence list, with the version the build uses (DEP-014).
+      - id: licences
+        name: licence list up to date
+        entry: python3 -I tools/check_licenses.py
+        language: system
+        pass_filenames: false
+        files: ^(THIRD_PARTY_LICENSES\.md|cmake/(Dependencies|CPM)\.cmake|tools/check_licenses\.py)$
       # The build-and-test, clang-tidy and documentation hooks run before a push only if the pushed commits change a
       # file they depend on; CI runs both on every pull request anyway (DEV-004). The tests also check
       # the formatting and the function documentation of tools/ and of the Python and shell files in docs/.

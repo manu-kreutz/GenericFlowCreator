@@ -1,6 +1,6 @@
 # GenericFlowCreator (GFC) – Architecture
 
-> **Status:** Draft v0.4 · Traces to [requirements.md](requirements.md) (Draft v0.12).
+> **Status:** Draft v0.4 · Traces to [requirements.md](requirements.md) (Draft v0.13).
 > Describes the code as it is; change this document together with the code. All diagrams are
 > [Mermaid](https://mermaid.js.org) (DOC-007); they render on GitHub and in the Sphinx documentation.
 

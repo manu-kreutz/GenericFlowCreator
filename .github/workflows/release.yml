@@ -62,7 +62,7 @@ jobs:
           docker run --rm -v "\$PWD:/data" ${IMAGE}:${version} validate .
           \`\`\`
 
-          **Archive** (Linux x86_64, glibc 2.38 or newer such as Ubuntu 24.04 or Debian 13; ships its own C++ runtime):
+          **Archive** (Linux x86_64, glibc 2.38 or newer such as Ubuntu 24.04 or Debian 13; needs nothing else):
 
           \`\`\`bash
           sha256sum --check ${archive}.tar.gz.sha256

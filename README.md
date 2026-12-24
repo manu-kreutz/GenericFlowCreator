@@ -292,4 +292,5 @@ GFC stands on the shoulders of these projects. Thank you for the inspiration and
 
 ## License
 
-GenericFlowCreator is released under the [MIT License](LICENSE).
+GenericFlowCreator is released under the [MIT License](LICENSE). The licences of the libraries and fonts
+it contains are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
