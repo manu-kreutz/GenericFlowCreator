@@ -1,8 +1,8 @@
 # Creates a draft GitHub release for a pushed tag vX.Y.Z (DEV-010):
 # install instructions, the tested Linux archives of gfc-cli and the node editor for x86_64 and ARM64 with
 # their checksums, and notes generated from the merged PRs (grouped by label, every author and first-time
-# contributor credited). The maintainer writes the highlights into the draft and publishes it. The container
-# workflow publishes the matching image ghcr.io/<owner>/gfc:X.Y.Z for the same tag.
+# contributor credited). The maintainer writes the highlights into the draft and publishes it. The workflow
+# Packages publishes the matching image ghcr.io/<owner>/gfc:X.Y.Z for the same tag.
 name: Release
 
 on:

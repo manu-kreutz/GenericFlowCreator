@@ -1,8 +1,9 @@
 # Builds, tests and packages gfc-cli and the node editor as self-contained Linux archives (DEV-010,
-# DEV-013), on a computer with the processor they are for. Reused by the release workflow (all archives
-# attached to the GitHub release) and the container workflow (gfc-cli copied into the image), so both ship
-# exactly the same, tested binary. The artifacts are named like the archives: gfc-<suffix>, gfc-gui-<suffix>.
-name: Package
+# DEV-013), on a computer with the processor they are for. Reused by the workflows Release (all archives
+# attached to the GitHub release) and Packages (pull requests and `main`; gfc-cli copied into the container
+# image), so both build them in the same way. The artifacts are named like the archives: gfc-<suffix>,
+# gfc-gui-<suffix>.
+name: Package (one platform)
 
 on:
   workflow_call:
