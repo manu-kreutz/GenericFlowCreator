@@ -45,6 +45,13 @@ repos:
         entry: actionlint
         language: system
         files: ^\.github/workflows/.*\.ya?ml$
+      # A tag can be moved to other code, a commit cannot (DEV-015). Finds every `uses:` that is neither
+      # local (./) nor `owner/action@<40-digit commit> # vX.Y.Z`.
+      - id: pinned-actions
+        name: GitHub Actions pinned to commits
+        entry: '^\s*(-\s+)?uses:(?!\s*\./)(?!\s*\S+@[0-9a-f]{40} # v\d+\.\d+\.\d+$)'
+        language: pygrep
+        files: ^\.github/workflows/.*\.ya?ml$
       # The fuzzing dictionaries are generated from units, functions, JSON keys, the CLI and the
       # examples; a change to any of them must regenerate the dictionaries (TST-004).
       - id: fuzz-dictionaries

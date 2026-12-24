@@ -1,4 +1,5 @@
-# Keeps the pinned GitHub Actions up to date; commit messages follow DEV-005 (`ci(deps): ...`).
+# Keeps the GitHub Actions, which are pinned to commits (DEV-015), up to date: the commit and the version
+# in the comment. Commit messages follow DEV-005 (`ci(deps): ...`).
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -9,3 +10,7 @@ updates:
       prefix: ci
       include: scope
     labels: [ci, dependencies]
+    # One pull request per week for all actions.
+    groups:
+      actions:
+        patterns: ["*"]

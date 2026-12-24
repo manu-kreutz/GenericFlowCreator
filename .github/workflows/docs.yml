@@ -8,11 +8,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Read only; a job that publishes something gets more (DEV-015).
 permissions:
   contents: read
-  packages: write
-  pages: write
-  id-token: write
+  packages: read
 
 concurrency:
   group: docs-${{ github.event.pull_request.number || github.ref }}
@@ -23,6 +22,9 @@ env:
 
 jobs:
   devcontainer:
+    permissions: # may publish a new dev container image
+      contents: read
+      packages: write
     uses: ./.github/workflows/devcontainer.yml
 
   build:
@@ -35,8 +37,8 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
       options: --user root
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CPM_SOURCE_CACHE }}
           key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
@@ -44,7 +46,7 @@ jobs:
         run: |
           cmake --preset gcc-debug
           cmake --build --preset docs
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: build/gcc-debug/docs/html
 
@@ -52,6 +54,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write # proves to GitHub Pages where the deployment comes from
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -63,7 +68,7 @@ jobs:
       # needs a paid plan). Until then the deployment is skipped with a warning instead of failing main.
       - name: Check that GitHub Pages is enabled
         id: pages
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             try {
@@ -75,6 +80,6 @@ jobs:
                 + 'Enable it under Settings > Pages > Source: GitHub Actions.');
               core.setOutput('enabled', 'false');
             }
-      - uses: actions/deploy-pages@v5
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         if: steps.pages.outputs.enabled == 'true'
         id: deployment
