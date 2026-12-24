@@ -28,8 +28,11 @@ target_link_libraries(
     PUBLIC gfc::ui glfw Vulkan::Headers
     PRIVATE gfc::project_warnings
 )
-# X11 is optional: with it, window moves are handed to the window manager (smooth, snapping).
-find_package(X11)
+# X11 is optional: with it, window moves are handed to the window manager (smooth, snapping). macOS may
+# have the headers, too, but GLFW uses its own window system there.
+if (NOT APPLE)
+    find_package(X11)
+endif ()
 if (X11_FOUND)
     target_link_libraries(gfc_ui_glfw PRIVATE X11::X11)
     target_compile_definitions(gfc_ui_glfw PRIVATE GFC_HAVE_X11)

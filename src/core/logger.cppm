@@ -2,6 +2,15 @@ module;
 
 #include "gfc/contracts.hpp"
 
+#ifdef _WIN32
+// spdlog includes windows.h. NOGDI: without it, windows.h defines ERROR as a macro. x86intrin.h: windows.h
+// declares the same functions as extern "C", which contradicts `import std;` if it comes first.
+#    define NOGDI
+#    if defined(__x86_64__)
+#        include <x86intrin.h>
+#    endif
+#endif
+
 #include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/sinks/stdout_sinks.h>
 #include <spdlog/spdlog.h>

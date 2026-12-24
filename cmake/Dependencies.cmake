@@ -123,6 +123,14 @@ if (GFC_BUILD_GUI)
         imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_IMPL_VULKAN_NO_PROTOTYPES
     )
     target_link_libraries(imgui PUBLIC glfw Vulkan::Headers)
+    if (APPLE)
+        # This file includes headers of macOS that GCC cannot read (blocks, an extension of Apple). Apple's
+        # compiler builds it; both use the same calling conventions, and it needs no standard library.
+        enable_language(OBJCXX)
+        set_source_files_properties(
+            "${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp" PROPERTIES LANGUAGE OBJCXX
+        )
+    endif ()
     # Plain C++ without modules: skip the module dependency scan, which only costs build time.
     set_target_properties(imgui PROPERTIES CXX_SCAN_FOR_MODULES OFF)
 

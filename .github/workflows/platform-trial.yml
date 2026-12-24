@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: platform-trial-2
+  group: platform-trial-3
   cancel-in-progress: true
 
 env:
@@ -58,7 +58,7 @@ jobs:
           tools/platform_trial/step.sh "Homebrew" brew install gcc ninja vulkan-headers vulkan-loader molten-vk
           brew upgrade cmake || true
       - run: tools/platform_trial/step.sh "Small program" tools/platform_trial/probe.sh g++-16
-      - run: tools/platform_trial/step.sh "Configure" cmake -B build/trial $OPTIONS -DCMAKE_CXX_COMPILER=g++-16 -DCMAKE_C_COMPILER=/usr/bin/clang
+      - run: tools/platform_trial/step.sh "Configure" cmake -B build/trial $OPTIONS -DCMAKE_CXX_COMPILER=g++-16 -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_OBJCXX_COMPILER=/usr/bin/clang++
       - run: tools/platform_trial/step.sh "Build gfc-cli and tests" cmake --build build/trial -- -k 0
       - run: tools/platform_trial/step.sh "Tests" env -u CI ctest --test-dir build/trial -j4 --output-on-failure
 
@@ -117,5 +117,7 @@ jobs:
         run: |
           cd "$(cygpath "$GITHUB_WORKSPACE")"
           pacman -Sy > /dev/null
-          tools/platform_trial/step.sh "GCC packages" bash -c "pacman -Ss gcc | grep -E '^[a-z].*(gcc|mingwarm64|aarch64)' | grep -vE 'clangarm64/.*(lib|clang-aarch64-[a-fh-z])' | head -40 | paste -sd ' '"
-          tools/platform_trial/step.sh "Cross compilers" bash -c "pacman -Ssq 'cross.*(arm64|aarch64)' | paste -sd ' '"
+          tools/platform_trial/step.sh "Cross compiler" pacman --noconfirm -S mingw-w64-cross-mingwarm64-gcc
+          export PATH="/opt/bin:$PATH"
+          tools/platform_trial/step.sh "Its files" bash -c "ls /opt/bin | paste -sd ' '; find /opt -name 'libstdc++.modules.json' -o -name 'std.cc'"
+          tools/platform_trial/step.sh "Small program" tools/platform_trial/probe.sh aarch64-w64-mingw32-g++ -static
