@@ -142,7 +142,7 @@ Everything is driven by [CMakePresets.json](CMakePresets.json); every build land
 | `gcc-coverage`   | Tests + gcovr report, fails below 94 % branch coverage (goal: 95 %) (`build/gcc-coverage/coverage/index.html`) |
 | `gcc-asan-ubsan` | All tests under AddressSanitizer + UndefinedBehaviorSanitizer; the first finding aborts the test |
 | `gcc-tsan`       | ThreadSanitizer |
-| `gcc-fuzz`       | AFL++ instrumented fuzz targets (configure + build only, run them with `tools/fuzz.sh build/gcc-fuzz 60`) |
+| `gcc-fuzz`       | AFL++ instrumented fuzz targets only, no unit tests (run them with `tools/fuzz.sh build/gcc-fuzz 60`) |
 
 </details>
 
