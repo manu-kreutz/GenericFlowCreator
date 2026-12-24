@@ -40,6 +40,7 @@
 				"ms-vscode.cpptools",
 				"ms-vscode.cmake-tools",
 				"cheshirekow.cmake-format",
+				"ms-python.python",
 				"cschlosser.doxdocgen",
 				"mermaidchart.vscode-mermaid-chart",
 				"github.vscode-github-actions"
