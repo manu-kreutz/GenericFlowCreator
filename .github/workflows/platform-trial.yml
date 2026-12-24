@@ -1,0 +1,94 @@
+# Feasibility trial for further platforms (issue #28, OP-4). Runs only on the branch trial/platforms, which is
+# not merged. Every step publishes its result as an annotation (tools/platform_trial/step.sh).
+name: Platform trial
+
+on:
+  push:
+    branches: [trial/platforms]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-trial
+  cancel-in-progress: true
+
+env:
+  OPTIONS: -G Ninja -DCMAKE_BUILD_TYPE=Release -DGFC_BUILD_GUI=OFF -DGFC_WARNINGS_AS_ERRORS=OFF
+
+jobs:
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    container: gcc:16.2
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tools
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends python3-venv
+          python3 -m venv /opt/tools && /opt/tools/bin/pip install cmake==4.5.1 ninja jsonschema
+          echo /opt/tools/bin >> "$GITHUB_PATH"
+      - run: tools/platform_trial/step.sh "Small program" tools/platform_trial/probe.sh g++
+      - run: tools/platform_trial/step.sh "Configure" cmake -B build/trial $OPTIONS
+      - run: tools/platform_trial/step.sh "Build gfc-cli and tests" cmake --build build/trial -- -k 0
+      - run: tools/platform_trial/step.sh "Tests" ctest --test-dir build/trial -j4 --output-on-failure
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: arm64, runner: macos-15 }
+          - { name: x86_64, runner: macos-15-intel }
+    name: macos-${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tools
+        run: |
+          tools/platform_trial/step.sh "Homebrew" brew install gcc ninja cmake
+          brew upgrade cmake || true
+      - run: tools/platform_trial/step.sh "Small program" tools/platform_trial/probe.sh g++-16
+      - run: tools/platform_trial/step.sh "Configure" cmake -B build/trial $OPTIONS -DCMAKE_CXX_COMPILER=g++-16 -DCMAKE_C_COMPILER=gcc-16
+      - run: tools/platform_trial/step.sh "Build gfc-cli and tests" cmake --build build/trial -- -k 0
+      - run: tools/platform_trial/step.sh "Tests" env -u CI ctest --test-dir build/trial -j4 --output-on-failure
+
+  windows-x86_64:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      MSYSTEM: UCRT64
+      CHERE_INVOKING: 1
+    defaults:
+      run:
+        shell: C:\msys64\usr\bin\bash.exe -leo pipefail {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Update MSYS2
+        run: pacman --noconfirm -Syuu || true
+      - name: Tools
+        run: >
+          tools/platform_trial/step.sh "MSYS2" pacman --noconfirm -Syu --needed git
+          mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-python
+      - run: tools/platform_trial/step.sh "Small program" tools/platform_trial/probe.sh g++
+      - run: tools/platform_trial/step.sh "Configure" cmake -B build/trial $OPTIONS
+      - run: tools/platform_trial/step.sh "Build gfc-cli and tests" cmake --build build/trial -- -k 0
+      - run: tools/platform_trial/step.sh "Tests" env -u CI ctest --test-dir build/trial -j4 --output-on-failure
+
+  windows-arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Look for a GCC for Windows on ARM64
+        run: |
+          tools/platform_trial/step.sh "MSYS2 folder" ls /c/msys64 || true
+          tools/platform_trial/step.sh "Packages with GCC" /c/msys64/usr/bin/bash.exe -lc "pacman -Sy >/dev/null; pacman -Ssq '^mingw-w64.*-gcc$'; echo ---; pacman -Ss aarch64 | head -20" || true
+          tools/platform_trial/step.sh "Compilers on the runner" bash -c "which -a gcc g++ clang; gcc -dumpmachine; g++ --version" || true
