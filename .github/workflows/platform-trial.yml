@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: platform-trial
+  group: platform-trial-2
   cancel-in-progress: true
 
 env:
@@ -28,13 +28,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tools
         run: |
-          apt-get update && apt-get install -y --no-install-recommends python3-venv
+          apt-get update && apt-get install -y --no-install-recommends python3-venv xvfb mesa-vulkan-drivers libvulkan-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxkbcommon-dev libwayland-dev wayland-protocols extra-cmake-modules pkg-config
           python3 -m venv /opt/tools && /opt/tools/bin/pip install cmake==4.5.1 ninja jsonschema
           echo /opt/tools/bin >> "$GITHUB_PATH"
       - run: tools/platform_trial/step.sh "Small program" tools/platform_trial/probe.sh g++
       - run: tools/platform_trial/step.sh "Configure" cmake -B build/trial $OPTIONS
       - run: tools/platform_trial/step.sh "Build gfc-cli and tests" cmake --build build/trial -- -k 0
       - run: tools/platform_trial/step.sh "Tests" ctest --test-dir build/trial -j4 --output-on-failure
+      - if: ${{ !cancelled() }}
+        run: |
+          tools/platform_trial/step.sh "Configure with the GUI" cmake -B build/trial $OPTIONS -DGFC_BUILD_GUI=ON
+          tools/platform_trial/step.sh "Build the GUI" cmake --build build/trial -- -k 0
+          tools/platform_trial/step.sh "Start the GUI" tools/smoke_test_gui.sh build/trial/src/gui/app/GenericFlowCreator examples
+          tools/platform_trial/step.sh "Tests with the GUI" ctest --test-dir build/trial -j4 --output-on-failure
 
   macos:
     strategy:
@@ -42,7 +48,6 @@ jobs:
       matrix:
         include:
           - { name: arm64, runner: macos-15 }
-          - { name: x86_64, runner: macos-15-intel }
     name: macos-${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -50,12 +55,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tools
         run: |
-          tools/platform_trial/step.sh "Homebrew" brew install gcc ninja cmake
+          tools/platform_trial/step.sh "Homebrew" brew install gcc ninja vulkan-headers vulkan-loader molten-vk
           brew upgrade cmake || true
       - run: tools/platform_trial/step.sh "Small program" tools/platform_trial/probe.sh g++-16
-      - run: tools/platform_trial/step.sh "Configure" cmake -B build/trial $OPTIONS -DCMAKE_CXX_COMPILER=g++-16 -DCMAKE_C_COMPILER=gcc-16
+      - run: tools/platform_trial/step.sh "Configure" cmake -B build/trial $OPTIONS -DCMAKE_CXX_COMPILER=g++-16 -DCMAKE_C_COMPILER=/usr/bin/clang
       - run: tools/platform_trial/step.sh "Build gfc-cli and tests" cmake --build build/trial -- -k 0
       - run: tools/platform_trial/step.sh "Tests" env -u CI ctest --test-dir build/trial -j4 --output-on-failure
+
+      - if: ${{ !cancelled() }}
+        run: |
+          prefix="$(brew --prefix)"
+          tools/platform_trial/step.sh "Configure with the GUI" cmake -B build/trial $OPTIONS -DCMAKE_PREFIX_PATH="${prefix}" -DGFC_BUILD_GUI=ON
+          tools/platform_trial/step.sh "Build the GUI" cmake --build build/trial -- -k 0
+          tools/platform_trial/step.sh "Version of the GUI" build/trial/src/gui/app/GenericFlowCreator --version
+          tools/platform_trial/step.sh "Start the GUI" tools/platform_trial/start_gui.sh env DYLD_FALLBACK_LIBRARY_PATH="${prefix}/lib" build/trial/src/gui/app/GenericFlowCreator
 
   windows-x86_64:
     runs-on: windows-2025
@@ -67,17 +80,29 @@ jobs:
       run:
         shell: C:\msys64\usr\bin\bash.exe -leo pipefail {0}
     steps:
+      - name: Keep the line ends of the repository
+        shell: pwsh
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Update MSYS2
-        run: pacman --noconfirm -Syuu || true
+      - name: Update MSYS2 (ends the shell when it updates itself)
+        continue-on-error: true
+        run: pacman --noconfirm -Syuu
       - name: Tools
         run: >
           tools/platform_trial/step.sh "MSYS2" pacman --noconfirm -Syu --needed git
           mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-python
+          mingw-w64-ucrt-x86_64-vulkan-headers mingw-w64-ucrt-x86_64-vulkan-loader mingw-w64-ucrt-x86_64-mesa
       - run: tools/platform_trial/step.sh "Small program" tools/platform_trial/probe.sh g++
       - run: tools/platform_trial/step.sh "Configure" cmake -B build/trial $OPTIONS
       - run: tools/platform_trial/step.sh "Build gfc-cli and tests" cmake --build build/trial -- -k 0
       - run: tools/platform_trial/step.sh "Tests" env -u CI ctest --test-dir build/trial -j4 --output-on-failure
+      - if: ${{ !cancelled() }}
+        run: |
+          tools/platform_trial/step.sh "Configure with the GUI" cmake -B build/trial $OPTIONS -DGFC_BUILD_GUI=ON
+          tools/platform_trial/step.sh "Build the GUI" cmake --build build/trial -- -k 0
+          tools/platform_trial/step.sh "Version of the GUI" build/trial/src/gui/app/GenericFlowCreator --version
+          driver="$(find /ucrt64/share/vulkan/icd.d -name 'lvp*' -print -quit)"
+          tools/platform_trial/step.sh "Start the GUI" tools/platform_trial/start_gui.sh env VK_DRIVER_FILES="$(cygpath -m "${driver}")" build/trial/src/gui/app/GenericFlowCreator
 
   windows-arm64:
     runs-on: windows-11-arm
@@ -88,7 +113,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Look for a GCC for Windows on ARM64
+        shell: C:\msys64\usr\bin\bash.exe -leo pipefail {0}
         run: |
-          tools/platform_trial/step.sh "MSYS2 folder" ls /c/msys64 || true
-          tools/platform_trial/step.sh "Packages with GCC" /c/msys64/usr/bin/bash.exe -lc "pacman -Sy >/dev/null; pacman -Ssq '^mingw-w64.*-gcc$'; echo ---; pacman -Ss aarch64 | head -20" || true
-          tools/platform_trial/step.sh "Compilers on the runner" bash -c "which -a gcc g++ clang; gcc -dumpmachine; g++ --version" || true
+          cd "$(cygpath "$GITHUB_WORKSPACE")"
+          pacman -Sy > /dev/null
+          tools/platform_trial/step.sh "GCC packages" bash -c "pacman -Ss gcc | grep -E '^[a-z].*(gcc|mingwarm64|aarch64)' | grep -vE 'clangarm64/.*(lib|clang-aarch64-[a-fh-z])' | head -40 | paste -sd ' '"
+          tools/platform_trial/step.sh "Cross compilers" bash -c "pacman -Ssq 'cross.*(arm64|aarch64)' | paste -sd ' '"

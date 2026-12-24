@@ -1,6 +1,8 @@
 /// @file
 /// @brief Measures how loading, evaluating, editing and drawing scale with the size of a flow.
-#include <malloc.h> // mallinfo2: the heap in use, for the memory of an undo step
+#ifdef __linux__
+#    include <malloc.h> // mallinfo2: the heap in use, for the memory of an undo step
+#endif
 
 import std;
 import gfc.app;
@@ -13,6 +15,17 @@ import gfc.model;
 import gfc.ui;
 
 namespace {
+
+/// @brief Reads how much heap memory is in use.
+/// @return the size in bytes; 0 on systems without mallinfo2, where the memory of an undo step is not measured.
+[[nodiscard]] double heapInUse()
+{
+#ifdef __linux__
+    return static_cast<double>(mallinfo2().uordblks);
+#else
+    return 0.0;
+#endif
+}
 
 /// Sizes measured without arguments, in distribution boxes; every box adds NODES_PER_BOX nodes.
 constexpr std::array<std::size_t, 4> DEFAULT_BOXES{ 4, 40, 80, 320 };
@@ -225,12 +238,12 @@ void measureEditor(const std::filesystem::path & folder, const gfc::data::Format
 
     constexpr int STEPS = 50;
     constexpr double BYTES_PER_KIB = 1024.0;
-    const auto before = static_cast<double>(mallinfo2().uordblks);
+    const auto before = heapInUse();
     for (int step = 0; step < STEPS; ++step)
     {
         edit();
     }
-    const auto after = static_cast<double>(mallinfo2().uordblks);
+    const auto after = heapInUse();
     measurement.undo_step = (after - before) / STEPS / BYTES_PER_KIB;
 }
 

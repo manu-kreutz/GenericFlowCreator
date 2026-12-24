@@ -315,6 +315,13 @@ private:
                 log::warn("Vulkan validation requested, but {} is not installed", VALIDATION_LAYER);
             }
         }
+        // Drivers that implement only a part of Vulkan, such as MoltenVK on macOS, are hidden unless asked for.
+        std::vector<const char *> enabled{ std::from_range, extensions };
+        const bool portability = supports(context.enumerateInstanceExtensionProperties(), vk::KHRPortabilityEnumerationExtensionName);
+        if (portability)
+        {
+            enabled.push_back(vk::KHRPortabilityEnumerationExtensionName);
+        }
         const vk::ApplicationInfo application{
             .pApplicationName = spec.application_name.c_str(),
             .applicationVersion = 1,
@@ -324,12 +331,26 @@ private:
         };
         return { context,
                  {
+                     .flags = portability ? vk::InstanceCreateFlagBits::eEnumeratePortabilityKHR : vk::InstanceCreateFlags{},
                      .pApplicationInfo = &application,
                      .enabledLayerCount = static_cast<std::uint32_t>(layers.size()),
                      .ppEnabledLayerNames = layers.data(),
-                     .enabledExtensionCount = static_cast<std::uint32_t>(extensions.size()),
-                     .ppEnabledExtensionNames = extensions.data(),
+                     .enabledExtensionCount = static_cast<std::uint32_t>(enabled.size()),
+                     .ppEnabledExtensionNames = enabled.data(),
                  } };
+    }
+
+    /// @brief Looks for an extension.
+    /// @param[in] available  the extensions of the loader or a device.
+    /// @param[in] name       the name of the extension.
+    /// @return true if the extension is available.
+    [[nodiscard]] static bool supports(const std::vector<vk::ExtensionProperties> & available, std::string_view name)
+    {
+        const auto has_name = [name](const vk::ExtensionProperties & extension)
+        {
+            return std::string_view{ extension.extensionName.data() } == name;
+        };
+        return std::ranges::any_of(available, has_name);
     }
 
     /// @brief Finds a queue family that can draw and present to the surface.
@@ -441,7 +462,13 @@ private:
             vk::PhysicalDeviceFeatures2{},
             vk::PhysicalDeviceVulkan13Features{ .synchronization2 = vk::True, .dynamicRendering = vk::True },
         };
-        const std::array<const char *, 1> extensions{ vk::KHRSwapchainExtensionName };
+        std::vector<const char *> extensions{ vk::KHRSwapchainExtensionName };
+        // A driver with only a part of Vulkan offers this extension, and then it must be enabled.
+        constexpr const char * PORTABILITY_SUBSET = "VK_KHR_portability_subset";
+        if (supports(physical_device.enumerateDeviceExtensionProperties(), PORTABILITY_SUBSET))
+        {
+            extensions.push_back(PORTABILITY_SUBSET);
+        }
         return { physical_device,
                  {
                      .pNext = &features.get<vk::PhysicalDeviceFeatures2>(),
