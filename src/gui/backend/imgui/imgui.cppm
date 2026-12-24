@@ -1,5 +1,6 @@
 module;
 
+#define GLFW_INCLUDE_VULKAN // glfwGetInstanceProcAddress
 #include "fonts.hpp"
 
 #include <GLFW/glfw3.h>
@@ -729,6 +730,7 @@ private:
         explicit VulkanBinding(const vulkan::NativeHandles & handles) :
             color_format(handles.color_format)
         {
+            loadFunctions(handles);
             ImGui_ImplVulkan_InitInfo info{};
             info.ApiVersion = handles.api_version;
             info.Instance = handles.instance;
@@ -771,6 +773,23 @@ private:
         ~VulkanBinding()
         {
             ImGui_ImplVulkan_Shutdown();
+        }
+
+        /// @brief Gives ImGui the Vulkan functions, found through GLFW: GFC does not link the Vulkan loader.
+        /// @param[in] handles  the renderer's handles.
+        /// @throws std::runtime_error if the driver lacks a function.
+        static void loadFunctions(const vulkan::NativeHandles & handles)
+        {
+            VkInstance instance = handles.instance;
+            // A C function pointer (no captures); ImGui passes the instance back as untyped user data.
+            const auto load = [](const char * name, void * user_data)
+            {
+                return glfwGetInstanceProcAddress(static_cast<VkInstance>(user_data), name);
+            };
+            if (!ImGui_ImplVulkan_LoadFunctions(handles.api_version, load, instance))
+            {
+                throw std::runtime_error{ "the graphics driver lacks Vulkan functions: update the graphics driver" };
+            }
         }
 
         static constexpr std::uint32_t DESCRIPTOR_POOL_SIZE = 64; ///< Texture descriptors ImGui may allocate.

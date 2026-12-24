@@ -6,7 +6,11 @@ Vulkan + Dear ImGui with docking (GUI-001, GUI-007) and uses the same modules as
 is identical in both front-ends.
 
 Start it with the files or folders to open, e.g. `build/gcc-debug/src/gui/app/GenericFlowCreator
-examples`. Files and folders can also be dropped onto the window or opened with File > Open.
+examples`. Files and folders can also be dropped onto the window or opened with File > Open. `--help`
+and `--version` answer without a window. If the display, the Vulkan loader or the graphics driver is
+missing, the program names the missing part on the error output, in the log and, when it was started from the
+desktop, in a dialog. `tools/smoke_test_gui.sh <program> examples` tests a build on a virtual display
+(`--quit-after-frames N`: draw N frames, then quit).
 
 What a user can do today:
 
@@ -35,7 +39,7 @@ What a user can do today:
 | `ui/` | `gfc.ui` | Platform-neutral GUI values: geometry, colours, themes, draw lists, events, window chrome, layers and their stack, the command registry (`:command`) | no |
 | `editor/` | `gfc.editor` | The node editor: document (flows, undo history, evaluation), edits (`:edits`), interaction (gestures), hit testing, layout, painting, session, editor commands (`:commands`) | no |
 | `settings/` | `gfc.gui.settings` | User settings: what they hold, how they are read and written, where they live | no |
-| `app/` | `gfc.gui.app`, `gfc.gui.desktop` | The application: workbench, panels, docking, menus, dialogs, title bar. The executable's entry point `main.cpp` only chooses the file formats and calls `gui::runMain` (ARC-009); `desktop.cppm` wires the backends and the configuration folder | yes |
+| `app/` | `gfc.gui.app`, `gfc.gui.desktop` | The application: workbench, panels, docking, menus, dialogs, title bar. The executable's entry point `main.cpp` only chooses the file formats and calls `gui::runMain` (ARC-009); `desktop.cppm` carries out the command line and wires the backends and the configuration folder | yes |
 | `backend/` | `gfc.ui.glfw`, `gfc.ui.vulkan`, `gfc.ui.imgui` | Window, renderer and ImGui backends (ARC-005); not measured by coverage, as they need a window and a GPU | yes |
 
 Everything outside `app/` and `backend/` is free of ImGui, so the editor's logic is unit-tested
@@ -57,6 +61,7 @@ flowchart TB
         menus[":menus · :keys<br/>menus and shortcuts from the registry"]
         dialogs[":path_dialog · :replace_dialog · :unsaved_dialog · :restore_dialog · :title_bar"]
         autosave[":autosave<br/>Autosave · RecoveryFile"]
+        start[":start_options · :frame_limit · :error_dialog<br/>command line · quit after N frames · start-up errors"]
     end
     subgraph editor["gfc.editor"]
         session[":session<br/>Session"]
@@ -76,7 +81,7 @@ flowchart TB
     gfcapp["gfc.app"]
 
     main --> desktop
-    desktop --> layer & settings & backends
+    desktop --> start & layer & settings & backends
     layer --> workbench & panels & dock & menus & dialogs & autosave
     autosave --> session & gfcapp
     panels --> panel

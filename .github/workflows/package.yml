@@ -1,19 +1,22 @@
-# Builds, tests and packages gfc-cli as a self-contained Linux archive (DEV-010, DEV-013).
-# Reused by the release workflow (archive attached to the GitHub release) and the container
-# workflow (archive copied into the image), so both ship exactly the same, tested binary.
+# Builds, tests and packages gfc-cli and the node editor as self-contained Linux archives (DEV-010,
+# DEV-013). Reused by the release workflow (both archives attached to the GitHub release) and the
+# container workflow (gfc-cli copied into the image), so both ship exactly the same, tested binary.
 name: Package
 
 on:
   workflow_call:
     inputs:
-      name:
-        description: Archive and directory name, e.g. gfc-v0.1.0-linux-x86_64
+      suffix:
+        description: End of the archive names, e.g. v0.1.0-linux-x86_64 for gfc-v0.1.0-linux-x86_64
         required: true
         type: string
     outputs:
-      artifact:
-        description: Name of the uploaded artifact (the .tar.gz and its .sha256)
-        value: ${{ jobs.package.outputs.artifact }}
+      cli:
+        description: Name of the archive of gfc-cli and of its artifact (the .tar.gz and its .sha256)
+        value: ${{ jobs.package.outputs.cli }}
+      gui:
+        description: Name of the archive of the node editor and of its artifact (the .tar.gz and its .sha256)
+        value: ${{ jobs.package.outputs.gui }}
 
 # Read only; a job that publishes something gets more (DEV-015).
 permissions:
@@ -35,7 +38,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
-      artifact: ${{ inputs.name }}
+      cli: gfc-${{ inputs.suffix }}
+      gui: gfc-gui-${{ inputs.suffix }}
     container:
       image: ${{ needs.devcontainer.outputs.image }}
       credentials:
@@ -50,13 +54,23 @@ jobs:
           key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
       - name: Build and test (gcc-release)
         run: cmake --workflow --preset gcc-release
-      - name: Package and smoke test
-        run: tools/package.sh build/gcc-release "${{ inputs.name }}" dist
+      - name: Package and smoke test gfc-cli
+        run: tools/package.sh build/gcc-release cli "gfc-${{ inputs.suffix }}" dist
+      - name: Package and smoke test the node editor
+        run: tools/package.sh build/gcc-release gui "gfc-gui-${{ inputs.suffix }}" dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ inputs.name }}
+          name: gfc-${{ inputs.suffix }}
           path: |
-            dist/${{ inputs.name }}.tar.gz
-            dist/${{ inputs.name }}.tar.gz.sha256
+            dist/gfc-${{ inputs.suffix }}.tar.gz
+            dist/gfc-${{ inputs.suffix }}.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gfc-gui-${{ inputs.suffix }}
+          path: |
+            dist/gfc-gui-${{ inputs.suffix }}.tar.gz
+            dist/gfc-gui-${{ inputs.suffix }}.tar.gz.sha256
           if-no-files-found: error
           retention-days: 7

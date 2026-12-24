@@ -134,7 +134,7 @@ if (GFC_BUILD_GUI)
     gfc_add_test(
         gfc_gui_unit_tests
         SOURCES unit/gui/autosave_test.cpp unit/gui/editor_layer_test.cpp unit/gui/frames_test.cpp
-                unit/gui/workbench_test.cpp
+                unit/gui/start_test.cpp unit/gui/workbench_test.cpp
         LIBRARIES gfc::gui_app gfc::io_json
     )
     target_compile_definitions(

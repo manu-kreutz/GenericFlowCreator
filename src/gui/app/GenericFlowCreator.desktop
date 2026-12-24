@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=GenericFlowCreator
+GenericName=Node Editor
+GenericName[de]=Knoteneditor
+Comment=Build and check flows from libraries of nodes with physical units
+Comment[de]=Flüsse aus Bibliotheken mit Knoten und physikalischen Einheiten bauen und prüfen
+Exec=GenericFlowCreator %F
+Icon=GenericFlowCreator
+Terminal=false
+Categories=Science;Engineering;
+Keywords=node;flow;graph;units;
+StartupWMClass=GenericFlowCreator

@@ -102,7 +102,9 @@ Everything runs inside the **dev container**. The host only needs Docker and VS 
    `xhost +SI:localuser:$(id -un)` on the host when it starts. If the editor reports
    `Authorization required` (e.g. after logging in again), run that command on the host once more.
 
-**No build needed?** Every release ships a Linux archive, and `gfc-cli` is published as a container image:
+**No build needed?** Every release has two archives for Linux (x86_64, Ubuntu 24.04, Debian 13 or newer): `gfc-gui-…` with the
+node editor and `gfc-…` with the command line. Unpack and start; the editor needs a graphics driver with Vulkan 1.3
+([details](docs/getting_started.md#install-a-release)). `gfc-cli` is also published as a container image:
 
 ```bash
 docker run --rm -v "$PWD:/data" ghcr.io/manu-kreutz/gfc validate .   # checks the libraries and flows in the current folder

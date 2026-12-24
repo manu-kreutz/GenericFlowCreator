@@ -24,11 +24,12 @@ inline constexpr Extent MIN_WINDOW_SIZE{ .width = 800, .height = 500 };
 /// How the window is created.
 struct WindowSpec
 {
-    std::string title{ "GenericFlowCreator" }; ///< Title.
-    Extent size{ DEFAULT_WINDOW_SIZE };        ///< Initial size in screen coordinates.
-    Extent min_size{ MIN_WINDOW_SIZE };        ///< Smallest size.
-    bool custom_title_bar{ true };             ///< Draw the title bar in the UI where the platform allows it.
-    ChromeMetrics chrome;                      ///< Sizes of the custom title bar and the resize border.
+    std::string title{ "GenericFlowCreator" };          ///< Title.
+    std::string application_id{ "GenericFlowCreator" }; ///< Name of the desktop entry, without ".desktop".
+    Extent size{ DEFAULT_WINDOW_SIZE };                 ///< Initial size in screen coordinates.
+    Extent min_size{ MIN_WINDOW_SIZE };                 ///< Smallest size.
+    bool custom_title_bar{ true };                      ///< Draw the title bar in the UI where the platform allows it.
+    ChromeMetrics chrome;                               ///< Sizes of the custom title bar and the resize border.
 };
 
 /// Initialises GLFW for the lifetime of the object.
@@ -37,7 +38,7 @@ class Library
 public:
     /// @brief Initialises GLFW. Prefers X11 over Wayland where both exist, because only X11 lets an
     /// application start window moves (custom title bar); `GFC_GUI_PLATFORM=wayland` overrides this.
-    /// @throws std::runtime_error if GLFW cannot be initialised.
+    /// @throws std::runtime_error if there is no display or no Vulkan loader; the text says what is missing.
     Library()
     {
         // GLFW passes the description as a C string; the callback is a C function pointer (no captures).
@@ -57,12 +58,14 @@ public:
         }
         if (glfwInit() != GLFW_TRUE)
         {
-            throw std::runtime_error{ "cannot initialise GLFW (is a display available?)" };
+            throw std::runtime_error{ std::format("no display found: the editor needs a graphical desktop with X11 or Wayland ({})",
+                                                  lastError()) };
         }
         if (glfwVulkanSupported() != GLFW_TRUE)
         {
             glfwTerminate();
-            throw std::runtime_error{ "no Vulkan loader or driver found" };
+            throw std::runtime_error{ "Vulkan is not installed: the Vulkan loader was not found (on Debian and Ubuntu "
+                                      "the package libvulkan1)" };
         }
     }
 
@@ -75,6 +78,16 @@ public:
     ~Library()
     {
         glfwTerminate();
+    }
+
+private:
+    /// @brief Reads and clears GLFW's last error.
+    /// @return its description; "unknown reason" if GLFW reported none.
+    [[nodiscard]] static std::string lastError()
+    {
+        const char * description = nullptr;
+        glfwGetError(&description);
+        return description != nullptr ? description : "unknown reason";
     }
 };
 
@@ -91,6 +104,10 @@ public:
     {
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); // Vulkan renders, so no OpenGL context
         glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
+        // The desktop finds the menu entry and the icon of a window by this name (GenericFlowCreator.desktop).
+        glfwWindowHintString(GLFW_X11_CLASS_NAME, _spec.application_id.c_str());
+        glfwWindowHintString(GLFW_X11_INSTANCE_NAME, _spec.application_id.c_str());
+        glfwWindowHintString(GLFW_WAYLAND_APP_ID, _spec.application_id.c_str());
         glfwWindowHint(GLFW_DECORATED, _custom_title_bar ? GLFW_FALSE : GLFW_TRUE);
         _window.reset(glfwCreateWindow(_spec.size.width, _spec.size.height, _spec.title.c_str(), nullptr, nullptr));
         if (_window == nullptr)
@@ -257,7 +274,8 @@ public:
         const char ** names = glfwGetRequiredInstanceExtensions(&count);
         if (names == nullptr)
         {
-            throw std::runtime_error{ "GLFW reports no Vulkan surface extensions" };
+            throw std::runtime_error{ "no Vulkan driver found: install the driver of the graphics card (on Debian and Ubuntu "
+                                      "the package mesa-vulkan-drivers, for NVIDIA cards the driver of NVIDIA)" };
         }
         return { names, std::next(names, static_cast<std::ptrdiff_t>(count)) };
     }

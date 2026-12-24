@@ -51,7 +51,7 @@ option(GFC_BUILD_GUI "Build the GUI executable" ON)
 option(GFC_BUILD_TESTS "Build the test suite" ON)
 # Release: the program then runs on systems with an older GCC, and no separate runtime library is
 # shipped (D-25). OFF by default, because sanitizers and debuggers work best with the shared one.
-option(GFC_STATIC_RUNTIME "Compile the C++ runtime of GCC into gfc-cli (D-25)" OFF)
+option(GFC_STATIC_RUNTIME "Compile the C++ runtime of GCC into the programs (D-25)" OFF)
 # Quality and safety (see the files in cmake/)
 option(GFC_WARNINGS_AS_ERRORS "Treat compiler warnings as errors (LNG-010)" ON)
 option(GFC_ENABLE_HARDENING "Enable standard library assertions and stack protection (LNG-010)" ON)
