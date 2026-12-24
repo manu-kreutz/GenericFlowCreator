@@ -12,9 +12,10 @@ on:
     types: [checks_requested]
   workflow_dispatch:
 
+# Read only; a job that publishes something gets more (DEV-015).
 permissions:
   contents: read
-  packages: write
+  packages: read
   pull-requests: read
 
 concurrency:
@@ -31,6 +32,9 @@ jobs:
   devcontainer:
     needs: changes
     if: needs.changes.outputs.code == 'true'
+    permissions: # may publish a new dev container image
+      contents: read
+      packages: write
     uses: ./.github/workflows/devcontainer.yml
 
   build-and-test:
@@ -49,8 +53,8 @@ jobs:
       matrix:
         preset: [gcc-debug, gcc-release]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CPM_SOURCE_CACHE }}
           key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
@@ -60,7 +64,7 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test
         run: ctest --preset ${{ matrix.preset }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: test-log-${{ matrix.preset }}
@@ -78,8 +82,8 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
       options: --user root
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CPM_SOURCE_CACHE }}
           key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
@@ -96,7 +100,7 @@ jobs:
       - name: Trust the checkout for git
         if: ${{ !cancelled() }}
         run: git config --global --add safe.directory "${GITHUB_WORKSPACE}"
-      - uses: codecov/codecov-action@v7
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         if: ${{ !cancelled() }}
         # Upload only gcovr's report (it applies the project's filters and exclusions): no own search
         # for coverage files and no gcov plugin, which would add third-party and standard headers.
@@ -107,7 +111,7 @@ jobs:
           slug: ${{ github.repository }}
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: coverage-report

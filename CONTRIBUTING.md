@@ -48,6 +48,14 @@ type(scope): description
 
 Append `!` for breaking changes: `feat(core)!: rename NodeId`.
 
+## GitHub Actions
+
+Actions are pinned to a commit, because a tag can be moved to other code (DEV-015):
+`uses: actions/checkout@<commit> # v7.0.1`. Get the commit of a version with
+`git ls-remote https://github.com/actions/checkout 'v7.0.1*'`; if there is a line ending in `^{}`, take that
+one. Dependabot proposes updates once a week. Workflows have only read access; a job that publishes something
+asks for more in its own `permissions`.
+
 ## Local checks
 
 ```bash
