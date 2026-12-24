@@ -6,8 +6,10 @@ module;
 #    include <spawn.h>
 #    include <sys/wait.h>
 #    include <unistd.h>
+#endif
 
-extern "C" char ** environ; // POSIX leaves the declaration to the program; only some systems have it in unistd.h
+#ifdef __APPLE__
+extern "C" char ** environ; // unistd.h of macOS does not declare it
 #endif
 
 // An error message for somebody who started the program from the desktop and sees no terminal. The editor
