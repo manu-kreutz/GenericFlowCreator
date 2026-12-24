@@ -1,6 +1,6 @@
-# Build, tests and coverage (PLT-006, TST-*, DEV-012). Sanitizers, static analysis and fuzzing run in
-# quality.yml. The aggregate job `ci-ok` is the required status check of `main`; PRs that change only
-# documentation skip the build jobs and still pass it.
+# Build and tests on every supported platform (Linux on x86_64 and ARM64), and coverage (PLT-006, TST-*,
+# DEV-012). Sanitizers, static analysis and fuzzing run in quality.yml. The aggregate job `ci-ok` is the
+# required status check of `main`; PRs that change only documentation skip the build jobs and still pass it.
 name: CI
 
 on:
@@ -37,13 +37,23 @@ jobs:
       packages: write
     uses: ./.github/workflows/devcontainer.yml
 
+  devcontainer-arm64:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    permissions: # may publish a new dev container image
+      contents: read
+      packages: write
+    uses: ./.github/workflows/devcontainer.yml
+    with:
+      arch: arm64
+
   build-and-test:
-    name: build + test (${{ matrix.preset }})
-    needs: devcontainer
-    runs-on: ubuntu-24.04
+    name: build + test (${{ matrix.preset }}, ${{ matrix.arch }})
+    needs: [devcontainer, devcontainer-arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     container:
-      image: ${{ needs.devcontainer.outputs.image }}
+      image: ${{ matrix.arch == 'arm64' && needs.devcontainer-arm64.outputs.image || needs.devcontainer.outputs.image }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -52,6 +62,7 @@ jobs:
       fail-fast: false
       matrix:
         preset: [gcc-debug, gcc-release]
+        arch: [x86_64, arm64]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -67,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: test-log-${{ matrix.preset }}
+          name: test-log-${{ matrix.preset }}-${{ matrix.arch }}
           path: build/${{ matrix.preset }}/Testing/Temporary/
           retention-days: 7
 
@@ -120,7 +131,7 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [changes, devcontainer, build-and-test, coverage]
+    needs: [changes, devcontainer, devcontainer-arm64, build-and-test, coverage]
     runs-on: ubuntu-24.04
     steps:
       # Every job must succeed; "skipped" is accepted only when the PR changes no code.

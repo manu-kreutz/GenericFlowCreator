@@ -22,7 +22,7 @@ security problems privately as described in the
 
    | Workflow | Jobs |
    |----------|------|
-   | CI       | build + tests (`gcc-debug`, `gcc-release`), coverage ≥ 94 % branch coverage (goal 95 %, Codecov) |
+   | CI       | build + tests (`gcc-debug`, `gcc-release`, each on x86_64 and ARM64), coverage ≥ 94 % branch coverage (goal 95 %, Codecov) |
    | Quality  | pre-commit, clang-tidy, ASan + UBSan, TSan, fuzzing |
 
    PRs that change only documentation (Markdown, `docs/`, issue and PR templates) skip the build,
@@ -83,10 +83,10 @@ A new or updated dependency also needs its entry in `THIRD_PARTY_LICENSES.md` (D
    ```
 
 3. The **Release** workflow checks that the tag equals the CMake version, builds and tests
-   `gcc-release`, packages `gfc-cli` and the node editor into self-contained Linux archives
-   (`tools/package.sh`) and creates a **draft** release. The node editor is started from its archive on
+   `gcc-release` on x86_64 and ARM64, packages `gfc-cli` and the node editor into self-contained Linux
+   archives for both (`tools/package.sh`) and creates a **draft** release. The node editor is started from its archive on
    a virtual display (`tools/smoke_test_gui.sh`). The release notes contain the install instructions and
    every merged PR, grouped by label and crediting each author and first-time contributor.
-4. The **Container image** workflow publishes `ghcr.io/manu-kreutz/gfc:<X.Y.Z>` and `:<X.Y>`. Every
+4. The **Packages** workflow publishes the image `ghcr.io/manu-kreutz/gfc:<X.Y.Z>` and `:<X.Y>`. Every
    push to `main` also updates `:latest`.
 5. Write the **Highlights** section of the draft and publish it.

@@ -1,9 +1,14 @@
-# Builds the dev container image (DEV-001) once per Dockerfile change and publishes it to GHCR,
-# so every CI job runs with exactly the tools of the local development environment (PLT-006).
+# Builds the dev container image (DEV-001) once per Dockerfile change and processor and publishes it to
+# GHCR, so every CI job runs with exactly the tools of the local development environment (PLT-006).
 name: Dev container image
 
 on:
   workflow_call:
+    inputs:
+      arch:
+        description: Processor to build for and on, x86_64 or arm64
+        default: x86_64
+        type: string
     outputs:
       image:
         description: Fully qualified image reference
@@ -15,7 +20,7 @@ permissions:
 
 jobs:
   image:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     outputs:
       image: ${{ steps.name.outputs.image }}
     steps:
@@ -25,7 +30,7 @@ jobs:
         id: name
         run: |
           owner="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
-          tag="${{ hashFiles('.devcontainer/Dockerfile', 'docs/requirements.txt', '.dockerignore') }}"
+          tag="${{ hashFiles('.devcontainer/Dockerfile', 'docs/requirements.txt', '.dockerignore') }}${{ inputs.arch == 'arm64' && '-arm64' || '' }}"
           echo "image=ghcr.io/${owner}/gfc-devcontainer:${tag}" >> "${GITHUB_OUTPUT}"
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -53,5 +58,5 @@ jobs:
           file: .devcontainer/Dockerfile
           push: true
           tags: ${{ steps.name.outputs.image }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=devcontainer-${{ inputs.arch }}
+          cache-to: type=gha,mode=max,scope=devcontainer-${{ inputs.arch }}
