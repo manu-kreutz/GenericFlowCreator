@@ -15,7 +15,7 @@
 add_library(gfc_cli_lib)
 add_library(gfc::cli_lib ALIAS gfc_cli_lib)
 
-target_sources(gfc_cli_lib PUBLIC FILE_SET CXX_MODULES FILES cli.cppm)
+target_sources(gfc_cli_lib PUBLIC FILE_SET CXX_MODULES FILES cli.cppm report.cppm)
 
 target_link_libraries(
     gfc_cli_lib

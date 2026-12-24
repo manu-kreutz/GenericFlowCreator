@@ -1,6 +1,6 @@
 # GenericFlowCreator (GFC) – Requirements
 
-> **Status:** Draft v0.13 · **Scope:** Global requirements baseline for the entire project.
+> **Status:** Draft v0.14 · **Scope:** Global requirements baseline for the entire project.
 > All design decisions, implementations and tests shall trace back to the requirement IDs in this document.
 
 ## 0. Conventions
@@ -133,7 +133,7 @@ flowchart TB
 | CLI-001 | A CLI executable (`gfc-cli`) SHALL run `core` **without any GUI dependency**. |
 | CLI-002 | The CLI SHALL **validate definition files** (JSON and every other supported format) (single file, multiple files, or a directory recursively): syntactic validity, schema conformity and physical correctness according to §5. |
 | CLI-003 | The CLI SHALL return well-defined exit codes (`0` = all valid, non-zero = validation/usage errors) so it can be used in CI and pre-commit hooks. |
-| CLI-004 | The CLI SHALL provide human-readable output and SHOULD provide a machine-readable output format (e.g. JSON). |
+| CLI-004 | The CLI SHALL provide human-readable output and a **machine-readable output** (`--format json`): one document `gfc.report/1` on standard output, with exact values in SI units, every diagnostic with its location, and the same findings and exit code as the text output (v0.14). |
 | CLI-005 | The CLI SHALL provide `--help` and `--version`. |
 | CLI-006 | The CLI MAY later be extended to execute flows headlessly. |
 
@@ -278,6 +278,7 @@ General rules:
 | D-25 | C++ runtime in releases | The released `gfc-cli` has `libstdc++` and `libgcc` compiled in (`GFC_STATIC_RUNTIME`, preset `gcc-release`). GCC's Runtime Library Exception allows this under any licence, whereas shipping the two libraries as files, as before, would mean distributing them under the GPL, with its text and a reference to their source code. The archive also gets simpler: no `lib/` and no RUNPATH. The GUI is decided when it is packaged, because graphics drivers load a shared `libstdc++` into the same program. |
 | D-26 | JSON schemas | Written by hand, not generated: the decoder is ordinary code without a table of members. `tests/system/compare_schemas.py` derives thousands of slightly changed documents and compares the verdicts of the schema and of `gfc-cli validate`. A schema never refuses a document that GFC loads; rules the decoder does not enforce yet are only mentioned in descriptions. |
 | D-27 | Libraries of a flow opened on its own | A library that a flow names but that was not opened is looked for in the flow's folder, then in a folder `libraries` next to that. So a project can keep `flows/` and `libraries/` apart, as `examples/` does. No other folder is searched, so it stays clear where a library comes from; a library that was opened always wins. |
+| D-28 | Report of `gfc-cli` | `--format json` writes values in the SI unit without a prefix, not in the unit the text output chooses, because that one changes with the size of a value. `gfc.cli` builds the report as a `data::Value` and knows nothing about JSON (ARC-008): `--format` accepts the name of every file format the program was given. The schema of the report allows unknown members, unlike those of libraries and flows, so members can be added without breaking a script that checks reports; the system test refuses members the schema does not describe. |
 
 ### Open points
 

@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 import std;
+import gfc.app;
 import gfc.cli;
 import gfc.core;
 import gfc.data;
@@ -48,6 +49,15 @@ TEST(CliParseArguments, RecognisesCommands)
     EXPECT_EQ(parse({ "evaluate", "a" }), gfc::cli::Command{ gfc::cli::Evaluate{ { "a" } } });
 }
 
+TEST(CliParseArguments, ReadsTheOutputFormatAtAnyPlace)
+{
+    const gfc::cli::Command expected = gfc::cli::Evaluate{ .paths = { "a", "b" }, .output = "json" };
+    EXPECT_EQ(parse({ "evaluate", "--format", "json", "a", "b" }), expected);
+    EXPECT_EQ(parse({ "evaluate", "a", "--format", "json", "b" }), expected);
+    EXPECT_EQ(parse({ "evaluate", "a", "b", "--format", "text", "--format", "json" }), expected); // the last one counts
+    EXPECT_EQ(parse({ "validate", "a", "--format", "text" }), gfc::cli::Command{ gfc::cli::Validate{ { "a" } } });
+}
+
 TEST(CliParseArguments, RejectsInvalidCommandLines)
 {
     const auto message = [](std::initializer_list<std::string_view> args)
@@ -60,6 +70,8 @@ TEST(CliParseArguments, RejectsInvalidCommandLines)
     EXPECT_EQ(message({ "bogus" }), "unknown command 'bogus'");
     EXPECT_EQ(message({ "validate" }), "'validate' needs at least one path");
     EXPECT_EQ(message({ "evaluate", "--fast", "x" }), "unknown option '--fast'");
+    EXPECT_EQ(message({ "evaluate", "x", "--format" }), "'--format' needs a value");
+    EXPECT_EQ(message({ "evaluate", "--format", "json" }), "'evaluate' needs at least one path");
 }
 
 TEST(CliRun, PrintsHelpAndVersion)
@@ -80,6 +92,17 @@ TEST(CliRun, ReportsUsageErrors)
     EXPECT_EQ(result.exit_code, ExitCode::USAGE_ERROR);
     EXPECT_TRUE(result.out.empty());
     EXPECT_TRUE(result.err.starts_with("gfc-cli: unknown option '--bogus'"));
+}
+
+TEST(CliRun, RejectsUnknownOutputFormats)
+{
+    for (const std::string_view format : { "xml", "JSON", "x.json", "" })
+    {
+        const auto result = run({ "validate", "--format", format, GFC_EXAMPLES_DIR });
+        EXPECT_EQ(result.exit_code, ExitCode::USAGE_ERROR);
+        EXPECT_TRUE(result.out.empty());
+        EXPECT_TRUE(result.err.starts_with(std::format("gfc-cli: unknown format '{}'\n", format))) << result.err;
+    }
 }
 
 TEST(CliRun, ValidatesTheExamples)
@@ -129,6 +152,100 @@ TEST(CliRun, ValidatesAFlowWithoutNamingItsLibrary)
     // The library is in the folder "libraries" next to the flow's folder.
     const auto result = run({ "validate", GFC_EXAMPLES_DIR "/flows/festival.json" });
     EXPECT_EQ(result.exit_code, ExitCode::SUCCESS) << result.err;
+}
+
+/// @brief Runs a command with JSON output and reads the report.
+/// @param[in] args  the arguments, without the program name.
+/// @return the report document; null if the output is no JSON.
+[[nodiscard]] gfc::data::Value reportOf(std::initializer_list<std::string_view> args)
+{
+    const auto result = run(args);
+    EXPECT_TRUE(result.err.empty()) << result.err;
+    return gfc::io::json::Json::parse(result.out, "report").value_or(gfc::data::Value{});
+}
+
+TEST(CliReport, ListsTheDiagnosticsOfInvalidFiles)
+{
+    constexpr std::string_view INVALID_FOLDER = GFC_TEST_DATA_DIR "/invalid";
+    const auto report = reportOf({ "validate", "--format", "json", "/no/such/file", INVALID_FOLDER });
+
+    EXPECT_EQ(report.find("format")->asString(), gfc::cli::REPORT_FORMAT);
+    EXPECT_EQ(report.find("command")->asString(), "validate");
+    EXPECT_EQ(report.find("valid")->asBool(), false);
+    EXPECT_EQ(report.find("library_files")->asNumber(), 1.0);
+    EXPECT_TRUE(report.find("flows")->asArray()->empty());
+    const gfc::data::Array diagnostics = report.find("diagnostics")->asArray().value();
+    ASSERT_EQ(diagnostics.size(), 3U);
+    EXPECT_EQ(diagnostics.at(0),
+              gfc::data::object({
+                  { .key = "severity", .value = { "error" } },
+                  { .key = "message", .value = { "no such file or directory" } },
+                  { .key = "source", .value = { "/no/such/file" } },
+              }));
+    EXPECT_EQ(diagnostics.at(1).find("pointer")->asString(), "/node_types/0/outputs/out.P");
+    EXPECT_EQ(diagnostics.at(1).find("column")->asNumber(), 3.0);
+}
+
+TEST(CliReport, HoldsTheExactValuesInSiUnits)
+{
+    const auto report = reportOf({ "evaluate", "--format", "json", GFC_TEST_DATA_DIR "/report" });
+
+    const std::vector<std::filesystem::path> paths{ GFC_TEST_DATA_DIR "/report" };
+    const auto workspace = gfc::app::load(paths, formats());
+    const auto evaluation = gfc::engine::evaluate(workspace.catalog, workspace.flows.front().second);
+    ASSERT_TRUE(evaluation.has_value());
+    const double third = evaluation->nodes.front().values.at(1).value.elements.front();
+    ASSERT_EQ(third, 100.0 / 3.0); // 0.1 kW / 3: not a number that a few digits could hold
+
+    const gfc::data::Value & source = report.find("flows")->asArray()->front().find("nodes")->asArray()->front();
+    EXPECT_EQ(source.find("values")->asArray()->at(1),
+              gfc::data::object({
+                  { .key = "name", .value = { "third" } },
+                  { .key = "kind", .value = { "power" } },
+                  { .key = "value", .value = { third } },
+                  { .key = "unit", .value = { "W" } },
+              }));
+    const gfc::data::Value per_side = gfc::data::object({ { .key = "left", .value = { third } }, { .key = "right", .value = { third } } });
+    EXPECT_EQ(source.find("outputs")->asArray()->front().find("value"), per_side);
+}
+
+TEST(CliReport, ShowsTruthValuesLinksAndEvaluationErrors)
+{
+    const auto report = reportOf({ "evaluate", "--format", "json", GFC_TEST_DATA_DIR "/report" });
+
+    EXPECT_EQ(report.find("valid")->asBool(), false); // a division by zero
+    const gfc::data::Value & flow = report.find("flows")->asArray()->front();
+    const gfc::data::Value & sink = flow.find("nodes")->asArray()->at(1);
+    EXPECT_FALSE(sink.find("label").has_value());
+    const gfc::data::Value & used = sink.find("values")->asArray()->at(1);
+    EXPECT_EQ(used.find("value"), gfc::data::object({ { .key = "left", .value = { true } }, { .key = "right", .value = { true } } }));
+    EXPECT_FALSE(used.find("unit").has_value());
+    EXPECT_EQ(sink.find("diagnostics")->asArray()->front().find("message")->asString(), "broken: division by zero");
+
+    const gfc::data::Value & link = flow.find("links")->asArray()->front();
+    EXPECT_EQ(link.find("from")->asString(), "a.out");
+    EXPECT_EQ(link.find("to")->asString(), "b.in[1]");
+    EXPECT_EQ(link.find("caption")->asString(), "50 m");
+    EXPECT_EQ(link.find("checks")->asArray()->front(),
+              gfc::data::object({
+                  { .key = "severity", .value = { "warning" } },
+                  { .key = "passed", .value = { false } },
+                  { .key = "message", .value = { "50 m is long" } },
+              }));
+}
+
+TEST(CliReport, EndsLikeTheTextOutput)
+{
+    const auto exit_codes = [](std::string_view command, std::string_view path)
+    {
+        return std::pair{ run({ command, path }).exit_code, run({ command, path, "--format", "json" }).exit_code };
+    };
+    const std::pair success{ ExitCode::SUCCESS, ExitCode::SUCCESS };
+    const std::pair failure{ ExitCode::VALIDATION_FAILED, ExitCode::VALIDATION_FAILED };
+    EXPECT_EQ(exit_codes("evaluate", GFC_EXAMPLES_DIR), success); // warnings only
+    EXPECT_EQ(exit_codes("validate", GFC_TEST_DATA_DIR "/report"), success);
+    EXPECT_EQ(exit_codes("evaluate", GFC_TEST_DATA_DIR "/report"), failure);
+    EXPECT_EQ(exit_codes("validate", GFC_TEST_DATA_DIR "/invalid"), failure);
 }
 
 TEST(CliPrintEvaluation, PrintsSharedNodesOnceAndCountsProblems)

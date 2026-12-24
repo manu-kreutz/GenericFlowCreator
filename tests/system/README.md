@@ -8,6 +8,9 @@ with a type error in a formula (`data/invalid`) and an overloaded festival (`dat
 two documents that use every member (`data/schema`) and compares what the schema and `gfc-cli validate` say. A new
 member of a format therefore needs its entry in the schema and in the complete document.
 
+`check_report.py` runs `gfc-cli` with `--format json` and with text output on the same files (CLI-004). The report
+must fit its schema and say the same as the text. `data/report` holds a library and a flow that produce every member.
+
 ```mermaid
 flowchart LR
     ctest(["ctest"]) --> cli["gfc-cli validate / evaluate"]

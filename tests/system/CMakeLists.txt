@@ -93,7 +93,14 @@ if (Python3_Interpreter_FOUND)
             $<TARGET_FILE:gfc_cli> ${PROJECT_SOURCE_DIR}/schemas ${_data}/schema ${_examples}
             ${_data}/overloaded.json ${_data}/undersized_cable.json
     )
-    set_tests_properties(system.schemas.match_the_decoder PROPERTIES SKIP_RETURN_CODE 77)
+    # The report of --format json fits its schema and says the same as the text output (CLI-004).
+    add_test(NAME system.cli.json_report
+             COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/check_report.py
+                     $<TARGET_FILE:gfc_cli> ${PROJECT_SOURCE_DIR}/schemas ${_examples} ${_data}
+    )
+    set_tests_properties(
+        system.schemas.match_the_decoder system.cli.json_report PROPERTIES SKIP_RETURN_CODE 77
+    )
 endif ()
 
 # --- Common properties ----------------------------------------------------------------------------

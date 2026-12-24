@@ -1,0 +1,4 @@
+evaluate
+--format
+json
+a.json

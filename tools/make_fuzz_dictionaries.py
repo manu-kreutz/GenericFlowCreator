@@ -95,14 +95,15 @@ def example_strings() -> list[str]:
 
 
 def cli_words() -> list[str]:
-    """Reads the commands and options of gfc-cli from its usage text in src/cli/cli.cppm.
+    """Reads the commands, options and output formats of gfc-cli from its usage text in src/cli/cli.cppm.
 
-    :returns: the commands and options, sorted.
+    :returns: the commands, options and output formats, sorted.
     """
     text = read("src/cli/cli.cppm")
     usage = text[text.index("USAGE{") : text.index("};", text.index("USAGE{"))]
     options = set(re.findall(r"(?<![\w-])(--?[a-z]+)", usage))  # not "-cli" from "gfc-cli"
-    return sorted(options | set(re.findall(r"^\s*\"\s+([a-z]+) PATH", usage, re.M)))
+    formats = {name for names in re.findall(r"--format ([a-z|]+)", usage) for name in names.split("|")}
+    return sorted(options | formats | set(re.findall(r"^\s*\"\s+([a-z]+) PATH", usage, re.M)))
 
 
 def case_variants(word: str) -> set[str]:
