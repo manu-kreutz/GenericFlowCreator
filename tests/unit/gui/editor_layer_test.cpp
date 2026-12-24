@@ -30,7 +30,7 @@ using gfc::ui::WindowState;
 /// @return its folder.
 [[nodiscard]] std::filesystem::path example()
 {
-    return std::filesystem::path{ GFC_EXAMPLES_DIR } / "power";
+    return std::filesystem::path{ GFC_EXAMPLES_DIR };
 }
 
 /// Display size of the headless frames in pixels.
@@ -834,7 +834,8 @@ protected:
     /// @brief Copies the example and opens the copy.
     void SetUp() override
     {
-        std::filesystem::copy(example(), folder.path(), std::filesystem::copy_options::recursive);
+        std::filesystem::copy(example() / "libraries", folder.path());
+        std::filesystem::copy(example() / "flows", folder.path());
         const std::array paths{ folder.path() };
         layer.onAttach(context);
         layer.workbench().open(paths);
@@ -1665,7 +1666,8 @@ protected:
     /// @brief Copies the example.
     void SetUp() override
     {
-        std::filesystem::copy(example(), documents());
+        std::filesystem::copy(example() / "libraries", documents());
+        std::filesystem::copy(example() / "flows", documents());
     }
 
     /// @brief The copy of the example.

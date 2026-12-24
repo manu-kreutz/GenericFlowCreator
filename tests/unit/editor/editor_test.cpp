@@ -33,11 +33,11 @@ using gfc::ui::Vec2;
 
 // --- Test data ------------------------------------------------------------------------------------
 
-/// @brief The shipped example: one library and the festival flow.
+/// @brief The shipped examples: one library and the festival flow.
 /// @return its folder.
 [[nodiscard]] std::filesystem::path example()
 {
-    return std::filesystem::path{ GFC_EXAMPLES_DIR } / "power";
+    return std::filesystem::path{ GFC_EXAMPLES_DIR };
 }
 
 /// @brief The supported file formats, as in the GUI's main.cpp.
@@ -209,7 +209,7 @@ protected:
     return input;
 }
 
-/// A copy of the example folder in a fresh temporary folder, removed again at the end of the test, so tests
+/// A copy of the example library and flow in one fresh temporary folder, removed again at the end of the test, so tests
 /// can save and change files.
 class ExampleCopy
 {
@@ -221,7 +221,8 @@ public:
     {
         std::filesystem::remove_all(_root);
         std::filesystem::create_directories(_root);
-        std::filesystem::copy(example(), _root, std::filesystem::copy_options::recursive);
+        std::filesystem::copy(example() / "libraries", _root);
+        std::filesystem::copy(example() / "flows", _root);
     }
 
     ExampleCopy(const ExampleCopy &) = delete ("owns the folder");
@@ -1487,7 +1488,7 @@ TEST(Document, ReportsUnreadablePathsAsProblems)
 TEST(Document, ListsErrorsBeforeWarnings)
 {
     const Document document =
-        openWithViews({ example() / "power.events.json", std::filesystem::path{ GFC_TEST_DATA_DIR } / "overloaded.json" });
+        openWithViews({ example() / "libraries" / "power.events.json", std::filesystem::path{ GFC_TEST_DATA_DIR } / "overloaded.json" });
 
     const std::vector<gfc::editor::Problem> problems = document.problems();
 

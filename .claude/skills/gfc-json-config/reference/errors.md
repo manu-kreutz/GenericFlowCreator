@@ -86,7 +86,7 @@ use it fail too), and a library with an error is not loaded at all, so every flo
 
 | Message | Fix |
 |---------|-----|
-| `library 'x' is not loaded` | pass the library on the command line or put it next to the flow |
+| `library 'x' is not loaded` | pass the library on the command line or put it next to the flow or into a folder `libraries` next to the flow's folder |
 | `unknown node type 'x'` | full id from `gfc_catalog.py libraries` |
 | `'x' is not a valid node id` / `node 'x' already exists` | unique id without `.`, `[`, `]` |
 | `node type 'x' has no parameter 'y'` | only declared parameter names |

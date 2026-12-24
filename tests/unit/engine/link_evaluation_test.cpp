@@ -143,7 +143,7 @@ TEST(LinkEvaluation, ReportsWhatCannotBeComputed)
 TEST(LinkEvaluation, ChecksTheCablesOfTheFestival)
 {
     const gfc::data::FormatSet formats{ { gfc::io::json::format() } };
-    const std::vector<std::filesystem::path> paths{ GFC_EXAMPLES_DIR "/power" };
+    const std::vector<std::filesystem::path> paths{ GFC_EXAMPLES_DIR };
     const gfc::app::Workspace workspace = gfc::app::load(paths, formats);
     ASSERT_TRUE(workspace.diagnostics.empty());
     const auto & [path, flow] = workspace.flows.front();

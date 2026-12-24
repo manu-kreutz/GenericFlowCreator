@@ -288,7 +288,7 @@ def dictionaries() -> dict[str, str]:
         "cli.dict": write("cli", {
             "commands and options (right)": cli_words(),
             "commands and options (typos)": sorted({t for w in cli_words() for t in typo_variants(w)}),
-            "paths": [".", "..", "/", "examples", "examples/power", "examples/power/festival.json", "-", "--", "", " "],
+            "paths": [".", "..", "/", "examples", "examples/libraries", "examples/flows/festival.json", "-", "--", "", " "],
         }),
     }
 
