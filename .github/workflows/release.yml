@@ -97,7 +97,7 @@ jobs:
           ${CLI}/bin/gfc-cli validate ${CLI}/share/gfc/examples
           \`\`\`
 
-          **Command line, container image** (x86_64):
+          **Command line, container image** (x86_64 and ARM64):
 
           \`\`\`bash
           docker pull ${IMAGE}:${version}

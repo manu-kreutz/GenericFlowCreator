@@ -37,7 +37,7 @@ CMake was version 4.5.1, on Windows x86_64 version 4.5.2.
 The changes were tried on the branch `trial/platforms`, which is not merged. Each target gets an issue of its own that
 brings them to `main` with tests, a build preset, a CI job and a release archive.
 
-**Linux ARM64:** nothing in the code. The container image of `gfc-cli` is still built for x86_64 only.
+**Linux ARM64:** nothing in the code.
 
 **macOS ARM64**
 
