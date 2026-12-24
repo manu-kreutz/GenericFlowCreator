@@ -4,7 +4,7 @@
 
 This rulebook defines how GFC data files are written: which names are allowed, how names are spelled,
 how quantities, formulas and references look and how files are laid out. It sits between the
-requirements (DOC-005) and the JSON schemas still to come. The schemas will check structure; this
+requirements (DOC-005) and the JSON schemas (architecture §8). The schemas check structure; this
 rulebook also covers the conventions a schema cannot check, so libraries written by different people
 read alike.
 
@@ -54,11 +54,12 @@ flowchart LR
 | ID | Rule | Status |
 |----|------|--------|
 | JSN-001 | A document SHALL be one JSON object (RFC 8259), encoded as UTF-8 without a byte order mark. | enforced |
-| JSN-002 | The first member SHALL be `format`, with the value `gfc.<kind>/<major>`, e.g. `gfc.library/1`. | enforced (presence and value); planned (position) |
+| JSN-002 | The first member SHALL be `format`, only preceded by `$schema` (JSN-007), with the value `gfc.<kind>/<major>`, e.g. `gfc.library/1`. | enforced (presence and value); planned (position) |
 | JSN-003 | Unknown members SHALL be rejected. Extensions go into a member the format reserves for them (today only `layout` in flows). | enforced |
 | JSN-004 | An object SHALL NOT contain the same key twice. | enforced |
 | JSN-005 | Comments, trailing commas, `NaN` and `Infinity` SHALL NOT be used. GFC files are plain JSON, not JSON5. | enforced |
 | JSN-006 | Library files SHALL be named `<library id>.json`, e.g. `power.events.json`. Flow files are named freely and end in `.json`. | planned |
+| JSN-007 | A document MAY name its JSON schema as the first member: `"$schema": "<address>"`. Editors use it to help with writing the file. GFC does not use it and keeps it when it writes the file. | enforced (a string) |
 
 ## 3. Member keys
 
@@ -142,7 +143,7 @@ These rules keep files stable in version control. Every file GFC writes follows 
 | ID | Rule | Status |
 |----|------|--------|
 | JSN-080 | Indentation is 2 spaces. Line endings are LF. The file ends with a newline. | style |
-| JSN-081 | Members appear in the order of the format definition (architecture §8): `format` first, then identification (`library`, `libraries`), then definitions, then content. Within an item: `id`/`name` first, then `type`/`kind`, then the remaining members. | style |
+| JSN-081 | Members appear in the order of the format definition (architecture §8): `$schema` and `format` first, then identification (`library`, `libraries`), then definitions, then content. Within an item: `id`/`name` first, then `type`/`kind`, then the remaining members. | style |
 | JSN-082 | Short items (one node, one link, one field) MAY stay on one line. | style |
 | JSN-083 | Arrays keep the order the author gave. GFC never sorts them, because the order of `values` and of nodes carries meaning. | enforced |
 
@@ -164,7 +165,7 @@ levels, 4096 characters and 64 nesting levels per formula, 1024 pins per group.
    become warnings first and errors in the next major version of the formats, so existing files keep
    loading.
 2. Add `gfc-cli lint` to check the **style** rules, and a formatter that rewrites a file according to §8.
-3. Encode as much as possible in the JSON schemas (DOC-005), e.g. the key and definition patterns as
-   `pattern` constraints.
+3. Add the **planned** rules to the JSON schemas as `pattern` constraints once the decoder enforces them. A
+   schema never refuses a document that GFC loads.
 4. Decide whether element labels should also be lowercase (`l1`). Today they follow the domain
    notation (`L1`).

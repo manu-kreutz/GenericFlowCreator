@@ -170,6 +170,7 @@ public:
             return;
         }
         checkFormat(root);
+        std::ignore = schemaAddress(root); // for editors; libraries are never written, so it need not be kept
         Library library = decodeHeader(root);
         if (const auto sets = root.object("index_sets", Presence::OPTIONAL))
         {

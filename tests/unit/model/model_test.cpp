@@ -132,6 +132,12 @@ TEST(Library, LoadsDefinitions)
     EXPECT_FALSE((loaded.findNodeType("hub")->findParameter("nope")).has_value());
 }
 
+TEST(Library, MayNameItsSchema)
+{
+    EXPECT_TRUE(libraryErrors(R"("format")", R"("$schema": "library.schema.json", "format")").empty());
+    EXPECT_TRUE(hasError(R"("format")", R"("$schema": 1, "format")", "expected a string, got number"));
+}
+
 TEST(Library, RejectsStructuralErrors)
 {
     EXPECT_FALSE(gfc::model::addLibrary(Catalog{}, parse("[]"), "x").has_value());
@@ -244,6 +250,31 @@ TEST(Flow, DecodesAndEncodesLosslessly)
     EXPECT_EQ(*encoded.find("links")->asArray()->front().find("to")->asString(), "h.in[0]");
 }
 
+TEST(Flow, KeepsTheAddressOfItsSchema)
+{
+    std::string text{ FLOW };
+    text.insert(1, R"("$schema": "flow.schema.json",)");
+    const Catalog loaded = catalog();
+
+    const auto flow = gfc::model::decodeFlow(loaded, parse(text), "flow.json");
+
+    ASSERT_TRUE(flow.has_value());
+    EXPECT_EQ(flow->schema, "flow.schema.json");
+    const gfc::data::Value encoded = gfc::model::encodeFlow(loaded, *flow);
+    EXPECT_EQ(encoded.asObject()->front().key, "$schema");
+    EXPECT_EQ(gfc::model::decodeFlow(loaded, encoded, "again"), flow);
+}
+
+TEST(Flow, WritesNoSchemaIfItHasNone)
+{
+    const Catalog loaded = catalog();
+
+    const auto flow = gfc::model::decodeFlow(loaded, parse(FLOW), "flow.json");
+
+    ASSERT_TRUE(flow.has_value());
+    EXPECT_FALSE(gfc::model::encodeFlow(loaded, *flow).find("$schema").has_value());
+}
+
 /// @brief Decodes a modified copy of the test flow.
 /// @param[in] from  text of FLOW to replace; it must occur.
 /// @param[in] to    the replacement.
@@ -272,6 +303,7 @@ TEST(Flow, RejectsInvalidDocuments)
     EXPECT_EQ(flowError(R"("to": "h.in[2]")", R"("to": "h.in")"), "'h.in[0]' is already connected");
     EXPECT_EQ(flowError(R"("to": "h.in[0]")", R"("to": "h")"), "pins are written as 'node.pin' or 'node.pin[index]'");
     EXPECT_EQ(flowError(R"("from": "a.out", )", ""), "missing member 'from'");
+    EXPECT_EQ(flowError(R"("format")", R"("$schema": 1, "format")"), "expected a string, got number");
 }
 
 TEST(PinRef, ParsesAndFormats)

@@ -2,9 +2,9 @@
 # tests/system - system tests of the real gfc-cli executable (TST-003)
 # ==================================================================================================
 # Purpose  : Runs gfc-cli like a user does and checks exit codes and output: help and version, the
-#            shipped examples, and invalid inputs that must be rejected.
+#            shipped examples, invalid inputs that must be rejected, and the JSON schemas.
 # Inputs   : target gfc_cli; GFC_TEST_FIXTURES (tests/CMakeLists.txt)
-# Provides : CTest tests system.cli.*
+# Provides : CTest tests system.cli.* and system.schemas.*
 # Usage    : ctest --preset gcc-debug -R system
 # ==================================================================================================
 
@@ -80,6 +80,21 @@ set_tests_properties(
     PROPERTIES PASS_REGULAR_EXPRESSION
                "error: phase current 22.88 A exceeds the current-carrying capacity of 18 A"
 )
+
+# --- JSON schemas ---------------------------------------------------------------------------------
+# The schemas and the decoder agree about thousands of slightly wrong documents (DOC-005). Skipped if the
+# Python package jsonschema is not installed (an older dev container); in CI that is an error.
+find_package(Python3 COMPONENTS Interpreter)
+if (Python3_Interpreter_FOUND)
+    add_test(
+        NAME system.schemas.match_the_decoder
+        COMMAND
+            Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/compare_schemas.py
+            $<TARGET_FILE:gfc_cli> ${PROJECT_SOURCE_DIR}/schemas ${_data}/schema ${_examples}
+            ${_data}/overloaded.json ${_data}/undersized_cable.json
+    )
+    set_tests_properties(system.schemas.match_the_decoder PROPERTIES SKIP_RETURN_CODE 77)
+endif ()
 
 # --- Common properties ----------------------------------------------------------------------------
 # All tests of this folder: coverage fixture, and logs in the build folder.

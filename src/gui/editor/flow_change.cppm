@@ -212,6 +212,10 @@ public:
     [[nodiscard]] static FlowChange between(const model::Flow & before, const model::Flow & after)
     {
         FlowChange change;
+        if (before.schema != after.schema)
+        {
+            change._schema.emplace(before.schema, after.schema);
+        }
         change._libraries = ListChange<std::string>::between(before.libraries, after.libraries);
         change._nodes = ListChange<model::Node>::between(before.nodes, after.nodes);
         change._links = ListChange<model::Link>::between(before.links, after.links);
@@ -223,6 +227,10 @@ public:
     /// @param[in,out] flow  the older version.
     void apply(model::Flow & flow) const
     {
+        if (_schema.has_value())
+        {
+            flow.schema = _schema->second;
+        }
         _libraries.apply(flow.libraries);
         _nodes.apply(flow.nodes);
         _links.apply(flow.links);
@@ -233,6 +241,10 @@ public:
     /// @param[in,out] flow  the newer version.
     void revert(model::Flow & flow) const
     {
+        if (_schema.has_value())
+        {
+            flow.schema = _schema->first;
+        }
         _libraries.revert(flow.libraries);
         _nodes.revert(flow.nodes);
         _links.revert(flow.links);
@@ -240,10 +252,11 @@ public:
     }
 
 private:
-    ListChange<std::string> _libraries; ///< The libraries that differ.
-    ListChange<model::Node> _nodes;     ///< The nodes that differ.
-    ListChange<model::Link> _links;     ///< The links that differ.
-    LayoutChange _layout;               ///< The layout data that differs.
+    std::optional<std::pair<std::string, std::string>> _schema; ///< Both schema addresses, if they differ.
+    ListChange<std::string> _libraries;                         ///< The libraries that differ.
+    ListChange<model::Node> _nodes;                             ///< The nodes that differ.
+    ListChange<model::Link> _links;                             ///< The links that differ.
+    LayoutChange _layout;                                       ///< The layout data that differs.
 };
 
 /// The undo history of a flow; a step stores only what the edit changed.

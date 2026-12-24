@@ -1,4 +1,5 @@
 {
+  "$schema": "../../schemas/gfc.library-1.schema.json",
   "format": "gfc.library/1",
   "library": {
     "id": "power.events",

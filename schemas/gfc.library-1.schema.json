@@ -1,0 +1,485 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://manu-kreutz.github.io/GenericFlowCreator/schemas/gfc.library-1.schema.json",
+  "title": "GFC library",
+  "type": "object",
+  "description": "Node types and link types for GenericFlowCreator. This schema checks the structure only; units, formulas and references are checked by \"gfc-cli validate\".",
+  "required": [
+    "format",
+    "library"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Address of this JSON schema, for editors. GFC does not use it."
+    },
+    "format": {
+      "const": "gfc.library/1",
+      "description": "Format and version of this document."
+    },
+    "library": {
+      "type": "object",
+      "description": "Name and version of the library.",
+      "required": [
+        "id",
+        "version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique id, by which flows refer to the library, e.g. power.events. Lowercase; the file should be called <id>.json."
+        },
+        "version": {
+          "type": "string",
+          "description": "Version of the library, e.g. 1.2.0 (Semantic Versioning)."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the library is for."
+        }
+      }
+    },
+    "index_sets": {
+      "type": "object",
+      "description": "Named lists of labels. A quantity \"over\" an index set has one value per label, e.g. \"phases\": [\"L1\", \"L2\", \"L3\"].",
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "description": "Label, used in formulas as P[L1]. Letters, digits and _, not starting with a digit.",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        }
+      }
+    },
+    "kinds": {
+      "type": "array",
+      "description": "Additional quantity kinds.",
+      "items": {
+        "$ref": "#/$defs/kind"
+      }
+    },
+    "units": {
+      "type": "array",
+      "description": "Additional units.",
+      "items": {
+        "$ref": "#/$defs/unit"
+      }
+    },
+    "pin_types": {
+      "type": "array",
+      "description": "What can flow over a link.",
+      "items": {
+        "$ref": "#/$defs/pin_type"
+      }
+    },
+    "node_types": {
+      "type": "array",
+      "description": "The node types the library defines.",
+      "items": {
+        "$ref": "#/$defs/node_type"
+      }
+    },
+    "link_types": {
+      "type": "array",
+      "description": "Links with parameters and checks of their own, e.g. cables.",
+      "items": {
+        "$ref": "#/$defs/link_type"
+      }
+    }
+  },
+  "$defs": {
+    "kind": {
+      "type": "object",
+      "description": "A quantity kind.",
+      "required": [
+        "name",
+        "unit"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the kind. Letters, digits and _, not starting with a digit.",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "unit": {
+          "type": "string",
+          "description": "A unit of the kind, which gives its dimension, e.g. ohm/m."
+        }
+      }
+    },
+    "unit": {
+      "type": "object",
+      "description": "A unit.",
+      "required": [
+        "symbol",
+        "equals"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "symbol": {
+          "type": "string",
+          "description": "Symbol of the unit. Letters, digits and _, not starting with a digit.",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "equals": {
+          "type": "string",
+          "description": "The unit as a quantity of known units, e.g. 0.001 ohm/m."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Quantity kind of the unit; needed if several kinds have its dimension."
+        }
+      }
+    },
+    "pin_type": {
+      "type": "object",
+      "description": "A pin type: the quantities that flow together over a link.",
+      "required": [
+        "id",
+        "fields"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique id, e.g. ac3. Lowercase, without a dot."
+        },
+        "description": {
+          "type": "string",
+          "description": "What flows."
+        },
+        "fields": {
+          "type": "array",
+          "description": "The quantities.",
+          "items": {
+            "$ref": "#/$defs/field"
+          }
+        }
+      }
+    },
+    "field": {
+      "type": "object",
+      "description": "One quantity of a pin type.",
+      "required": [
+        "name",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the field, used in formulas as <pin>.<field>. Letters, digits and _, not starting with a digit.",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "kind": {
+          "type": "string",
+          "description": "Quantity kind, e.g. power, current or length, or one defined in \"kinds\"."
+        },
+        "over": {
+          "type": "string",
+          "description": "Index set, if the field has one value per label."
+        }
+      }
+    },
+    "node_type": {
+      "type": "object",
+      "description": "A node type.",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique id, category first, e.g. consumer.three_phase. Lowercase."
+        },
+        "title": {
+          "type": "string",
+          "description": "Name shown to users; the id if it is left out."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the node stands for."
+        },
+        "parameters": {
+          "type": "array",
+          "description": "Values the user can set per node.",
+          "items": {
+            "$ref": "#/$defs/parameter"
+          }
+        },
+        "pins": {
+          "type": "array",
+          "description": "Inputs and outputs.",
+          "items": {
+            "$ref": "#/$defs/pin"
+          }
+        },
+        "values": {
+          "type": "array",
+          "description": "Named results, computed in this order.",
+          "items": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        "outputs": {
+          "type": "object",
+          "description": "One formula for every field of every output pin; the name is \"<pin>.<field>\".",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "description": "Formula for the field. Formulas are described in the documentation (architecture, section 8.3)."
+          }
+        },
+        "checks": {
+          "type": "array",
+          "description": "Rules the node must meet.",
+          "items": {
+            "$ref": "#/$defs/check"
+          }
+        }
+      }
+    },
+    "link_type": {
+      "type": "object",
+      "description": "A link type, e.g. a cable. It checks a link and does not change what flows.",
+      "required": [
+        "id",
+        "carries"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique id, e.g. cable.h07rn_f. Lowercase."
+        },
+        "title": {
+          "type": "string",
+          "description": "Name shown to users; the id if it is left out."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the link stands for."
+        },
+        "carries": {
+          "type": "string",
+          "description": "Id of the pin type it connects."
+        },
+        "connectors": {
+          "$ref": "#/$defs/connectors"
+        },
+        "parameters": {
+          "type": "array",
+          "description": "Values the user can set per link.",
+          "items": {
+            "$ref": "#/$defs/parameter"
+          }
+        },
+        "values": {
+          "type": "array",
+          "description": "Named results, computed in this order.",
+          "items": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "description": "Rules the link must meet.",
+          "items": {
+            "$ref": "#/$defs/check"
+          }
+        },
+        "caption": {
+          "type": "string",
+          "description": "Text shown on the link; formulas in braces, e.g. {length}."
+        },
+        "variants": {
+          "type": "array",
+          "description": "Link types with the same formulas and other defaults, e.g. one per cable size.",
+          "items": {
+            "$ref": "#/$defs/variant"
+          }
+        }
+      }
+    },
+    "variant": {
+      "type": "object",
+      "description": "A variant of a link type. It takes over everything it does not state itself.",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique full id, e.g. cable.h07rn_f.5g4."
+        },
+        "title": {
+          "type": "string",
+          "description": "Name shown to users."
+        },
+        "description": {
+          "type": "string",
+          "description": "What is special about the variant."
+        },
+        "connectors": {
+          "$ref": "#/$defs/connectors"
+        },
+        "defaults": {
+          "type": "object",
+          "description": "Other default values for parameters of the link type.",
+          "additionalProperties": {
+            "type": "string",
+            "description": "Quantity, e.g. 34 A."
+          }
+        }
+      }
+    },
+    "connectors": {
+      "type": "object",
+      "description": "Connectors at both ends of the link. They replace the comparison of the connectors of the two pins.",
+      "required": [
+        "from",
+        "to"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "Connector at the output pin."
+        },
+        "to": {
+          "type": "string",
+          "description": "Connector at the input pin."
+        }
+      }
+    },
+    "parameter": {
+      "type": "object",
+      "description": "A value the user can set.",
+      "required": [
+        "name",
+        "kind",
+        "default"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name, used in formulas. Letters, digits and _, not starting with a digit.",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "kind": {
+          "type": "string",
+          "description": "Quantity kind, e.g. power, current or length, or one defined in \"kinds\"."
+        },
+        "default": {
+          "type": "string",
+          "description": "Default value: a number and a unit, e.g. 32 A, or a number alone if it has no dimension."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the parameter means."
+        }
+      }
+    },
+    "pin": {
+      "type": "object",
+      "description": "A pin or a group of equal pins.",
+      "required": [
+        "name",
+        "direction",
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name, used in formulas and links. Letters, digits and _, not starting with a digit.",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "direction": {
+          "enum": [
+            "input",
+            "output"
+          ],
+          "description": "Direction of the data."
+        },
+        "type": {
+          "type": "string",
+          "description": "Id of the pin type."
+        },
+        "connector": {
+          "type": "string",
+          "description": "Connector; two linked pins that both name one must name the same."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024,
+          "default": 1,
+          "description": "Number of pins in the group; only inputs can be groups."
+        }
+      }
+    },
+    "value": {
+      "type": "object",
+      "description": "A named result.",
+      "required": [
+        "name",
+        "formula"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name, used in later formulas. Letters, digits and _, not starting with a digit.",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "formula": {
+          "type": "string",
+          "description": "Formulas are described in the documentation (architecture, section 8.3)."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Quantity kind of the result, if the formula alone does not tell it."
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "description": "A rule. If the condition is false, the message is shown.",
+      "required": [
+        "condition",
+        "message"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "condition": {
+          "type": "string",
+          "description": "Formula that is true if the rule is met, e.g. max(I) <= I_rated."
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "default": "error",
+          "description": "How serious a violation is."
+        },
+        "message": {
+          "type": "string",
+          "description": "Message for a violation; formulas in braces, e.g. {max(I)}."
+        }
+      }
+    }
+  }
+}

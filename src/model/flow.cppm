@@ -127,6 +127,7 @@ struct Link
 /// undo and redo can store what changed between two flows.
 struct Flow
 {
+    std::string schema;                 ///< Address of the JSON schema the document names (`$schema`); empty for none.
     std::vector<std::string> libraries; ///< Ids of the libraries the flow needs.
     std::vector<Node> nodes;            ///< Nodes.
     std::vector<Link> links;            ///< Links.

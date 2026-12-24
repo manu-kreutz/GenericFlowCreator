@@ -105,6 +105,12 @@ RUN pipx install pre-commit \
     && pipx install cmakelang \
     && pipx inject cmakelang pyyaml
 
+# --- jsonschema: compares the JSON schemas with the decoder (tests/system/compare_schemas.py, DOC-005) ---
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3-jsonschema \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
 # --- Node.js (runtime for the Claude Code CLI used by the VS Code extension, DEV-003) ---
 RUN curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
     && apt-get install -y --no-install-recommends nodejs \

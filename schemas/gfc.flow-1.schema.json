@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://manu-kreutz.github.io/GenericFlowCreator/schemas/gfc.flow-1.schema.json",
+  "title": "GFC flow",
+  "type": "object",
+  "description": "A flow for GenericFlowCreator: nodes and the links between their pins. This schema checks the structure only; node types, units and links are checked by \"gfc-cli validate\".",
+  "required": [
+    "format",
+    "libraries",
+    "nodes"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Address of this JSON schema, for editors. GFC does not use it."
+    },
+    "format": {
+      "const": "gfc.flow/1",
+      "description": "Format and version of this document."
+    },
+    "libraries": {
+      "type": "array",
+      "description": "Ids of the libraries whose node types and link types the flow uses.",
+      "items": {
+        "type": "string",
+        "description": "Library id, e.g. power.events."
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "description": "The nodes.",
+      "items": {
+        "$ref": "#/$defs/node"
+      }
+    },
+    "links": {
+      "type": "array",
+      "description": "The links between the nodes.",
+      "items": {
+        "$ref": "#/$defs/link"
+      }
+    },
+    "layout": {
+      "description": "Positions of the nodes, written by the node editor."
+    }
+  },
+  "$defs": {
+    "node": {
+      "type": "object",
+      "description": "A node.",
+      "required": [
+        "id",
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique id within the flow, e.g. stand_a. Lowercase letters, digits and _.",
+          "pattern": "^[^.\\[\\]]+$"
+        },
+        "type": {
+          "type": "string",
+          "description": "Id of the node type, e.g. consumer.three_phase."
+        },
+        "label": {
+          "type": "string",
+          "description": "Name shown to users."
+        },
+        "parameters": {
+          "type": "object",
+          "description": "Values that differ from the defaults of the node type, e.g. \"P\": \"2.5 kW\".",
+          "additionalProperties": {
+            "type": "string",
+            "description": "Quantity: a number and a unit, or a number alone if it has no dimension."
+          }
+        }
+      }
+    },
+    "link": {
+      "type": "object",
+      "description": "A link from an output pin to an input pin.",
+      "required": [
+        "from",
+        "to"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "Output pin: <node>.<pin>.",
+          "pattern": "^[^.\\[\\]]+\\.[A-Za-z_][A-Za-z0-9_]*(\\[[0-9]+\\])?$"
+        },
+        "to": {
+          "type": "string",
+          "description": "Input pin: <node>.<pin>, in a group <node>.<pin>[<position>], counted from 0.",
+          "pattern": "^[^.\\[\\]]+\\.[A-Za-z_][A-Za-z0-9_]*(\\[[0-9]+\\])?$"
+        },
+        "type": {
+          "type": "string",
+          "description": "Id of the link type, e.g. cable.h07rn_f.5g4; without it, the link only connects."
+        },
+        "label": {
+          "type": "string",
+          "description": "Name shown to users."
+        },
+        "parameters": {
+          "type": "object",
+          "description": "Values that differ from the defaults of the link type; only for a link with a type, e.g. \"P\": \"2.5 kW\".",
+          "additionalProperties": {
+            "type": "string",
+            "description": "Quantity: a number and a unit, or a number alone if it has no dimension."
+          }
+        }
+      }
+    }
+  }
+}
