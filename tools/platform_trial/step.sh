@@ -19,7 +19,7 @@ else
     level="error"
     # The files that could not be built, then the first error messages.
     lines="$(grep -oE '^FAILED: .*' "${LOG}" | cut -c 1-160 | sort -u | head -n 20)
-$(grep -vE '^FAILED|^/.*-D' "${LOG}" | grep -iE 'error|undefined|not found|failed|unrecognized|\*\*\*' "${LOG}" | cut -c 1-260 | sort -u | head -n 45)
+$(grep -vE '^FAILED|^/.*-D|c\+\+\.exe|ld returned|^\[[0-9]' "${LOG}" | grep -iE 'error|undefined|not found|failed|unrecognized|\*\*\*' "${LOG}" | cut -c 1-260 | sort -u | head -n 45)
 --- end of the log ---
 $(tail -n 12 "${LOG}" | cut -c 1-400)"
 fi

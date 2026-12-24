@@ -10,37 +10,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: platform-trial-4
+  group: platform-trial-5
   cancel-in-progress: true
 
 env:
   OPTIONS: -G Ninja -DCMAKE_BUILD_TYPE=Release -DGFC_BUILD_GUI=OFF -DGFC_WARNINGS_AS_ERRORS=OFF
 
 jobs:
-  linux-arm64:
-    runs-on: ubuntu-24.04-arm
-    container: gcc:16.2
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Tools
-        run: |
-          apt-get update && apt-get install -y --no-install-recommends python3-venv xvfb mesa-vulkan-drivers libvulkan-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxkbcommon-dev libwayland-dev wayland-protocols extra-cmake-modules pkg-config
-          python3 -m venv /opt/tools && /opt/tools/bin/pip install cmake==4.5.1 ninja jsonschema
-          echo /opt/tools/bin >> "$GITHUB_PATH"
-      - run: tools/platform_trial/step.sh "Small program" tools/platform_trial/probe.sh g++
-      - run: tools/platform_trial/step.sh "Configure" cmake -B build/trial $OPTIONS
-      - run: tools/platform_trial/step.sh "Build gfc-cli and tests" cmake --build build/trial -- -k 0
-      - run: tools/platform_trial/step.sh "Tests" ctest --test-dir build/trial -j4 --output-on-failure
-      - if: ${{ !cancelled() }}
-        run: |
-          tools/platform_trial/step.sh "Configure with the GUI" cmake -B build/trial $OPTIONS -DGFC_BUILD_GUI=ON
-          tools/platform_trial/step.sh "Build the GUI" cmake --build build/trial -- -k 0
-          tools/platform_trial/step.sh "Start the GUI" tools/smoke_test_gui.sh build/trial/src/gui/app/GenericFlowCreator examples
-          tools/platform_trial/step.sh "Tests with the GUI" ctest --test-dir build/trial -j4 --output-on-failure
+  # linux-arm64: works completely, see the runs of commits 5cce0cd to 4180b01
 
   macos:
     strategy:
@@ -58,7 +35,7 @@ jobs:
           tools/platform_trial/step.sh "Homebrew" brew install gcc ninja vulkan-headers vulkan-loader molten-vk
           brew upgrade cmake || true
       - run: tools/platform_trial/step.sh "Small program" tools/platform_trial/probe.sh g++-16
-      - run: tools/platform_trial/step.sh "Configure" cmake -B build/trial $OPTIONS -DCMAKE_CXX_COMPILER=g++-16 -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_OBJCXX_COMPILER=/usr/bin/clang++
+      - run: tools/platform_trial/step.sh "Configure" cmake -B build/trial $OPTIONS -DCMAKE_CXX_COMPILER=g++-16 -DCMAKE_C_COMPILER=/usr/bin/clang
       - run: tools/platform_trial/step.sh "Build gfc-cli and tests" cmake --build build/trial -- -k 0
       - run: tools/platform_trial/step.sh "Tests" env -u CI ctest --test-dir build/trial -j4 --output-on-failure
 
@@ -106,7 +83,7 @@ jobs:
 
   windows-arm64:
     runs-on: windows-11-arm
-    timeout-minutes: 30
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -121,3 +98,9 @@ jobs:
           export PATH="/opt/bin:$PATH"
           tools/platform_trial/step.sh "Its files" bash -c "ls /opt/bin | paste -sd ' '; find /opt -name 'libstdc++.modules.json' -o -name 'std.cc'"
           tools/platform_trial/step.sh "Small program" tools/platform_trial/probe.sh aarch64-w64-mingw32-g++ -static "$PWD/tools/platform_trial/handler.cpp"
+          tools/platform_trial/step.sh "Tools" pacman --noconfirm -S --needed git cmake ninja python
+          aarch64-w64-mingw32-g++ -std=c++26 -fcontracts -c tools/platform_trial/handler.cpp -o /tmp/handler.o
+          aarch64-w64-mingw32-ar rcs /tmp/libhandler.a /tmp/handler.o
+          tools/platform_trial/step.sh "Configure" cmake -B build/trial $OPTIONS -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64 -DCMAKE_CXX_COMPILER=aarch64-w64-mingw32-g++ -DCMAKE_C_COMPILER=aarch64-w64-mingw32-gcc -DCMAKE_EXE_LINKER_FLAGS=-static -DCMAKE_CXX_STANDARD_LIBRARIES=/tmp/libhandler.a
+          tools/platform_trial/step.sh "Build gfc-cli and tests" cmake --build build/trial -- -k 0
+          tools/platform_trial/step.sh "Tests" env -u CI ctest --test-dir build/trial -j4 --output-on-failure

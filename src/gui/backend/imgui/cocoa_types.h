@@ -1,0 +1,10 @@
+#pragma once
+
+/// @file
+/// The two types of macOS that glfw3native.h needs. Only for Dear ImGui's GLFW backend on macOS: the headers of
+/// macOS that declare them use blocks, an extension of Apple's compiler that GCC cannot read.
+
+#include <stdint.h>
+
+typedef uint32_t CGDirectDisplayID; ///< Number of a display.
+typedef void * id;                  ///< Pointer to an object of Objective-C, here a window or a view.

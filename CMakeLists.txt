@@ -83,6 +83,12 @@ include(Hardening)
 include(Sanitizers)
 include(Coverage)
 
+if (MINGW)
+    # GCC 16.2 writes the static variables of inline functions of the `std` module into every object file
+    # without marking them as duplicates, so the linker of Windows refuses them. They are identical.
+    add_link_options(-Wl,--allow-multiple-definition)
+endif ()
+
 # --- Dependencies ---------------------------------------------------------------------------------
 include(CPM)
 include(Dependencies)
