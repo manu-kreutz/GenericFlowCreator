@@ -1,6 +1,7 @@
 # Builds, tests and packages gfc-cli and the node editor as self-contained Linux archives (DEV-010,
-# DEV-013). Reused by the release workflow (both archives attached to the GitHub release) and the
-# container workflow (gfc-cli copied into the image), so both ship exactly the same, tested binary.
+# DEV-013), on a computer with the processor they are for. Reused by the release workflow (all archives
+# attached to the GitHub release) and the container workflow (gfc-cli copied into the image), so both ship
+# exactly the same, tested binary. The artifacts are named like the archives: gfc-<suffix>, gfc-gui-<suffix>.
 name: Package
 
 on:
@@ -10,13 +11,10 @@ on:
         description: End of the archive names, e.g. v0.1.0-linux-x86_64 for gfc-v0.1.0-linux-x86_64
         required: true
         type: string
-    outputs:
-      cli:
-        description: Name of the archive of gfc-cli and of its artifact (the .tar.gz and its .sha256)
-        value: ${{ jobs.package.outputs.cli }}
-      gui:
-        description: Name of the archive of the node editor and of its artifact (the .tar.gz and its .sha256)
-        value: ${{ jobs.package.outputs.gui }}
+      arch:
+        description: Processor to build for and on, x86_64 or arm64
+        required: true
+        type: string
 
 # Read only; a job that publishes something gets more (DEV-015).
 permissions:
@@ -32,14 +30,13 @@ jobs:
       contents: read
       packages: write
     uses: ./.github/workflows/devcontainer.yml
+    with:
+      arch: ${{ inputs.arch }}
 
   package:
     needs: devcontainer
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
-    outputs:
-      cli: gfc-${{ inputs.suffix }}
-      gui: gfc-gui-${{ inputs.suffix }}
     container:
       image: ${{ needs.devcontainer.outputs.image }}
       credentials:
