@@ -82,6 +82,7 @@ include(Contracts)
 include(Hardening)
 include(Sanitizers)
 include(Coverage)
+include(Programs)
 
 # --- Dependencies ---------------------------------------------------------------------------------
 include(CPM)
