@@ -37,6 +37,7 @@ enum class Edit : std::uint8_t
     SET_LINK_TYPE,
     SET_LINK_PARAMETER,
     RECONNECT,
+    SET_NODE_LABEL,
     COUNT, ///< Number of edits (not an edit).
 };
 
@@ -300,6 +301,11 @@ private:
                 moved.to = readPin(reader, catalog, flow);
             }
             return gfc::model::reconnect(catalog, flow, to, std::move(moved));
+        }
+    case Edit::SET_NODE_LABEL:
+        {
+            const std::string node = reader.name(nodeIds(flow));
+            return gfc::model::setNodeLabel(flow, node, reader.text());
         }
     case Edit::COUNT:
         break;

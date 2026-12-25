@@ -24,6 +24,9 @@ What a user can do today:
 - connect pins by dragging from a pin; a refused link is drawn red and its reason is shown at the
   pointer (GUI-004);
 - remove links and nodes, edit parameters in the Inspector, undo and redo every change;
+- rename the selected node in the Inspector's Name field, which Rename (F2, menu Edit, context menu) enters:
+  Enter or leaving the field applies the name, Esc keeps the old one, and without a name the id is shown.
+  The id, to which the links refer, never changes;
 - click a link or its label to select it (a double click brings the Inspector to the front): the
   Inspector chooses its type among the link types that fit its pins (e.g. a cable size) and edits its
   parameters; a typed link shows its label and caption on the wire and takes the colour of a failed

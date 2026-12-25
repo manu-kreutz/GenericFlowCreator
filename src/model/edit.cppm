@@ -264,6 +264,26 @@ void requireLibraryOf(const Catalog & catalog, Flow & flow, const Link & link)
     return flow;
 }
 
+/// @brief Sets the label of a node: the name shown to users. Several nodes may have the same one.
+/// @param[in] flow     the flow to edit.
+/// @param[in] node_id  the node id, which does not change.
+/// @param[in] label    the label; empty to show the id instead.
+/// @return the new flow, or why the label is refused (unknown node, not UTF-8).
+[[nodiscard]] EditResult setNodeLabel(Flow flow, std::string_view node_id, std::string label)
+{
+    const auto node = std::ranges::find(flow.nodes, node_id, &Node::id);
+    if (node == flow.nodes.end())
+    {
+        return std::unexpected{ std::format("unknown node '{}'", node_id) };
+    }
+    if (!core::isUtf8(label)) // saving would replace the invalid bytes
+    {
+        return std::unexpected{ std::string{ "a name must be valid UTF-8 text" } };
+    }
+    node->label = std::move(label);
+    return flow;
+}
+
 /// @brief Formats a pin reference for messages, as it is written in flow files.
 /// @param[in] ref          the pin reference.
 /// @param[in] declaration  the declaration of the pin.

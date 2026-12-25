@@ -1322,6 +1322,25 @@ TEST(NodeViews, ShowOnlyParametersBeforeEvaluation)
     EXPECT_FLOAT_EQ(unevaluated.pins.back().offset.x, unevaluated.size.x);
 }
 
+TEST(NodeViews, LeaveRoomForTheStatusDotNextToTheTitle)
+{
+    const Document document = openWithViews({ example() });
+    const gfc::editor::NodeStyle style{};
+    const gfc::editor::NodeViewBuilder builder{ document.workspace().catalog, fixedWidth, style };
+    gfc::model::Node named = node("mystery"); // an unknown type: nothing but the title sets the width
+    const auto width_of = [&](std::size_t length)
+    {
+        named.label = std::string(length, 'x');
+        return builder.build(document.workspace().catalog, {}, named, std::nullopt).size.x;
+    };
+    constexpr std::size_t MEDIUM = 30;
+    constexpr std::size_t VERY_LONG = 5000;
+    const float title = fixedWidth(gfc::ui::FontRole::SEMIBOLD, style.title_size, std::string(MEDIUM, 'x')).x;
+
+    EXPECT_GE(width_of(MEDIUM), title + (2.0F * style.padding) + style.status_gap + style.status_radius);
+    EXPECT_FLOAT_EQ(width_of(VERY_LONG), style.max_width);
+}
+
 TEST(NodeViews, AreUnevaluatedWithoutAResult)
 {
     EXPECT_EQ(gfc::editor::nodeStatus(std::nullopt), NodeStatus::UNEVALUATED);
@@ -2511,6 +2530,85 @@ TEST_F(OpenSession, ReportsAnEditThatIsRefused)
     EXPECT_FALSE(enabled(gfc::editor::command_id::UNDO));
 }
 
+TEST_F(OpenSession, RenamesANodeAsOneUndoStep)
+{
+    const auto name = [this]
+    {
+        return session().document().flow().findNode("light")->label;
+    };
+    const std::string original = name();
+
+    EXPECT_TRUE(session().renameNode({ .node = "light", .label = original })); // the same name
+    EXPECT_TRUE(session().renameNode({ .node = "light", .label = std::format("  {}\t", original) }));
+    EXPECT_FALSE(session().document().canUndo());
+
+    EXPECT_TRUE(session().renameNode({ .node = "light", .label = " Front light  " }));
+    frame(at({}));
+    EXPECT_EQ(name(), "Front light");
+    EXPECT_EQ(session().document().views().at(*session().document().scene().find("light")).title, "Front light");
+    EXPECT_TRUE(session().document().hasUnsavedChanges());
+    run(gfc::editor::command_id::UNDO);
+    EXPECT_EQ(name(), original);
+    EXPECT_FALSE(session().document().canUndo());
+
+    EXPECT_TRUE(session().renameNode({ .node = "light", .label = " \t " })); // blank: no name
+    frame(at({}));
+    EXPECT_EQ(name(), "");
+    EXPECT_EQ(session().document().views().at(*session().document().scene().find("light")).title, "light");
+}
+
+TEST_F(OpenSession, KeepsUnusualNamesWhenSaving)
+{
+    const std::string unusual = "B\xC3\xBChne \"Nord\" \\ \xF0\x9F\x8E\xB8"; // umlaut, quotes, backslash, guitar emoji
+    ASSERT_TRUE(session().renameNode({ .node = "light", .label = unusual }));
+    ASSERT_TRUE(session().renameNode({ .node = "sound", .label = unusual })); // two nodes may have the same name
+    session().save();
+
+    const Document reloaded = openWithViews({ session().document().sources().begin(), session().document().sources().end() });
+
+    ASSERT_TRUE(reloaded.hasFlow());
+    EXPECT_EQ(reloaded.flow().findNode("light")->label, unusual);
+    EXPECT_EQ(reloaded.flow().findNode("sound")->label, unusual);
+}
+
+TEST_F(OpenSession, NamesTheNodeInItsProblems)
+{
+    ASSERT_TRUE(session().renameNode({ .node = "food", .label = "Snack bar" }));
+
+    const std::vector<gfc::editor::Problem> problems = session().document().problems();
+
+    const auto problem = std::ranges::find(problems, std::optional<std::string>{ "food" }, &gfc::editor::Problem::node);
+    ASSERT_NE(problem, problems.end());
+    EXPECT_EQ(problem->source, "Snack bar");
+}
+
+TEST_F(OpenSession, PaintsAVeryLongNameOnlyUpToTheStatusDot)
+{
+    constexpr std::size_t VERY_LONG = 5000;
+    const std::string name(VERY_LONG, 'x');
+    ASSERT_TRUE(session().renameNode({ .node = "light", .label = name }));
+    run(gfc::editor::command_id::RESET_ZOOM);
+    session().focus("light");
+    frame(at({ .x = -1.0F, .y = -1.0F }));
+
+    const gfc::ui::DrawList list = session().paint(gfc::ui::DARK_PALETTE);
+
+    const auto is_title = [&name](const gfc::ui::DrawCommand & command)
+    {
+        const auto * text = std::get_if<gfc::ui::TextCommand>(&command);
+        return text != nullptr && text->text == name;
+    };
+    const auto title = std::ranges::find_if(list.commands(), is_title);
+    ASSERT_NE(title, list.commands().end());
+    ASSERT_NE(title, list.commands().begin());
+    const auto * clip = std::get_if<gfc::ui::PushClipCommand>(&*std::prev(title));
+    ASSERT_NE(clip, nullptr);
+    const gfc::editor::NodeStyle & style = session().style();
+    const float node_width = session().document().views().at(*session().document().scene().find("light")).size.x;
+    EXPECT_FLOAT_EQ(node_width, style.max_width);
+    EXPECT_LT(clip->rect.width(), node_width - style.padding);
+}
+
 TEST_F(OpenSession, RemovesALink)
 {
     const std::size_t links = session().document().flow().links.size();
@@ -2787,6 +2885,8 @@ TEST_F(OpenSession, RefusesEveryKindOfEditWithAReason)
     EXPECT_FALSE(session().apply(missing_node));
     EXPECT_FALSE(session().apply(wrong_value));
     EXPECT_FALSE(session().apply(duplicate));
+    EXPECT_FALSE(session().renameNode({ .node = "nope", .label = "name" }));
+    EXPECT_FALSE(session().renameNode({ .node = "light", .label = "n\xFF" }));
     EXPECT_FALSE(session().document().check(wrong_link).has_value());
     EXPECT_FALSE(enabled(gfc::editor::command_id::UNDO));
 }

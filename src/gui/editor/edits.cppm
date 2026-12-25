@@ -120,6 +120,22 @@ struct SetParameter
     }
 };
 
+/// Gives a node another name; its id, to which the links refer, stays the same.
+struct SetNodeLabel
+{
+    std::string node;  ///< The node id.
+    std::string label; ///< The new name; empty to show the id instead.
+
+    /// @brief Sets the name.
+    /// @param[in] catalog  the loaded libraries (unused: a name needs no definitions).
+    /// @param[in] flow     the flow to edit.
+    /// @return the edited flow, or why the name is refused.
+    [[nodiscard]] model::EditResult apply([[maybe_unused]] const model::Catalog & catalog, model::Flow flow) const
+    {
+        return model::setNodeLabel(std::move(flow), node, label);
+    }
+};
+
 /// Gives a link a type, changes it, or removes it (an empty type), e.g. makes a link a 5G4 cable.
 struct SetLinkType
 {
@@ -153,7 +169,21 @@ struct SetLinkParameter
 };
 
 static_assert(FlowEdit<PlaceNode> && FlowEdit<RemoveNodes> && FlowEdit<ConnectPins> && FlowEdit<DisconnectPin> && FlowEdit<SetParameter>);
-static_assert(FlowEdit<SetLinkType> && FlowEdit<SetLinkParameter> && FlowEdit<RewireLink>);
+static_assert(FlowEdit<SetLinkType> && FlowEdit<SetLinkParameter> && FlowEdit<RewireLink> && FlowEdit<SetNodeLabel>);
+
+/// @brief Removes the spaces and tabs around a name that the user typed.
+/// @param[in] text  the typed text.
+/// @return the part of @p text without them; empty if there is nothing else.
+[[nodiscard]] std::string_view trimmed(std::string_view text) noexcept
+{
+    constexpr std::string_view BLANKS = " \t";
+    const std::size_t first = text.find_first_not_of(BLANKS);
+    if (first == std::string_view::npos)
+    {
+        return {};
+    }
+    return text.substr(first, text.find_last_not_of(BLANKS) - first + 1);
+}
 
 /// @brief Finds an id for a new node of a type: the last part of the type id and the first free number,
 /// e.g. "three_phase_2" for the type "consumer.three_phase" when "three_phase_1" is taken.

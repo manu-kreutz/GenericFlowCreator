@@ -24,9 +24,9 @@ import :workbench;
 export namespace gfc::gui {
 
 /// The registered commands at the end of the canvas context menu.
-inline constexpr std::array<std::string_view, 6> CANVAS_MENU_COMMANDS{
-    editor::command_id::DELETE_SELECTION, editor::command_id::SELECT_ALL, editor::command_id::CLEAR_SELECTION,
-    editor::command_id::AUTO_ARRANGE,     editor::command_id::FIT_VIEW,   editor::command_id::RESET_ZOOM,
+inline constexpr std::array<std::string_view, 7> CANVAS_MENU_COMMANDS{
+    editor::command_id::DELETE_SELECTION, app_command_id::RENAME,       editor::command_id::SELECT_ALL, editor::command_id::CLEAR_SELECTION,
+    editor::command_id::AUTO_ARRANGE,     editor::command_id::FIT_VIEW, editor::command_id::RESET_ZOOM,
 };
 
 /// Places a node of a type at a canvas position: a command with parameters, built for a context menu.
@@ -221,15 +221,6 @@ public:
     }
 
 private:
-    /// @brief Shows the inspector panel in front.
-    /// @param[in,out] bench  the workbench.
-    static void showInspector(Workbench & bench)
-    {
-        const PanelInfo inspector = InspectorPanel::info();
-        bench.setPanelVisible(inspector.id, true);
-        ImGui::SetWindowFocus(windowName(inspector).c_str()); // a window that was never shown is focused when it appears
-    }
-
     /// @brief Places a node type dropped from the node library where it was dropped.
     /// @param[in,out] session  the editor session.
     /// @param[in]     origin   the top-left corner of the view on screen.
