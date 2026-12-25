@@ -32,14 +32,35 @@ the window. Its settings and panel layout are kept in `~/.config/GenericFlowCrea
 
 ## Install a release
 
-Every release on GitHub has two archives for Linux with glibc 2.38 or newer, such as Ubuntu 24.04 or Debian 13,
-each for x86_64 and for ARM64 (`uname -m` prints `aarch64`). Each contains the program, the examples, the JSON
+Every release on GitHub has two archives for each system. Each contains the program, the examples, the JSON
 schemas and the licence texts:
 
 | Archive | Program | Needs |
 |---------|---------|-------|
-| `gfc-gui-vX.Y.Z-linux-x86_64.tar.gz`, `…-linux-arm64.tar.gz` | the node editor, `GenericFlowCreator` | a desktop with X11 or Wayland, a graphics driver with Vulkan 1.3 |
-| `gfc-vX.Y.Z-linux-x86_64.tar.gz`, `…-linux-arm64.tar.gz` | the command line, `gfc-cli` | nothing else |
+| `gfc-gui-vX.Y.Z-<system>` | the node editor, `GenericFlowCreator` | a desktop (on Linux with X11 or Wayland), a graphics driver with Vulkan 1.3 |
+| `gfc-vX.Y.Z-<system>` | the command line, `gfc-cli` | nothing else |
+
+| System | Archive ends in | Needs |
+|--------|-----------------|-------|
+| Linux, x86_64 | `linux-x86_64.tar.gz` | glibc 2.38 or newer, such as Ubuntu 24.04 or Debian 13 |
+| Linux, ARM64 (`uname -m` prints `aarch64`) | `linux-arm64.tar.gz` | the same |
+| Windows, x86_64 | `windows-x86_64.zip` | Windows 10 version 1903 or newer, or Windows 11 |
+
+### Windows
+
+Unpack the zip archive, open the folder `bin` in it and double-click `GenericFlowCreator.exe`; the examples are in
+`share\gfc\examples`. The programs are not signed, so Windows may warn before the first start: choose *More info* and
+*Run anyway*. The command line runs in a terminal:
+
+```powershell
+gfc-v0.1.0-windows-x86_64\bin\gfc-cli.exe validate gfc-v0.1.0-windows-x86_64\share\gfc\examples
+```
+
+The programs change nothing outside your own folders, and to uninstall them you delete the unpacked folder. Settings
+and unsaved changes kept for recovery are in `%APPDATA%\GenericFlowCreator`, logs in `%LOCALAPPDATA%\GenericFlowCreator`.
+If Vulkan is missing, the node editor says so in a dialog: install a current driver of the graphics card.
+
+### Linux
 
 ```bash
 tar -xzf gfc-gui-v0.1.0-linux-x86_64.tar.gz
