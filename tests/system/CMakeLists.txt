@@ -57,6 +57,17 @@ set_tests_properties(
                                             "phase imbalance of 4 kW exceeds 3 kW"
 )
 
+# Names in other languages arrive as arguments and appear in the output as they are.
+set(_named "${CMAKE_CURRENT_BINARY_DIR}/Bühne 演出")
+file(COPY "${_examples}/" DESTINATION "${_named}")
+add_test(NAME system.cli.names_in_other_languages COMMAND gfc_cli validate ${_named}
+                                                          ${_named}/größe.json
+)
+set_tests_properties(
+    system.cli.names_in_other_languages PROPERTIES PASS_REGULAR_EXPRESSION
+                                                   "Bühne 演出.größe.json: error: "
+)
+
 # --- Invalid inputs -------------------------------------------------------------------------------
 # A formula that adds power and voltage is rejected when the library is loaded (UNT-003).
 add_test(NAME system.cli.reject_invalid_library COMMAND gfc_cli validate ${_data}/invalid)

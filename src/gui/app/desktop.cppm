@@ -1,9 +1,13 @@
 module;
 
+#include "gfc/windows.hpp"
+
 #include <cstdio>  // std::fputs, stderr (no-throw error output)
 #include <cstdlib> // EXIT_SUCCESS, EXIT_FAILURE (macros are not exported by the std module)
 
-#ifndef _WIN32
+#ifdef _WIN32
+#    include <io.h> // _fileno
+#else
 #    include <unistd.h> // isatty
 #endif
 
@@ -106,17 +110,59 @@ void runEditor(OpenEditor start, data::FormatSet formats)
     }
 }
 
+/// @brief Connects the outputs to the terminal in which the program was started. Needed only on Windows, where a
+/// program of the desktop starts without them; an output that was redirected to a file or a pipe stays as it is.
+void connectToTerminal()
+{
+#ifdef _WIN32
+    const auto missing = [](std::FILE * stream)
+    {
+        return ::_fileno(stream) < 0;
+    };
+    if ((!missing(stdout) && !missing(stderr)) || ::AttachConsole(ATTACH_PARENT_PROCESS) == 0)
+    {
+        return;
+    }
+    for (std::FILE * const stream : { stdout, stderr })
+    {
+        if (missing(stream))
+        {
+            static_cast<void>(std::freopen("CONOUT$", "w", stream));
+        }
+    }
+#endif
+}
+
 /// @brief Tells whether an error needs a dialog: there is a desktop, but no terminal to read the error in.
 /// @return true if the program was probably started from the desktop.
 [[nodiscard]] bool startedFromDesktop()
 {
 #ifdef _WIN32
-    return false;
+    return ::_fileno(stderr) < 0; // see connectToTerminal
 #else
     const core::EnvVarName x11_display{ "DISPLAY" };
     const core::EnvVarName wayland_display{ "WAYLAND_DISPLAY" };
     const bool desktop = core::getEnvVariable(x11_display).has_value() || core::getEnvVariable(wayland_display).has_value();
     return desktop && ::isatty(STDERR_FILENO) == 0;
+#endif
+}
+
+/// @brief Shows an error in a dialog and waits until the user closes it.
+/// @param[in] title    the title of the dialog.
+/// @param[in] message  the message as plain text.
+void showErrorDialog(const std::string & title, const std::string & message)
+{
+#ifdef _WIN32
+    const auto wide = [](const std::string & text)
+    {
+        const int size = static_cast<int>(text.size());
+        std::wstring result(static_cast<std::size_t>(::MultiByteToWideChar(CP_UTF8, 0, text.data(), size, nullptr, 0)), L'\0');
+        static_cast<void>(::MultiByteToWideChar(CP_UTF8, 0, text.data(), size, result.data(), static_cast<int>(result.size())));
+        return result;
+    };
+    ::MessageBoxW(nullptr, wide(message).c_str(), wide(title).c_str(), MB_OK | MB_ICONERROR);
+#else
+    runFirstInstalled(errorDialogCalls(title, message));
 #endif
 }
 
@@ -130,7 +176,7 @@ void reportFatalError(const std::string & reason, bool unattended)
     std::println(std::cerr, "{}: fatal error: {}", program, reason);
     if (!unattended && startedFromDesktop())
     {
-        runFirstInstalled(errorDialogCalls(program, reason));
+        showErrorDialog(program, reason);
     }
 }
 
@@ -189,6 +235,7 @@ export {
     {
         try
         {
+            connectToTerminal();
             const auto to_view = [](const char * argument)
             {
                 return std::string_view{ argument };
