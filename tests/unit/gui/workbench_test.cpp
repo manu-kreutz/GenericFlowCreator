@@ -379,8 +379,9 @@ TEST(CanvasCommands, PlaceNodesAndRemoveLinks)
 
 TEST(ParameterFields, FollowTheStoredValueUntilEdited)
 {
+    Workbench bench = openExample();
     gfc::gui::ParameterFields fields;
-    fields.follow("light");
+    fields.follow(bench.session(), "light");
 
     EXPECT_EQ(fields.text("P_phase", "2 kW"), "2 kW");
     fields.setEditing("P_phase", true);
@@ -390,15 +391,13 @@ TEST(ParameterFields, FollowTheStoredValueUntilEdited)
     fields.setEditing("P_phase", false);
     EXPECT_EQ(fields.text("P_phase", "3 kW"), "3 kW");
 
-    fields.follow("sound");
-    EXPECT_EQ(fields.owner(), gfc::gui::FieldOwner{ std::string{ "sound" } });
+    fields.follow(bench.session(), "sound");
     EXPECT_EQ(fields.text("P_phase", "3 kW"), "3 kW");
-
-    const gfc::model::PinRef cable{ .node = "main", .pin = "outlets", .index = 1 };
-    fields.follow(cable);
-    EXPECT_EQ(fields.owner(), gfc::gui::FieldOwner{ cable });
-    fields.clear();
+    fields.follow(bench.session(), gfc::model::PinRef{ .node = "main", .pin = "outlets", .index = 1 });
+    EXPECT_TRUE(fields.following());
+    fields.follow(bench.session(), std::nullopt);
     EXPECT_FALSE(fields.following());
+    EXPECT_FALSE(bench.session().document().canUndo()); // following alone changes nothing
 }
 
 TEST(ParameterFields, ApplyATextOrKeepItWithTheReason)
@@ -406,7 +405,7 @@ TEST(ParameterFields, ApplyATextOrKeepItWithTheReason)
     Workbench bench = openExample();
     gfc::gui::ParameterFields fields;
     EXPECT_CONTRACT_VIOLATION(fields.commit(bench.session(), "P_phase"));
-    fields.follow("light");
+    fields.follow(bench.session(), "light");
 
     fields.text("P_phase", "2 kW") = "4 kW";
     EXPECT_TRUE(fields.commit(bench.session(), "P_phase"));
@@ -417,7 +416,7 @@ TEST(ParameterFields, ApplyATextOrKeepItWithTheReason)
     ASSERT_TRUE(fields.error("P_phase").has_value());
     EXPECT_EQ(fields.text("P_phase", "4 kW"), "lots"); // kept for correcting
 
-    fields.follow("sound");
+    fields.follow(bench.session(), "sound");
     EXPECT_FALSE(fields.error("P_phase").has_value());
 }
 
@@ -426,7 +425,7 @@ TEST(ParameterFields, ApplyATextToALink)
     Workbench bench = openExample();
     gfc::gui::ParameterFields fields;
     const gfc::model::PinRef cable{ .node = "main", .pin = "outlets", .index = 1 };
-    fields.follow(cable);
+    fields.follow(bench.session(), cable);
 
     fields.text("length", "75 m") = "60 m";
     EXPECT_TRUE(fields.commit(bench.session(), "length"));
@@ -435,6 +434,83 @@ TEST(ParameterFields, ApplyATextToALink)
     fields.text("length", "60 m") = "60 V";
     EXPECT_FALSE(fields.commit(bench.session(), "length"));
     ASSERT_TRUE(fields.error("length").has_value());
+}
+
+/// @brief Tells whether the session shows a warning, e.g. why an edit was refused.
+/// @param[in] bench  the workbench.
+/// @return true if its notice is a warning.
+[[nodiscard]] bool warned(const Workbench & bench)
+{
+    const auto & notice = bench.session().notice();
+    return notice.has_value() && notice->severity == gfc::core::Severity::WARNING;
+}
+
+/// @brief Types into a parameter field without leaving it.
+/// @param[in,out] fields     the fields.
+/// @param[in]     parameter  the parameter name and the typed text.
+/// @param[in]     stored     the stored value.
+void typeValue(gfc::gui::ParameterFields & fields, const gfc::model::ParameterInput & parameter, std::string_view stored)
+{
+    fields.setEditing(parameter.name, true);
+    fields.text(parameter.name, stored) = parameter.text;
+}
+
+TEST(ParameterFields, GiveATypedValueToItsItemWhenAnotherOneIsSelected)
+{
+    Workbench bench = openExample();
+    const gfc::model::PinRef cable{ .node = "main", .pin = "outlets", .index = 1 };
+    const gfc::model::ParameterValues sound = bench.session().document().flow().findNode("sound")->parameters;
+    gfc::gui::ParameterFields fields;
+
+    fields.follow(bench.session(), "light");
+    typeValue(fields, { .name = "P_phase", .text = "7 kW" }, "2 kW");
+    fields.follow(bench.session(), "sound");
+    EXPECT_EQ(bench.session().document().flow().findNode("light")->parameters.at("P_phase").text, "7 kW");
+    EXPECT_EQ(fields.text("P_phase", "3 kW"), "3 kW");
+
+    fields.follow(bench.session(), cable);
+    typeValue(fields, { .name = "length", .text = "60 m" }, "75 m");
+    fields.follow(bench.session(), std::nullopt); // nothing is selected
+    EXPECT_EQ(bench.session().document().flow().findLink(cable)->parameters.at("length").text, "60 m");
+    EXPECT_EQ(bench.session().document().flow().findNode("sound")->parameters, sound);
+}
+
+TEST(ParameterFields, ChangeNothingWhenAnUntouchedOrRefusedFieldIsLeft)
+{
+    Workbench bench = openExample();
+    gfc::gui::ParameterFields fields;
+
+    fields.follow(bench.session(), "light");
+    typeValue(fields, { .name = "cos_phi", .text = "1" }, "1"); // the default, which the flow does not store
+    fields.follow(bench.session(), "sound");
+    EXPECT_FALSE(bench.session().document().canUndo());
+    EXPECT_FALSE(warned(bench));
+
+    typeValue(fields, { .name = "P_phase", .text = "lots" }, "3 kW");
+    fields.follow(bench.session(), "light");
+    EXPECT_FALSE(bench.session().document().canUndo());
+    EXPECT_TRUE(warned(bench)); // the user learns that the value was not taken
+}
+
+TEST(ParameterFields, DropATypedValueWhenItsItemIsGone)
+{
+    Workbench bench = openExample();
+    const gfc::model::PinRef cable{ .node = "main", .pin = "outlets", .index = 1 };
+    gfc::gui::ParameterFields fields;
+
+    fields.follow(bench.session(), cable);
+    typeValue(fields, { .name = "length", .text = "60 m" }, "75 m");
+    ASSERT_TRUE(bench.session().removeLink(cable));
+    fields.follow(bench.session(), std::nullopt);
+    EXPECT_FALSE(bench.session().document().flow().findLink(cable).has_value());
+    EXPECT_FALSE(warned(bench));
+
+    fields.follow(bench.session(), "light");
+    typeValue(fields, { .name = "P_phase", .text = "7 kW" }, "2 kW");
+    bench.session().newFlow(); // another flow is shown
+    fields.follow(bench.session(), std::nullopt);
+    EXPECT_TRUE(bench.session().document().flow().nodes.empty());
+    EXPECT_FALSE(fields.following());
 }
 
 TEST(Workbench, RenamesExactlyOneSelectedNode)

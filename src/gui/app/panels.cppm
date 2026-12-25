@@ -232,50 +232,89 @@ private:
     std::string _filter; ///< The filter text.
 };
 
-/// What has parameter fields: nothing, a node (its id) or a link (its input pin).
-using FieldOwner = std::variant<std::monostate, std::string, model::PinRef>;
+/// What the fields of the inspector edit: a node (its id) or a link (its input pin).
+using FieldItem = std::variant<std::string, model::PinRef>;
+
+/// The item to which a field belongs. The flow is part of it, so that a typed text never goes to an item with
+/// the same id in another flow.
+struct FieldOwner
+{
+    std::size_t flow_index{};        ///< The position of the flow among the open flows.
+    std::filesystem::path flow_file; ///< The file of the flow.
+    FieldItem item;                  ///< The node or the link.
+
+    /// @brief Compares two owners.
+    /// @return true if both are the same item of the same flow.
+    [[nodiscard]] bool operator==(const FieldOwner &) const = default;
+};
+
+/// @brief The owner of the fields that show an item of the active flow.
+/// @param[in] document  the open document.
+/// @param[in] item      the node or link; std::nullopt if none is shown.
+/// @return the owner; std::nullopt if no item is shown.
+[[nodiscard]] std::optional<FieldOwner> fieldOwner(const editor::Document & document, std::optional<FieldItem> item)
+{
+    std::optional<FieldOwner> owner;
+    if (item.has_value())
+    {
+        owner.emplace(document.activeIndex(), document.path(), std::move(*item));
+    }
+    return owner;
+}
+
+/// @brief Tells whether a text typed for an item can still be applied to it.
+/// @param[in] document  the open document.
+/// @param[in] owner     the item; std::nullopt if there is none.
+/// @return true if its flow is active and still has the item.
+[[nodiscard]] bool canEdit(const editor::Document & document, const std::optional<FieldOwner> & owner)
+{
+    if (!owner.has_value() || !document.hasFlow())
+    {
+        return false;
+    }
+    if (owner->flow_index != document.activeIndex() || owner->flow_file != document.path())
+    {
+        return false;
+    }
+    const model::Flow & flow = document.flow();
+    const auto * link = std::get_if<model::PinRef>(&owner->item);
+    return link != nullptr ? flow.findLink(*link).has_value() : flow.findNode(std::get<std::string>(owner->item)).has_value();
+}
 
 /// The texts of the parameter fields of one node or link, independent of the UI library: a field follows
 /// the stored value (also after undo and redo) until the user edits it; Enter applies the text through the
-/// session's edit path; a refused text stays in its field with the reason.
+/// session's edit path; a refused text stays in its field with the reason. Selecting something else while a
+/// value is typed gives the value to the item it was typed for: the click that selects is handled before the
+/// field notices that it was left.
 class ParameterFields
 {
 public:
-    /// @brief Shows the fields of a node; switching to another node or a link forgets the texts and errors.
-    /// @param[in] node  the node id.
-    void follow(std::string_view node)
+    /// @brief Shows the fields of a node or a link, after applying a value that is still being typed for
+    /// another one; switching forgets the texts and errors.
+    /// @param[in,out] session  the editor session.
+    /// @param[in]     item     the node or link; std::nullopt if none is shown.
+    void follow(editor::Session & session, std::optional<FieldItem> item)
     {
-        followOwner(FieldOwner{ std::string{ node } });
-    }
-
-    /// @brief Shows the fields of a link; switching to another link or a node forgets the texts and errors.
-    /// @param[in] link  the input pin of the link.
-    void follow(const model::PinRef & link)
-    {
-        followOwner(FieldOwner{ link });
-    }
-
-    /// @brief Forgets everything (e.g. when no single node or link is selected).
-    void clear()
-    {
-        _owner = std::monostate{};
-        _texts.clear();
+        std::optional<FieldOwner> owner = fieldOwner(session.document(), std::move(item));
+        if (_owner == owner)
+        {
+            return;
+        }
+        if (typing() && canEdit(session.document(), _owner))
+        {
+            commit(session, _editing);
+        }
+        _owner = std::move(owner);
+        _fields.clear();
         _errors.clear();
         _editing.clear();
-    }
-
-    /// @brief The node or link the fields belong to.
-    /// @return the owner; std::monostate if none.
-    [[nodiscard]] const FieldOwner & owner() const noexcept
-    {
-        return _owner;
     }
 
     /// @brief Tells whether the fields belong to a node or a link.
     /// @return true if they follow one.
     [[nodiscard]] bool following() const noexcept
     {
-        return !std::holds_alternative<std::monostate>(_owner);
+        return _owner.has_value();
     }
 
     /// @brief The text of a field, taken from the stored value unless the field is being edited or holds
@@ -285,12 +324,13 @@ public:
     /// @return the text, for the field to edit in place.
     [[nodiscard]] std::string & text(const std::string & parameter, std::string_view stored)
     {
-        std::string & field = _texts[parameter];
+        Field & field = _fields[parameter];
+        field.stored = stored;
         if (_editing != parameter && !_errors.contains(parameter))
         {
-            field = stored;
+            field.text = stored;
         }
-        return field;
+        return field.text;
     }
 
     /// @brief Records whether a field has the keyboard.
@@ -312,18 +352,19 @@ public:
     /// @param[in,out] session    the editor session.
     /// @param[in]     parameter  the parameter name.
     /// @return true if the value was applied; otherwise error() tells why.
-    /// @pre the fields follow a node or a link.
+    /// @pre the fields follow a node or a link of the active flow.
     bool commit(editor::Session & session, const std::string & parameter) GFC_PRE(following())
     {
-        model::ParameterInput input{ .name = parameter, .text = _texts[parameter] };
+        model::ParameterInput input{ .name = parameter, .text = _fields[parameter].text };
         bool applied = false;
-        if (const auto * link = std::get_if<model::PinRef>(&_owner); link != nullptr)
+        if (const auto * link = std::get_if<model::PinRef>(&_owner->item); link != nullptr)
         {
             applied = session.apply(editor::SetLinkParameter{ .to = *link, .values = std::move(input) });
         }
         else
         {
-            applied = session.apply(editor::SetParameter{ .node = std::get<std::string>(_owner), .values = std::move(input) });
+            const auto & node = std::get<std::string>(_owner->item);
+            applied = session.apply(editor::SetParameter{ .node = node, .values = std::move(input) });
         }
         if (applied)
         {
@@ -345,19 +386,23 @@ public:
     }
 
 private:
-    /// @brief Switches the fields to a node or a link; switching forgets the texts and errors.
-    /// @param[in] owner  the node or link.
-    void followOwner(FieldOwner owner)
+    /// One field.
+    struct Field
     {
-        if (_owner != owner)
-        {
-            clear();
-            _owner = std::move(owner);
-        }
+        std::string text;   ///< The text in the field.
+        std::string stored; ///< The value it was last shown for.
+    };
+
+    /// @brief Tells whether a field is being edited and holds another text than the stored value.
+    /// @return true if there is a value to apply.
+    [[nodiscard]] bool typing() const
+    {
+        const auto field = _fields.find(_editing);
+        return field != _fields.end() && field->second.text != field->second.stored;
     }
 
-    FieldOwner _owner;                                       ///< The node or link the fields belong to.
-    std::map<std::string, std::string, std::less<>> _texts;  ///< Field texts by parameter name.
+    std::optional<FieldOwner> _owner;                        ///< The node or link the fields belong to.
+    std::map<std::string, Field, std::less<>> _fields;       ///< The fields by parameter name.
     std::map<std::string, std::string, std::less<>> _errors; ///< Why a typed value was refused, by parameter.
     std::string _editing;                                    ///< The parameter whose field is being edited.
 };
@@ -373,17 +418,12 @@ public:
     /// @param[in]     node     the node id; std::nullopt if no single node is selected.
     void follow(editor::Session & session, const std::optional<std::string> & node)
     {
-        std::optional<Owner> owner;
-        if (node.has_value())
-        {
-            const editor::Document & document = session.document();
-            owner = Owner{ .flow = { .index = document.activeIndex(), .file = document.path() }, .node = *node };
-        }
+        std::optional<FieldOwner> owner = fieldOwner(session.document(), node);
         if (_owner == owner)
         {
             return;
         }
-        if (_editing && ownerExists(session.document()))
+        if (_editing && canEdit(session.document(), _owner))
         {
             commit(session);
         }
@@ -423,48 +463,13 @@ public:
     /// @pre the field follows a node of the active flow.
     bool commit(editor::Session & session) GFC_PRE(following())
     {
-        return session.renameNode({ .node = _owner->node, .label = _text });
+        return session.renameNode({ .node = std::get<std::string>(_owner->item), .label = _text });
     }
 
 private:
-    /// Tells flows apart, so that a name never goes to a node with the same id in another flow.
-    struct FlowKey
-    {
-        std::size_t index{};        ///< The position among the open flows.
-        std::filesystem::path file; ///< The file of the flow.
-
-        /// @brief Compares two flows.
-        /// @return true if both are the same flow.
-        [[nodiscard]] bool operator==(const FlowKey &) const = default;
-    };
-
-    /// The node to which the field belongs.
-    struct Owner
-    {
-        FlowKey flow;     ///< The flow of the node.
-        std::string node; ///< The node id.
-
-        /// @brief Compares two nodes.
-        /// @return true if both are the same node of the same flow.
-        [[nodiscard]] bool operator==(const Owner &) const = default;
-    };
-
-    /// @brief Tells whether the node of the field can still be renamed.
-    /// @param[in] document  the open document.
-    /// @return true if its flow is active and still has the node.
-    [[nodiscard]] bool ownerExists(const editor::Document & document) const
-    {
-        if (!_owner.has_value() || !document.hasFlow())
-        {
-            return false;
-        }
-        const FlowKey active{ .index = document.activeIndex(), .file = document.path() };
-        return _owner->flow == active && document.flow().findNode(_owner->node).has_value();
-    }
-
-    std::optional<Owner> _owner; ///< The node to which the field belongs.
-    std::string _text;           ///< The text in the field.
-    bool _editing{ false };      ///< Whether the field has the keyboard.
+    std::optional<FieldOwner> _owner; ///< The node to which the field belongs.
+    std::string _text;                ///< The text in the field.
+    bool _editing{ false };           ///< Whether the field has the keyboard.
 };
 
 /// The selected node or link: the name of a node (see NameField), its parameters as fields (see
@@ -492,33 +497,36 @@ public:
     void draw(Workbench & bench, const ui::Palette & palette)
     {
         const editor::Document & document = bench.session().document();
-        const std::optional<std::string> selected = selectedNode(document);
-        _name.follow(bench.session(), selected);
-        if (const auto link = document.state().selected_link; document.hasFlow() && link.has_value())
+        const std::optional<std::string> node = selectedNode(document);
+        const std::optional<model::PinRef> link = selectedLink(document);
+        std::optional<FieldItem> item = node;
+        if (link.has_value())
         {
-            drawLink(bench, *link, palette);
-            return;
+            item = *link;
         }
-        if (!selected.has_value())
+        _name.follow(bench.session(), node);
+        _fields.follow(bench.session(), item);
+        if (!item.has_value())
         {
             mutedText(document.state().selection.size() > 1 ? "Several nodes are selected"
                                                             : "Select a node or a link to see its parameters and values");
-            _fields.clear();
             return;
         }
-        const auto view = std::ranges::find(document.views(), *selected, &editor::NodeView::id);
-        const auto found = document.flow().findNode(*selected);
-        if (!found.has_value() || view == document.views().end())
+        // Another item gets other fields. With the same ones, ImGui would put a text that is still being typed into
+        // the field of the item selected next.
+        const std::string scope = link.has_value() ? std::format("{}.{}[{}]", link->node, link->pin, link->index) : *node;
+        ImGui::PushID(static_cast<int>(document.activeIndex()));
+        ImGui::PushID(scope.c_str());
+        if (link.has_value())
         {
-            return; // the views are rebuilt in the next frame
+            drawLink(bench, *link, palette);
         }
-        const model::Node node = *found; // NOLINT(performance-unnecessary-copy-initialization): an edit made below changes the flow
-        _fields.follow(node.id);
-        nameField(bench, node);
-        mutedText(std::format("{} · {}", view->type_title, view->id));
-        parameters(bench, node);
-        values(view->rows);
-        badges(view->badges, palette);
+        else
+        {
+            drawNode(bench, *node, palette);
+        }
+        ImGui::PopID();
+        ImGui::PopID();
     }
 
 private:
@@ -537,6 +545,35 @@ private:
         return *selection.begin();
     }
 
+    /// @brief The link that the inspector shows.
+    /// @param[in] document  the open document.
+    /// @return the input pin of the selected link; std::nullopt if none is selected.
+    [[nodiscard]] static std::optional<model::PinRef> selectedLink(const editor::Document & document)
+    {
+        return document.hasFlow() ? document.state().selected_link : std::nullopt;
+    }
+
+    /// @brief Shows the selected node: its name, its type and id, its parameters, values and problems.
+    /// @param[in,out] bench    the workbench.
+    /// @param[in]     id       the node id.
+    /// @param[in]     palette  the colours.
+    void drawNode(Workbench & bench, std::string_view id, const ui::Palette & palette)
+    {
+        const editor::Document & document = bench.session().document();
+        const auto view = std::ranges::find(document.views(), id, &editor::NodeView::id);
+        const auto found = document.flow().findNode(id);
+        if (!found.has_value() || view == document.views().end())
+        {
+            return; // the views are rebuilt in the next frame
+        }
+        const model::Node node = *found; // NOLINT(performance-unnecessary-copy-initialization): an edit made below changes the flow
+        nameField(bench, node);
+        mutedText(std::format("{} · {}", view->type_title, view->id));
+        parameters(bench, node);
+        values(view->rows);
+        badges(view->badges, palette);
+    }
+
     /// @brief Shows the name of the node as a field, with the id as a hint while it has none, and applies what
     /// the user enters. The Rename command puts the cursor into the field and selects the name.
     /// @param[in,out] bench  the workbench.
@@ -545,7 +582,6 @@ private:
     {
         editor::Session & session = bench.session();
         std::string & text = _name.text(node.label);
-        ImGui::PushID(node.id.c_str()); // another node gets another field, which does not take over the cursor
         ImGui::BeginDisabled(!session.idle());
         if (ImGui::IsWindowFocused() && bench.takeRenaming()) // until then the request waits for the panel to come up
         {
@@ -561,7 +597,6 @@ private:
         _entering_name = _entering_name && !ImGui::IsItemActive();
         itemTooltip("The name shown for this node. Without one, its id is shown.");
         ImGui::EndDisabled();
-        ImGui::PopID();
         if (committed && text != node.label)
         {
             _name.commit(session);
@@ -582,7 +617,6 @@ private:
             return; // the views are rebuilt in the next frame
         }
         const model::Link link = *found; // NOLINT(performance-unnecessary-copy-initialization): an edit made below changes the flow
-        _fields.follow(to);
         const std::string name = model::linkName(document.workspace().catalog, document.flow(), link);
         const std::string & title = link.label.empty() ? name : link.label;
         ImGui::TextUnformatted(ui::imgui::beginOf(title), ui::imgui::endOf(title));

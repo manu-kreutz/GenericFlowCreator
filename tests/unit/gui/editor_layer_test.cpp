@@ -1187,6 +1187,85 @@ TEST_F(ExampleLayer, GivesATypedNameToItsNodeWhenAnotherOneIsClicked)
     EXPECT_FALSE(layer.session().document().canUndo());
 }
 
+/// @brief Puts the cursor into the first parameter field of the selected node or link and types a value.
+/// @param[in,out] layer    the editor layer.
+/// @param[in,out] context  the application services.
+/// @param[in]     value    the value (UTF-8).
+void typeFirstParameter(EditorLayer & layer, AppContext & context, const char * value)
+{
+    focusPanel(layer, context, gfc::gui::InspectorPanel::info());
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_DownArrow, ImGuiKey_Enter }); // past the name or the type
+    typeText(layer, context, value);
+}
+
+/// @brief Types a power for the node "light", clicks another node and checks that only "light" changed.
+/// @param[in,out] layer    the editor layer with the example.
+/// @param[in,out] context  the application services.
+/// @param[in]     other    the id of the clicked node.
+void expectTypedPowerStaysWithLight(EditorLayer & layer, AppContext & context, const std::string & other)
+{
+    const gfc::editor::Document & document = layer.session().document();
+    const gfc::model::ParameterValues untouched = document.flow().findNode(other)->parameters;
+    layer.workbench().session().focus("light");
+    settle(layer, context);
+    typeFirstParameter(layer, context, "7 kW");
+
+    const gfc::ui::Vec2 target = nodeCentre(layer, other);
+    leftButtonAt(layer, context, target, true);
+    leftButtonAt(layer, context, target, false);
+    settle(layer, context);
+
+    EXPECT_EQ(document.state().selection, (gfc::editor::Selection{ other }));
+    EXPECT_EQ(document.flow().findNode("light")->parameters.at("P_phase").text, "7 kW");
+    EXPECT_EQ(document.flow().findNode(other)->parameters, untouched);
+    layer.workbench().session().undo();
+    EXPECT_FALSE(document.canUndo()); // it was one step
+}
+
+TEST_F(ExampleLayer, GivesATypedParameterToItsNodeWhenAnotherOneIsClicked)
+{
+    expectTypedPowerStaysWithLight(layer, context, "sound"); // has a parameter of the same name
+}
+
+TEST_F(ExampleLayer, GivesATypedParameterToItsNodeWhenOneWithoutItIsClicked)
+{
+    expectTypedPowerStaysWithLight(layer, context, "food");
+}
+
+TEST_F(ExampleLayer, EditsAnItemOnlyInItsOwnFlow)
+{
+    const gfc::editor::Document & document = layer.session().document();
+    const auto light = gfc::gui::fieldOwner(document, "light");
+    EXPECT_TRUE(gfc::gui::canEdit(document, light));
+    EXPECT_FALSE(gfc::gui::canEdit(document, gfc::gui::fieldOwner(document, "nobody")));
+    EXPECT_FALSE(gfc::gui::canEdit(document, std::nullopt));
+
+    bench().session().open(std::array{ example() }); // the original: the same position and node ids, another file
+    ASSERT_TRUE(flow().findNode("light").has_value());
+    EXPECT_FALSE(gfc::gui::canEdit(document, light));
+}
+
+TEST_F(ExampleLayer, KeepsATypedParameterWhenAnotherNodeIsDragged)
+{
+    bench().session().focus("light");
+    settle(layer, context);
+    typeFirstParameter(layer, context, "7 kW");
+    const gfc::editor::Scene before = layer.session().document().scene();
+    const float start = before.rect(*before.find("sound")).min.x;
+
+    const gfc::ui::Vec2 grabbed = nodeCentre(layer, "sound");
+    const gfc::ui::Vec2 dropped = grabbed + gfc::ui::Vec2{ .x = 60.0F, .y = 0.0F };
+    leftButtonAt(layer, context, grabbed, true);
+    leftButtonAt(layer, context, dropped, true);
+    leftButtonAt(layer, context, dropped, false);
+    settle(layer, context);
+
+    const gfc::editor::Scene after = layer.session().document().scene();
+    EXPECT_GT(after.rect(*after.find("sound")).min.x, start);
+    EXPECT_EQ(flow().findNode("light")->parameters.at("P_phase").text, "7 kW");
+    EXPECT_EQ(flow().findNode("sound")->parameters.at("P_phase").text, "3 kW");
+}
+
 TEST_F(ExampleLayer, DropsARenameWhoseNodeIsNoLongerSelected)
 {
     bench().session().focus("light");
@@ -1530,7 +1609,7 @@ TEST_F(ExampleLayer, FocusesTheNodeOfAProblem)
 {
     ASSERT_TRUE(bench().session().placeNode("consumer.three_phase", {}));
     gfc::gui::ParameterFields fields;
-    fields.follow("three_phase_1");
+    fields.follow(bench().session(), "three_phase_1");
     fields.text("cos_phi", "") = "0"; // its current divides by cos_phi
     ASSERT_TRUE(fields.commit(bench().session(), "cos_phi"));
     bench().session().clearSelection();
@@ -1598,6 +1677,24 @@ TEST_F(ExampleLayer, EditsTheParametersOfACableInTheInspector)
     pressKeys(layer, context, { ImGuiKey_Enter });
 
     EXPECT_EQ(flow().findLink(foodFeed())->parameters.at("length").text, "60 m");
+}
+
+TEST_F(ExampleLayer, GivesATypedLengthToItsCableWhenAnotherOneIsClicked)
+{
+    const auto [other, middle] = freeLinkMiddle(layer);
+    ASSERT_NE(other, foodFeed());
+    const gfc::model::ParameterValues untouched = flow().findLink(other)->parameters;
+    bench().session().selectLink(foodFeed());
+    settle(layer, context);
+    typeFirstParameter(layer, context, "60 m");
+
+    leftButtonAt(layer, context, inView(layer, middle), true);
+    leftButtonAt(layer, context, inView(layer, middle), false);
+    settle(layer, context);
+
+    EXPECT_EQ(layer.session().document().state().selected_link, other);
+    EXPECT_EQ(flow().findLink(foodFeed())->parameters.at("length").text, "60 m");
+    EXPECT_EQ(flow().findLink(other)->parameters, untouched);
 }
 
 TEST_F(ExampleLayer, ChangesTheTypeOfALinkInTheInspector)
