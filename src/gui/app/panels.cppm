@@ -17,6 +17,7 @@ import gfc.model;
 import gfc.ui;
 import gfc.ui.imgui;
 
+import :dock;
 import :panel;
 import :widgets;
 import :workbench;
@@ -361,8 +362,114 @@ private:
     std::string _editing;                                    ///< The parameter whose field is being edited.
 };
 
-/// The selected node or link: its parameters as fields (see ParameterFields), its computed values and its
-/// problems; for a link also its type, chosen from the link types that fit its pins.
+/// The text of the name field of the selected node, independent of the UI library: it follows the stored name
+/// (also after undo and redo) until the user edits it. Selecting something else while a name is typed gives the
+/// name to the node it was typed for: the click that selects is handled before the field notices that it was left.
+class NameField
+{
+public:
+    /// @brief Shows the name of a node, after applying a name that is still being typed for another one.
+    /// @param[in,out] session  the editor session.
+    /// @param[in]     node     the node id; std::nullopt if no single node is selected.
+    void follow(editor::Session & session, const std::optional<std::string> & node)
+    {
+        std::optional<Owner> owner;
+        if (node.has_value())
+        {
+            const editor::Document & document = session.document();
+            owner = Owner{ .flow = { .index = document.activeIndex(), .file = document.path() }, .node = *node };
+        }
+        if (_owner == owner)
+        {
+            return;
+        }
+        if (_editing && ownerExists(session.document()))
+        {
+            commit(session);
+        }
+        _owner = std::move(owner);
+        _editing = false;
+    }
+
+    /// @brief The text of the field, taken from the stored name unless the field is being edited.
+    /// @param[in] stored  the name stored in the flow; empty if the node has none.
+    /// @return the text, for the field to edit in place.
+    [[nodiscard]] std::string & text(std::string_view stored)
+    {
+        if (!_editing)
+        {
+            _text = stored;
+        }
+        return _text;
+    }
+
+    /// @brief Records whether the field has the keyboard.
+    /// @param[in] editing  whether it is being edited.
+    void setEditing(bool editing) noexcept
+    {
+        _editing = editing;
+    }
+
+    /// @brief Tells whether the field belongs to a node.
+    /// @return true if it follows one.
+    [[nodiscard]] bool following() const noexcept
+    {
+        return _owner.has_value();
+    }
+
+    /// @brief Gives the node the name in the field (see Session::renameNode).
+    /// @param[in,out] session  the editor session.
+    /// @return true if the node has the name; otherwise the session's notice tells why not.
+    /// @pre the field follows a node of the active flow.
+    bool commit(editor::Session & session) GFC_PRE(following())
+    {
+        return session.renameNode({ .node = _owner->node, .label = _text });
+    }
+
+private:
+    /// Tells flows apart, so that a name never goes to a node with the same id in another flow.
+    struct FlowKey
+    {
+        std::size_t index{};        ///< The position among the open flows.
+        std::filesystem::path file; ///< The file of the flow.
+
+        /// @brief Compares two flows.
+        /// @return true if both are the same flow.
+        [[nodiscard]] bool operator==(const FlowKey &) const = default;
+    };
+
+    /// The node to which the field belongs.
+    struct Owner
+    {
+        FlowKey flow;     ///< The flow of the node.
+        std::string node; ///< The node id.
+
+        /// @brief Compares two nodes.
+        /// @return true if both are the same node of the same flow.
+        [[nodiscard]] bool operator==(const Owner &) const = default;
+    };
+
+    /// @brief Tells whether the node of the field can still be renamed.
+    /// @param[in] document  the open document.
+    /// @return true if its flow is active and still has the node.
+    [[nodiscard]] bool ownerExists(const editor::Document & document) const
+    {
+        if (!_owner.has_value() || !document.hasFlow())
+        {
+            return false;
+        }
+        const FlowKey active{ .index = document.activeIndex(), .file = document.path() };
+        return _owner->flow == active && document.flow().findNode(_owner->node).has_value();
+    }
+
+    std::optional<Owner> _owner; ///< The node to which the field belongs.
+    std::string _text;           ///< The text in the field.
+    bool _editing{ false };      ///< Whether the field has the keyboard.
+};
+
+/// The selected node or link: the name of a node (see NameField), its parameters as fields (see
+/// ParameterFields), its computed values and its problems; for a link also its type, chosen from the link types
+/// that fit its pins.
 class InspectorPanel
 {
 public:
@@ -385,40 +492,80 @@ public:
     void draw(Workbench & bench, const ui::Palette & palette)
     {
         const editor::Document & document = bench.session().document();
+        const std::optional<std::string> selected = selectedNode(document);
+        _name.follow(bench.session(), selected);
         if (const auto link = document.state().selected_link; document.hasFlow() && link.has_value())
         {
             drawLink(bench, *link, palette);
             return;
         }
-        const editor::Selection & selection = document.state().selection;
-        if (!document.hasFlow() || selection.size() != 1)
+        if (!selected.has_value())
         {
-            mutedText(selection.size() > 1 ? "Several nodes are selected" : "Select a node or a link to see its parameters and values");
+            mutedText(document.state().selection.size() > 1 ? "Several nodes are selected"
+                                                            : "Select a node or a link to see its parameters and values");
             _fields.clear();
             return;
         }
-        const std::string & id = *selection.begin();
-        const auto view = std::ranges::find(document.views(), id, &editor::NodeView::id);
-        const auto found = document.flow().findNode(id);
+        const auto view = std::ranges::find(document.views(), *selected, &editor::NodeView::id);
+        const auto found = document.flow().findNode(*selected);
         if (!found.has_value() || view == document.views().end())
         {
             return; // the views are rebuilt in the next frame
         }
         const model::Node node = *found; // NOLINT(performance-unnecessary-copy-initialization): an edit made below changes the flow
-        _fields.follow(id);
-        header(*view);
+        _fields.follow(node.id);
+        nameField(bench, node);
+        mutedText(std::format("{} · {}", view->type_title, view->id));
         parameters(bench, node);
         values(view->rows);
         badges(view->badges, palette);
     }
 
 private:
-    /// @brief Shows the node's title, type and id.
-    /// @param[in] view  the node view.
-    static void header(const editor::NodeView & view)
+    static constexpr float LABEL_COLUMN_IN_EMS = 6.0F; ///< Width of the labels to the right of the fields.
+
+    /// @brief The node that the inspector shows.
+    /// @param[in] document  the open document.
+    /// @return the id of the selected node; std::nullopt unless exactly one is selected.
+    [[nodiscard]] static std::optional<std::string> selectedNode(const editor::Document & document)
     {
-        ImGui::TextUnformatted(ui::imgui::beginOf(view.title), ui::imgui::endOf(view.title));
-        mutedText(std::format("{} · {}", view.type_title, view.id));
+        const editor::Selection & selection = document.state().selection;
+        if (!document.hasFlow() || selection.size() != 1)
+        {
+            return std::nullopt;
+        }
+        return *selection.begin();
+    }
+
+    /// @brief Shows the name of the node as a field, with the id as a hint while it has none, and applies what
+    /// the user enters. The Rename command puts the cursor into the field and selects the name.
+    /// @param[in,out] bench  the workbench.
+    /// @param[in]     node   the node.
+    void nameField(Workbench & bench, const model::Node & node)
+    {
+        editor::Session & session = bench.session();
+        std::string & text = _name.text(node.label);
+        ImGui::PushID(node.id.c_str()); // another node gets another field, which does not take over the cursor
+        ImGui::BeginDisabled(!session.idle());
+        if (ImGui::IsWindowFocused() && bench.takeRenaming()) // until then the request waits for the panel to come up
+        {
+            ImGui::SetKeyboardFocusHere();
+            _entering_name = true;
+        }
+        // The cursor arrives in the next frame. Without the flag, a field entered again keeps its old cursor.
+        const ImGuiInputTextFlags select_all = _entering_name ? ImGuiInputTextFlags_AutoSelectAll : ImGuiInputTextFlags_None;
+        ImGui::SetNextItemWidth(-LABEL_COLUMN_IN_EMS * ImGui::GetFontSize());
+        const bool entered = ImGui::InputTextWithHint("Name", node.id.c_str(), &text, ImGuiInputTextFlags_EnterReturnsTrue | select_all);
+        const bool committed = entered || ImGui::IsItemDeactivatedAfterEdit();
+        _name.setEditing(ImGui::IsItemActive());
+        _entering_name = _entering_name && !ImGui::IsItemActive();
+        itemTooltip("The name shown for this node. Without one, its id is shown.");
+        ImGui::EndDisabled();
+        ImGui::PopID();
+        if (committed && text != node.label)
+        {
+            _name.commit(session);
+        }
     }
 
     /// @brief Shows the selected link: its name, its type, its parameters, values and problems.
@@ -544,7 +691,6 @@ private:
         const std::string & stored = current == values.end() ? parameter.default_text : current->second.text;
         std::string & text = _fields.text(parameter.name, stored);
         const std::string label = std::format("{}##parameter", parameter.name);
-        constexpr float LABEL_COLUMN_IN_EMS = 6.0F;
         ImGui::SetNextItemWidth(-LABEL_COLUMN_IN_EMS * ImGui::GetFontSize());
         const bool entered = ImGui::InputText(label.c_str(), &text, ImGuiInputTextFlags_EnterReturnsTrue);
         const bool committed = entered || ImGui::IsItemDeactivatedAfterEdit();
@@ -609,8 +755,21 @@ private:
         }
     }
 
-    ParameterFields _fields; ///< The texts of the parameter fields.
+    NameField _name;              ///< The text of the name field.
+    bool _entering_name{ false }; ///< Whether the Rename command is putting the cursor into the name field.
+    ParameterFields _fields;      ///< The texts of the parameter fields.
 };
+
+/// @brief Brings the inspector to the front: shows it, expands it and gives it the keyboard.
+/// @param[in,out] bench  the workbench.
+void showInspector(Workbench & bench)
+{
+    const PanelInfo inspector = InspectorPanel::info();
+    const std::string window = windowName(inspector);
+    bench.setPanelVisible(inspector.id, true);
+    ImGui::SetWindowCollapsed(window.c_str(), false);
+    ImGui::SetWindowFocus(window.c_str()); // a window that was never shown is focused when it appears
+}
 
 static_assert(Panel<FlowsPanel> && Panel<ProblemsPanel> && Panel<LibraryPanel> && Panel<InspectorPanel>);
 

@@ -286,7 +286,7 @@ constexpr std::size_t INDENTED_LEVELS = 32;
 /// @return the name.
 [[nodiscard]] std::string nodeName(const model::Node & node, std::size_t depth)
 {
-    const std::string & label = node.label.empty() ? node.id : node.label;
+    const std::string label = model::displayName(node);
     return depth <= INDENTED_LEVELS ? label : std::format("[level {}] {}", depth, label);
 }
 

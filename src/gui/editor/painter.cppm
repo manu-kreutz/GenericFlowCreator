@@ -202,7 +202,6 @@ public:
 private:
     static constexpr float MIN_GRID_SPACING = 12.0F;      ///< Closest grid dots in view pixels.
     static constexpr float SHADOW_OFFSET = 3.0F;          ///< Downward shift of the node shadow.
-    static constexpr float STATUS_RADIUS = 4.0F;          ///< Radius of the status dot.
     static constexpr float BADGE_ROUNDING = 4.0F;         ///< Corner radius of a badge.
     static constexpr float HOVER_GROWTH = 1.3F;           ///< Size factor of the hovered pin.
     static constexpr float HIGHLIGHT_GROWTH = 1.4F;       ///< Width factor of highlighted links.
@@ -567,7 +566,7 @@ private:
         return { .font = font, .size = node.scaled(_style.text_size), .color = color };
     }
 
-    /// @brief Paints the title and the status dot of a node.
+    /// @brief Paints the title and the status dot of a node; a title that is too long ends before the dot.
     /// @param[in] view  the node view.
     /// @param[in] node  where the node is drawn.
     void paintHeader(const NodeView & view, const PlacedNode & node)
@@ -578,9 +577,19 @@ private:
             .size = node.scaled(_style.title_size),
             .color = _palette.text_on_accent,
         };
-        list().text(node.at(title), title_style, view.title);
         const ui::Vec2 dot{ .x = node.width() - _style.padding, .y = _style.header_height * 0.5F };
-        const ui::Circle status{ .center = node.at(dot), .radius = node.scaled(STATUS_RADIUS) };
+        const ui::Vec2 title_end{ .x = dot.x - _style.status_radius - _style.status_gap, .y = _style.header_height };
+        const bool may_be_cut = view.size.x >= _style.max_width; // a narrower node is wide enough for its title
+        if (may_be_cut)                                          // a clip costs a draw call, so only where it is needed
+        {
+            list().pushClip(ui::Rect::fromCorners(node.at(ui::Vec2{}), node.at(title_end)));
+        }
+        list().text(node.at(title), title_style, view.title);
+        if (may_be_cut)
+        {
+            list().popClip();
+        }
+        const ui::Circle status{ .center = node.at(dot), .radius = node.scaled(_style.status_radius) };
         list().fillCircle(status, statusColor(view.status, _palette));
         list().strokeCircle(status, { .color = _palette.text_on_accent.withAlpha(ui::opacity::DOMINANT) });
     }

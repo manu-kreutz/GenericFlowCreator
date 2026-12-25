@@ -277,6 +277,7 @@
 "edit.clear_selection"
 "edit.delete"
 "edit.redo"
+"edit.rename"
 "edit.select_all"
 "edit.undo"
 "file.new"

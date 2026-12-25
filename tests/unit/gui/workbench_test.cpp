@@ -149,7 +149,7 @@ TEST(Workbench, AppliesTheSettings)
     settings.theme = gfc::ui::ThemeKind::LIGHT;
     settings.panels = { { "extra", true } };
     settings.shortcuts = {
-        { std::string{ editor_ids::SELECT_ALL }, keys(Key::F2) },
+        { std::string{ editor_ids::SELECT_ALL }, keys(Key::F8) },
         { std::string{ editor_ids::FIT_VIEW }, keys(Key::Z, true) }, // taken by Undo
         { "view.panel.extra", keys(Key::F3) },
         { "no.such_command", keys(Key::F4) },
@@ -160,7 +160,7 @@ TEST(Workbench, AppliesTheSettings)
 
     EXPECT_EQ(bench.theme(), gfc::ui::ThemeKind::LIGHT);
     EXPECT_TRUE(bench.panelVisible("extra"));
-    EXPECT_EQ(bench.commands().shortcut(command(editor_ids::SELECT_ALL)), keys(Key::F2));
+    EXPECT_EQ(bench.commands().shortcut(command(editor_ids::SELECT_ALL)), keys(Key::F8));
     EXPECT_EQ(bench.commands().shortcut(command(editor_ids::FIT_VIEW)), keys(Key::F));
     EXPECT_EQ(bench.commands().shortcut(command("view.panel.extra")), keys(Key::F3));
     EXPECT_EQ(bench.settingsWarnings().size(), 1U);
@@ -175,9 +175,9 @@ TEST(Workbench, StoresOnlyChangedShortcuts)
 
     bench.startCapture(select_all);
     EXPECT_EQ(bench.capturing(), select_all);
-    ASSERT_TRUE(bench.bindShortcut(select_all, keys(Key::F2)).has_value());
+    ASSERT_TRUE(bench.bindShortcut(select_all, keys(Key::F8)).has_value());
     EXPECT_EQ(bench.capturing(), std::nullopt);
-    EXPECT_EQ(bench.settings().shortcuts.at(std::string{ editor_ids::SELECT_ALL }), keys(Key::F2));
+    EXPECT_EQ(bench.settings().shortcuts.at(std::string{ editor_ids::SELECT_ALL }), keys(Key::F8));
 
     EXPECT_EQ(bench.bindShortcut(select_all, keys(Key::Z, true)).error(), "Ctrl+Z is already used by 'Undo'");
     ASSERT_TRUE(bench.bindShortcut(select_all, keys(Key::A, true)).has_value()); // the default again
@@ -198,7 +198,7 @@ TEST(Workbench, RecordsTheKeysPressedForACommand)
 {
     Workbench bench{ formats() };
     const CommandId fit = command(editor_ids::FIT_VIEW);
-    EXPECT_CONTRACT_VIOLATION(bench.recordCapture(keys(Key::F2)));
+    EXPECT_CONTRACT_VIOLATION(bench.recordCapture(keys(Key::F8)));
 
     bench.startCapture(fit);
     bench.recordCapture(keys(Key::Z, true)); // taken by Undo
@@ -435,6 +435,107 @@ TEST(ParameterFields, ApplyATextToALink)
     fields.text("length", "60 m") = "60 V";
     EXPECT_FALSE(fields.commit(bench.session(), "length"));
     ASSERT_TRUE(fields.error("length").has_value());
+}
+
+TEST(Workbench, RenamesExactlyOneSelectedNode)
+{
+    Workbench bench = openExample();
+    const auto enabled = [&bench]
+    {
+        return bench.commands().find(command(ids::RENAME))->enabled(bench);
+    };
+    bench.session().clearSelection();
+    EXPECT_FALSE(enabled());
+    bench.session().selectAll();
+    EXPECT_FALSE(enabled());
+    bench.session().selectLink({ .node = "main", .pin = "outlets", .index = 1 });
+    EXPECT_FALSE(enabled());
+    bench.session().select("light");
+    EXPECT_TRUE(enabled());
+
+    EXPECT_FALSE(bench.renaming());
+    bench.run(ids::RENAME);
+    EXPECT_TRUE(bench.renaming());
+    EXPECT_TRUE(bench.takeRenaming());
+    EXPECT_FALSE(bench.takeRenaming());
+}
+
+/// @brief The stored name of a node.
+/// @param[in] bench  the workbench.
+/// @param[in] id     the node id.
+/// @return its label.
+[[nodiscard]] std::string labelOf(const Workbench & bench, std::string_view id)
+{
+    return bench.session().document().flow().findNode(id)->label;
+}
+
+TEST(NameField, FollowsTheStoredNameUntilEdited)
+{
+    Workbench bench = openExample();
+    gfc::gui::NameField field;
+    EXPECT_CONTRACT_VIOLATION(field.commit(bench.session()));
+    field.follow(bench.session(), "light");
+
+    EXPECT_EQ(field.text("Light"), "Light");
+    field.setEditing(true);
+    field.text("Light") = "Front"; // the user types
+    field.follow(bench.session(), "light");
+    EXPECT_EQ(field.text("Light"), "Front");
+    EXPECT_TRUE(field.commit(bench.session()));
+    EXPECT_EQ(labelOf(bench, "light"), "Front");
+    field.setEditing(false);
+    EXPECT_EQ(field.text("Light"), "Light"); // e.g. after undo
+}
+
+TEST(NameField, GivesATypedNameToItsNodeWhenAnotherOneIsSelected)
+{
+    Workbench bench = openExample();
+    const std::string sound = labelOf(bench, "sound");
+    gfc::gui::NameField field;
+    field.follow(bench.session(), "light");
+    field.text(labelOf(bench, "light")) = "Front";
+    field.setEditing(true);
+
+    field.follow(bench.session(), "sound");
+
+    EXPECT_EQ(labelOf(bench, "light"), "Front");
+    EXPECT_EQ(labelOf(bench, "sound"), sound);
+    EXPECT_EQ(field.text(sound), sound);
+
+    field.text(sound) = "PA";
+    field.setEditing(true);
+    field.follow(bench.session(), std::nullopt); // nothing is selected
+    EXPECT_EQ(labelOf(bench, "sound"), "PA");
+    EXPECT_FALSE(field.following());
+}
+
+TEST(NameField, DropsATypedNameWhenItsNodeIsGone)
+{
+    Workbench bench = openExample();
+    gfc::gui::NameField field;
+    const auto type_name = [&]
+    {
+        field.follow(bench.session(), "light");
+        field.text({}) = "Front";
+        field.setEditing(true);
+    };
+    type_name();
+    ASSERT_TRUE(bench.session().apply(gfc::editor::RemoveNodes{ .ids = { "light" } }));
+    field.follow(bench.session(), std::nullopt);
+    EXPECT_FALSE(bench.session().document().flow().findNode("light").has_value());
+    bench.session().undo();
+
+    type_name();
+    bench.session().newFlow(); // another flow is shown
+    field.follow(bench.session(), std::nullopt);
+    EXPECT_TRUE(bench.session().document().flow().nodes.empty());
+
+    bench.session().open(std::array{ example() });
+    type_name();
+    bench.session().open(std::array{ example() / "libraries" }); // no flow at all
+    field.follow(bench.session(), std::nullopt);
+    EXPECT_FALSE(bench.session().document().hasFlow());
+    EXPECT_FALSE(field.following());
 }
 
 TEST(LibraryPanel, FiltersByIdAndTitleIgnoringCase)

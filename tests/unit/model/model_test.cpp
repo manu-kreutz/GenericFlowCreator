@@ -399,6 +399,25 @@ TEST(Edit, ChangesNodes)
               "node 'u' has unknown type 'vanished'");
 }
 
+TEST(Edit, NamesNodesWithoutChangingTheirIds)
+{
+    const Catalog loaded = catalog();
+    Flow flow = *gfc::model::addNode(loaded, Flow{}, Node{ .id = "a", .type = "load", .label = {}, .parameters = {} });
+    flow = *gfc::model::addNode(loaded, flow, Node{ .id = "b", .type = "load", .label = {}, .parameters = {} });
+    EXPECT_EQ(gfc::model::displayName(*flow.findNode("a")), "a");
+
+    flow = *gfc::model::setNodeLabel(flow, "a", "B\xC3\xBChne \"Nord\"");
+    flow = *gfc::model::setNodeLabel(flow, "b", "B\xC3\xBChne \"Nord\""); // two nodes may have the same name
+    EXPECT_EQ(gfc::model::displayName(*flow.findNode("a")), "B\xC3\xBChne \"Nord\"");
+    EXPECT_EQ(gfc::model::displayName(*flow.findNode("b")), gfc::model::displayName(*flow.findNode("a")));
+
+    flow = *gfc::model::setNodeLabel(flow, "a", "");
+    EXPECT_EQ(gfc::model::displayName(*flow.findNode("a")), "a");
+
+    EXPECT_EQ(gfc::model::setNodeLabel(flow, "x", "name").error(), "unknown node 'x'");
+    EXPECT_EQ(gfc::model::setNodeLabel(flow, "a", "n\xFF").error(), "a name must be valid UTF-8 text");
+}
+
 TEST(Edit, OrderDetectsBrokenLinks)
 {
     Flow flow;

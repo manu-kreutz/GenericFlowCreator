@@ -196,6 +196,7 @@ public:
         const ui::Palette & colors = ui::palette(context.theme());
         const WorkAreaLayout layout = splitWorkArea(workArea(), ImGui::GetFrameHeightWithSpacing());
         _dock.draw(layout.dock, _bench.panels());
+        showNameField();
         drawPanels(colors);
         statusBar(_bench.session(), layout.status_bar, context, colors);
         if (const std::optional<FileDialog> dialog = _bench.takeDialog(); dialog.has_value())
@@ -248,6 +249,22 @@ private:
             window.setTitle(title);
             _shown_title = std::move(title);
         }
+    }
+
+    /// @brief Brings the inspector to the front while the cursor is to be put into its name field. A request
+    /// that outlives its selection is dropped.
+    void showNameField()
+    {
+        if (!_bench.renaming())
+        {
+            return;
+        }
+        if (!_bench.canRename())
+        {
+            static_cast<void>(_bench.takeRenaming());
+            return;
+        }
+        showInspector(_bench);
     }
 
     /// @brief Draws every visible panel in its window; closing a window hides the panel.
