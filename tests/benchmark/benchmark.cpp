@@ -17,7 +17,7 @@ import gfc.ui;
 namespace {
 
 /// @brief Reads how much heap memory is in use.
-/// @return the size in bytes; 0 on systems without mallinfo2, where the memory of an undo step is not measured.
+/// @return the size in bytes; 0 on systems without mallinfo2, where the memory of an undo step is shown as 0.
 [[nodiscard]] double heapInUse()
 {
 #ifdef __linux__
@@ -238,12 +238,12 @@ void measureEditor(const std::filesystem::path & folder, const gfc::data::Format
 
     constexpr int STEPS = 50;
     constexpr double BYTES_PER_KIB = 1024.0;
-    const auto before = heapInUse();
+    const double before = heapInUse();
     for (int step = 0; step < STEPS; ++step)
     {
         edit();
     }
-    const auto after = heapInUse();
+    const double after = heapInUse();
     measurement.undo_step = (after - before) / STEPS / BYTES_PER_KIB;
 }
 

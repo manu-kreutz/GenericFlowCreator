@@ -1,0 +1,200 @@
+# Builds and tests every package outside of a release: the archives of gfc-cli and the node editor for
+# Linux on x86_64 and ARM64 and for Windows on x86_64 (DEV-010), and the container image of gfc-cli (DEV-013). The archives are kept as
+# artifacts of the run for some days; a release builds its own (release.yml). The image contains gfc-cli
+# from the archives, so it is the same, tested program. Docker picks the variant for the processor. The
+# image is published to GHCR, ghcr.io/<owner>/gfc, once the variants for both processors have been tested:
+#   push to main   -> latest, sha-<short>
+#   tag vX.Y.Z     -> X.Y.Z, X.Y, sha-<short>
+#   run by hand    -> like a push; on another branch than main only sha-<short>
+#   pull request   -> build and smoke test only (when the image or the packaging of a program changes)
+name: Packages
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+    branches: [main]
+    paths:
+      - docker/**
+      - tools/package.sh
+      - tools/smoke_test_gui.sh
+      - tools/smoke_test_gui_windows.sh
+      - tools/check_licenses.py
+      - THIRD_PARTY_LICENSES.md
+      - cmake/Dependencies.cmake
+      - cmake/Licenses.cmake
+      - cmake/Programs.cmake
+      - cmake/windows/**
+      - src/cli/CMakeLists.txt
+      - src/gui/app/CMakeLists.txt
+      - src/gui/app/GenericFlowCreator.desktop
+      - .github/workflows/packages.yml
+      - .github/workflows/package.yml
+      - .github/workflows/windows.yml
+      - .github/workflows/devcontainer.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: packages-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/gfc
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        arch: [x86_64, arm64]
+    uses: ./.github/workflows/package.yml
+    with:
+      suffix: linux-${{ matrix.arch }}
+      arch: ${{ matrix.arch }}
+
+  windows:
+    uses: ./.github/workflows/windows.yml
+    with:
+      package: true
+
+  # Builds and tests the image on a computer with the processor it is for. Outside of pull requests it is
+  # uploaded without a tag, so nobody gets it before the job `publish` has given it one.
+  image:
+    name: image (${{ matrix.arch }})
+    needs: package
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        arch: [x86_64, arm64]
+    env:
+      ARCHIVE: gfc-linux-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ env.ARCHIVE }}
+          path: dist
+
+      - name: Prepare the build context
+        run: |
+          cd dist
+          sha256sum --check "${ARCHIVE}.tar.gz.sha256"
+          tar -xzf "${ARCHIVE}.tar.gz"
+          mv "${ARCHIVE}" gfc
+
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          labels: |
+            org.opencontainers.image.title=GenericFlowCreator
+            org.opencontainers.image.description=gfc-cli: validate and evaluate flows of typed, unit-aware nodes
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build (local, for the smoke test)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: dist
+          file: docker/Dockerfile
+          load: true
+          tags: gfc:smoke
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Smoke test
+        run: |
+          docker run --rm gfc:smoke --version
+          docker run --rm --volume "${PWD}/examples:/data:ro" gfc:smoke validate .
+          docker run --rm --volume "${PWD}/examples:/data:ro" gfc:smoke evaluate .
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload without a tag
+        id: upload
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: dist
+          file: docker/Dockerfile
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Write down the digest for the job publish
+        if: github.event_name != 'pull_request'
+        env:
+          DIGEST: ${{ steps.upload.outputs.digest }}
+        run: |
+          mkdir digests
+          echo "${DIGEST}" > "digests/${{ matrix.arch }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: image-digest-${{ matrix.arch }}
+          path: digests/
+          if-no-files-found: error
+          retention-days: 1
+
+  # Joins the two tested images under the public tags.
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-digest-*
+          merge-multiple: true
+          path: digests
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+
+      - name: Publish under the tags
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          options=()
+          while read -r tag; do
+            options+=(--tag "${tag}")
+          done <<< "${TAGS}"
+          docker buildx imagetools create "${options[@]}" \
+            "${IMAGE}@$(cat digests/x86_64)" "${IMAGE}@$(cat digests/arm64)"
+
+      - name: Check that both processors are there
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          while read -r tag; do
+            platforms="$(docker buildx imagetools inspect --raw "${tag}" | jq -r '.manifests[].platform | "\(.os)/\(.architecture)"')"
+            for platform in linux/amd64 linux/arm64; do
+              grep -qx "${platform}" <<< "${platforms}" || { echo "::error::${tag} has no image for ${platform}"; exit 1; }
+            done
+            echo "${tag}: linux/amd64, linux/arm64"
+          done <<< "${TAGS}"

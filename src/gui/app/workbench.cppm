@@ -98,6 +98,7 @@ inline constexpr std::string_view NEW_FLOW = "file.new";              ///< Start
 inline constexpr std::string_view OPEN = "file.open";                 ///< Open files or a folder.
 inline constexpr std::string_view SAVE_AS = "file.save_as";           ///< Save the active flow to another file.
 inline constexpr std::string_view QUIT = "file.quit";                 ///< Quit (asks about unsaved changes).
+inline constexpr std::string_view RENAME = "edit.rename";             ///< Change the name of the selected node.
 inline constexpr std::string_view DARK_THEME = "view.dark_theme";     ///< Switch between dark and light.
 inline constexpr std::string_view RESET_LAYOUT = "view.reset_layout"; ///< Default panel layout.
 inline constexpr std::string_view PANEL_PREFIX = "view.panel.";       ///< Followed by the panel id: show or hide it.
@@ -119,6 +120,7 @@ public:
         const auto added = editor::addEditorCommands(_commands);
         GFC_ASSERT(added.has_value()); // the ids and shortcuts of both tables differ
         addMoreFileCommands();
+        addEditCommands();
         addViewCommands();
         applyShortcutSettings();
     }
@@ -211,6 +213,36 @@ public:
             _dialog = FileDialog::SAVE_AS;
         }
         return std::exchange(_dialog, std::nullopt);
+    }
+
+    // --- Renaming ---------------------------------------------------------------------------------
+
+    /// @brief Tells whether there is one node to rename.
+    /// @return true if exactly one node is selected.
+    [[nodiscard]] bool canRename() const noexcept
+    {
+        const editor::Document & document = _session.document();
+        return document.hasFlow() && document.state().selection.size() == 1;
+    }
+
+    /// @brief Asks the front-end to show the name field of the selected node and to put the cursor there.
+    void startRenaming() noexcept
+    {
+        _renaming = true;
+    }
+
+    /// @brief Tells whether the name field is still to be shown.
+    /// @return true from startRenaming() to takeRenaming().
+    [[nodiscard]] bool renaming() const noexcept
+    {
+        return _renaming;
+    }
+
+    /// @brief Takes the request to put the cursor into the name field.
+    /// @return true once per request.
+    [[nodiscard]] bool takeRenaming() noexcept
+    {
+        return std::exchange(_renaming, false);
     }
 
     // --- Application requests ---------------------------------------------------------------------
@@ -555,6 +587,17 @@ private:
             { commandInfo(app_command_id::QUIT, "Quit", { editor::menu::FILE, "quit" }, editor::ctrl(ui::Key::Q)), action(always, quit) });
     }
 
+    /// @brief Adds Rename to the Edit menu, for exactly one selected node.
+    void addEditCommands()
+    {
+        const auto rename = [](Workbench & bench)
+        {
+            bench.startRenaming();
+        };
+        addNew({ editor::commandInfo(app_command_id::RENAME, "Rename", { editor::menu::EDIT, "selection" }, editor::plain(ui::Key::F2)),
+                 action(&Workbench::canRename, rename) });
+    }
+
     /// @brief Adds the theme toggle and the layout reset to the View menu.
     void addViewCommands()
     {
@@ -661,6 +704,7 @@ private:
     Settings _settings;                       ///< Theme, recent files, panels, changed shortcuts.
     std::vector<PanelInfo> _panels;           ///< The panels, in the order they were added.
     std::optional<FileDialog> _dialog;        ///< The file dialog to show.
+    bool _renaming{ false };                  ///< Whether the name field is to be shown and entered.
     std::vector<AppRequest> _requests;        ///< Requests to the application.
     std::optional<ui::CommandId> _capturing;  ///< The command waiting for a new shortcut.
     std::string _capture_error;               ///< Why the last recorded shortcut was refused.

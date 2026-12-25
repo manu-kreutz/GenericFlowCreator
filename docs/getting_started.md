@@ -32,13 +32,14 @@ the window. Its settings and panel layout are kept in `~/.config/GenericFlowCrea
 
 ## Install a release
 
-Every release on GitHub has two archives for Linux on x86_64 with glibc 2.38 or newer, such as Ubuntu 24.04 or
-Debian 13. Each contains the program, the examples, the JSON schemas and the licence texts:
+Every release on GitHub has two archives for Linux with glibc 2.38 or newer, such as Ubuntu 24.04 or Debian 13,
+each for x86_64 and for ARM64 (`uname -m` prints `aarch64`). Each contains the program, the examples, the JSON
+schemas and the licence texts:
 
 | Archive | Program | Needs |
 |---------|---------|-------|
-| `gfc-gui-vX.Y.Z-linux-x86_64.tar.gz` | the node editor, `GenericFlowCreator` | a desktop with X11 or Wayland, a graphics driver with Vulkan 1.3 |
-| `gfc-vX.Y.Z-linux-x86_64.tar.gz` | the command line, `gfc-cli` | nothing else |
+| `gfc-gui-vX.Y.Z-linux-x86_64.tar.gz`, `…-linux-arm64.tar.gz` | the node editor, `GenericFlowCreator` | a desktop with X11 or Wayland, a graphics driver with Vulkan 1.3 |
+| `gfc-vX.Y.Z-linux-x86_64.tar.gz`, `…-linux-arm64.tar.gz` | the command line, `gfc-cli` | nothing else |
 
 ```bash
 tar -xzf gfc-gui-v0.1.0-linux-x86_64.tar.gz

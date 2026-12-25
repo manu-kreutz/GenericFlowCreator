@@ -1,4 +1,4 @@
-# Build and tests on every supported platform (Linux on x86_64 and ARM64), and coverage (PLT-006, TST-*,
+# Build and tests on every supported platform (Linux on x86_64 and ARM64, Windows on x86_64), and coverage (PLT-006, TST-*,
 # DEV-012). Sanitizers, static analysis and fuzzing run in quality.yml. The aggregate job `ci-ok` is the
 # required status check of `main`; PRs that change only documentation skip the build jobs and still pass it.
 name: CI
@@ -82,6 +82,13 @@ jobs:
           path: build/${{ matrix.preset }}/Testing/Temporary/
           retention-days: 7
 
+  windows:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    uses: ./.github/workflows/windows.yml
+    with:
+      package: false
+
   coverage:
     needs: devcontainer
     runs-on: ubuntu-24.04
@@ -131,7 +138,7 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [changes, devcontainer, devcontainer-arm64, build-and-test, coverage]
+    needs: [changes, devcontainer, devcontainer-arm64, build-and-test, windows, coverage]
     runs-on: ubuntu-24.04
     steps:
       # Every job must succeed; "skipped" is accepted only when the PR changes no code.

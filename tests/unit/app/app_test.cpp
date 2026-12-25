@@ -250,6 +250,26 @@ TEST_F(AppTest, SavesFlowsThatLoadAgain)
               "cannot write file");
 }
 
+TEST_F(AppTest, OpensAndSavesFilesNamedInOtherLanguages)
+{
+    const fs::path folder = directory / "B\u00FChne \u6F14\u51FA";
+    fs::create_directories(folder);
+    fs::rename(directory / "festival.json", folder / "Gr\u00F6\u00DFe.json");
+    const std::vector<fs::path> paths{ directory };
+
+    const gfc::app::Workspace workspace = gfc::app::load(paths, formats);
+    EXPECT_TRUE(workspace.diagnostics.empty());
+    ASSERT_EQ(workspace.flows.size(), 1U);
+    const auto & [path, flow] = workspace.flows.front();
+    EXPECT_EQ(path.filename(), fs::path{ "Gr\u00F6\u00DFe.json" });
+
+    const fs::path saved = folder / "\u6F14\u51FA.json";
+    ASSERT_TRUE(gfc::app::saveFlow(saved, workspace.catalog, flow, formats).has_value());
+    const auto document = gfc::app::readDocument(saved, formats);
+    ASSERT_TRUE(document.has_value());
+    EXPECT_EQ(gfc::model::decodeFlow(workspace.catalog, document->content, saved.string()), flow);
+}
+
 TEST_F(AppTest, KeepsTheFlowFileWhenSavingFails)
 {
     const std::vector<fs::path> paths{ directory };

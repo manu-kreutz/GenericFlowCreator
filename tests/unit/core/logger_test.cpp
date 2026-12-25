@@ -64,18 +64,26 @@ TEST(Logger, WritesAllLevelsWithCallSite)
     return { .log_path = std::nullopt, .built_in = {}, .xdg_state_home = std::nullopt, .local_app_data = std::nullopt, .home = "/home/me" };
 }
 
+/// @brief Decides where the log is written, as a path: the separators differ between the systems.
+/// @param[in] environment  the environment variables and the built-in directory.
+/// @return the directory or file; std::nullopt if none is known.
+[[nodiscard]] std::optional<std::filesystem::path> destination(const gfc::log::LogEnvironment & environment)
+{
+    return gfc::log::logDestination(environment);
+}
+
 TEST(LogDestination, PrefersTheConfiguredPathThenTheUsersFolder)
 {
     gfc::log::LogEnvironment environment = homeOnly();
-    EXPECT_EQ(gfc::log::logDestination(environment), "/home/me/.local/state/GenericFlowCreator/log/");
+    EXPECT_EQ(destination(environment), "/home/me/.local/state/GenericFlowCreator/log/");
     environment.local_app_data = "/local";
-    EXPECT_EQ(gfc::log::logDestination(environment), "/local/GenericFlowCreator/log/");
+    EXPECT_EQ(destination(environment), "/local/GenericFlowCreator/log/");
     environment.xdg_state_home = "/state";
-    EXPECT_EQ(gfc::log::logDestination(environment), "/state/GenericFlowCreator/log/");
+    EXPECT_EQ(destination(environment), "/state/GenericFlowCreator/log/");
     environment.built_in = "/opt/log/";
-    EXPECT_EQ(gfc::log::logDestination(environment), "/opt/log/");
+    EXPECT_EQ(destination(environment), "/opt/log/");
     environment.log_path = "/tmp/my.log";
-    EXPECT_EQ(gfc::log::logDestination(environment), "/tmp/my.log");
+    EXPECT_EQ(destination(environment), "/tmp/my.log");
 }
 
 TEST(LogDestination, IgnoresEmptyVariables)
@@ -83,12 +91,27 @@ TEST(LogDestination, IgnoresEmptyVariables)
     gfc::log::LogEnvironment environment = homeOnly();
     environment.log_path = "";
     environment.xdg_state_home = "";
-    EXPECT_EQ(gfc::log::logDestination(environment), "/home/me/.local/state/GenericFlowCreator/log/");
+    EXPECT_EQ(destination(environment), "/home/me/.local/state/GenericFlowCreator/log/");
     environment.home = "";
-    EXPECT_EQ(gfc::log::logDestination(environment), std::nullopt);
+    EXPECT_EQ(destination(environment), std::nullopt);
 }
 
 // Every test runs in a process of its own, so this one creates the process wide logger itself.
+TEST(Logger, WritesIntoAFolderNamedInAnotherLanguage)
+{
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "gfc_logger_test_B\u00FChne \u6F14\u51FA";
+    const std::string log_path = (folder / "").string();
+    ASSERT_TRUE(gfc::core::setEnvVariable(gfc::core::EnvVarName{ "GFC_LOG_PATH" }, log_path, gfc::core::Overwrite::YES).has_value());
+
+    gfc::log::info("written");
+    gfc::log::Logger::instance().flush();
+
+    const std::filesystem::path file = gfc::log::Logger::instance().filePath();
+    EXPECT_EQ(file.parent_path(), folder);
+    EXPECT_TRUE(readFile(file).contains("written"));
+}
+
+// This test needs a process of its own, too.
 TEST(Logger, WritesToTheErrorOutputIfTheFileCannotBeWritten)
 {
     const std::filesystem::path file = std::filesystem::temp_directory_path() / "gfc_logger_test_no_folder";

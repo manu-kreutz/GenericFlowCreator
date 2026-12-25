@@ -146,15 +146,27 @@ TEST_F(ReplaceFile, DoesNotReplaceAReadOnlyFile)
     {
         GTEST_SKIP() << "root may write every file";
     }
+#endif
     fs::permissions(file, fs::perms::owner_read);
 
     EXPECT_FALSE(gfc::core::replaceFile(file, "new"));
 
     EXPECT_EQ(read(file), "old");
     EXPECT_EQ(entryCount(), 1);
-#else
-    GTEST_SKIP() << "needs POSIX permissions";
-#endif
+    fs::permissions(file, fs::perms::owner_all); // Windows deletes no read-only file
+}
+
+TEST_F(ReplaceFile, WritesNamesInOtherLanguages)
+{
+    const fs::path named = folder / "B\u00FChne \u6F14\u51FA" / "Gr\u00F6\u00DFe \u03A9.txt";
+    fs::create_directories(named.parent_path());
+
+    EXPECT_TRUE(gfc::core::replaceFile(named, "new"));
+    EXPECT_TRUE(gfc::core::replaceFile(named, "newer"));
+
+    EXPECT_EQ(read(named), "newer");
+    EXPECT_EQ(fs::path{ named.string() }, named); // as text it is UTF-8 on every system
+    EXPECT_TRUE(gfc::core::FileLock::acquire(named).has_value());
 }
 
 TEST(FileLock, HasOneOwnerUntilItIsReleased)

@@ -1,5 +1,5 @@
-# Feasibility trial for further platforms (issue #28, OP-4). Runs only on the branch trial/platforms, which is
-# not merged. Every step publishes its result as an annotation (tools/platform_trial/step.sh).
+# Trial of further platforms (issue #39). Runs only on the branch trial/platforms, which is not merged. The steps are
+# those of windows.yml; each publishes its result as an annotation (tools/platform_trial/step.sh).
 name: Platform trial
 
 on:
@@ -10,42 +10,76 @@ permissions:
   contents: read
 
 concurrency:
-  group: platform-trial-9
+  group: platform-trial
   cancel-in-progress: true
 
-env:
-  OPTIONS: -G Ninja -DCMAKE_BUILD_TYPE=Release -DGFC_BUILD_GUI=OFF -DGFC_WARNINGS_AS_ERRORS=OFF
-
 jobs:
-  # The five targets themselves are finished: see docs/platforms.md on main for the results and runs. This
-  # job tests the packages for Linux ARM64 with the workflows of the branch feat/linux-arm64.
-  package:
-    permissions: # may publish a new dev container image
-      contents: read
-      packages: write
-    uses: ./.github/workflows/package.yml
-    with:
-      suffix: linux-arm64
-      arch: arm64
-
-  plain-ubuntu:
-    needs: package
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
+  windows:
+    name: windows (${{ matrix.preset }})
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [gcc-release, gcc-debug]
+    defaults:
+      run:
+        shell: msys2 {0}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Install MSYS2 with GCC, the tools and a software driver for Vulkan
+        uses: msys2/setup-msys2@f84a36b4009b96413f91c01441130855db9392e5 # v2.9.0
         with:
-          pattern: gfc-*
-          merge-multiple: true
-          path: dist
-      - name: Start the unpacked programs
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-jsonschema
+            mingw-w64-ucrt-x86_64-vulkan-headers
+            mingw-w64-ucrt-x86_64-vulkan-loader
+            mingw-w64-ucrt-x86_64-mesa
+      - name: Versions
         run: |
-          tools/platform_trial/step.sh "Archives" bash -c "cd dist && ls -l && sha256sum --check *.sha256"
-          for name in gfc gfc-gui; do tar -C dist -xzf "dist/${name}-linux-arm64.tar.gz"; done
-          cli=dist/gfc-linux-arm64/bin/gfc-cli
-          gui=dist/gfc-gui-linux-arm64/bin/GenericFlowCreator
-          tools/platform_trial/step.sh "Newest glibc needed" bash -c "for f in ${cli} ${gui}; do file -b \$f | cut -c1-80; objdump -T \$f | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1; done; ldd --version | head -1"
-          tools/platform_trial/step.sh "gfc-cli" bash -c "${cli} --version; ${cli} validate dist/gfc-linux-arm64/share/gfc/examples"
-          sudo apt-get update > /dev/null && sudo apt-get install -y xvfb libvulkan1 mesa-vulkan-drivers > /dev/null
-          tools/platform_trial/step.sh "Node editor" tools/smoke_test_gui.sh "${gui}" dist/gfc-gui-linux-arm64/share/gfc/examples
+          echo "CPM_SOURCE_CACHE=$(cygpath --mixed "${GITHUB_WORKSPACE}")/.cache/cpm" >> "${GITHUB_ENV}"
+          tools/platform_trial/step.sh "Versions" bash -c 'g++ --version | head -1; cmake --version | head -1; ld --version | head -1; echo "$OSTYPE $MINGW_PREFIX"; ls /ucrt64/share/licenses/crt /ucrt64/share/licenses/winpthreads; ls /c/Windows/System32/vulkan-1.dll'  || true
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/cpm
+          key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+      - run: tools/platform_trial/step.sh "Configure" cmake --preset ${{ matrix.preset }}
+      - run: tools/platform_trial/step.sh "Build" cmake --build --preset ${{ matrix.preset }} -- -k 0
+      - run: tools/platform_trial/step.sh "Tests" ctest --preset ${{ matrix.preset }} -j4
+        if: ${{ !cancelled() }}
+      - run: tools/platform_trial/step.sh "Skipped tests" bash -c 'grep -A6 -h "GTEST_SKIP\|Skipped$" build/${{ matrix.preset }}/Testing/Temporary/LastTest.log | grep -v "^--" | head -60'
+        if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && matrix.preset == 'gcc-release' }}
+        run: |
+          status=0
+          tools/platform_trial/step.sh "Package gfc-cli" tools/package.sh build/gcc-release cli gfc-windows-x86_64 dist || status=1
+          driver="$(cygpath --windows /ucrt64/share/vulkan/icd.d/lvp_icd.x86_64.json)"
+          MSYS2_ARG_CONV_EXCL='*' reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' /v "${driver}" /t REG_DWORD /d 0 /f
+          tools/platform_trial/step.sh "Package node editor" tools/package.sh build/gcc-release gui gfc-gui-windows-x86_64 dist || status=1
+          tools/platform_trial/step.sh "Archives" bash -c 'ls -l dist; cat dist/*.sha256; find dist/gfc-gui-windows-x86_64 -type f | head -40; objdump -p dist/gfc-gui-windows-x86_64/bin/GenericFlowCreator.exe | grep "DLL Name"' || status=1
+          exit $status
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.preset == 'gcc-release'
+        with:
+          name: gfc-windows-x86_64
+          path: |
+            dist/gfc-windows-x86_64.zip
+            dist/gfc-windows-x86_64.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.preset == 'gcc-release'
+        with:
+          name: gfc-gui-windows-x86_64
+          path: |
+            dist/gfc-gui-windows-x86_64.zip
+            dist/gfc-gui-windows-x86_64.zip.sha256
+          if-no-files-found: error
+          retention-days: 7

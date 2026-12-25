@@ -145,7 +145,7 @@ def main():
                     :param paths: the files and folders.
                     :returns: the finished process.
                     """
-                    return subprocess.run([program, command, '--format', output, *paths], capture_output=True, text=True, check=False)
+                    return subprocess.run([program, command, '--format', output, *paths], capture_output=True, encoding='utf-8', check=False)
 
                 report, found = problems_of(run, validator)
                 reports.append(report)

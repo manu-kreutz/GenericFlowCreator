@@ -26,10 +26,8 @@ target_link_libraries(
 # --- Executable -----------------------------------------------------------------------------------
 add_executable(gfc_cli main.cpp)
 set_target_properties(gfc_cli PROPERTIES OUTPUT_NAME gfc-cli)
-if (GFC_STATIC_RUNTIME)
-    # Take libstdc++ and libgcc from their static libraries, so the program needs only the C library.
-    target_link_options(gfc_cli PRIVATE -static-libstdc++ -static-libgcc)
-endif ()
+gfc_use_utf8(gfc_cli)
+gfc_make_self_contained(gfc_cli)
 
 # main.cpp is the composition root: it injects the JSON format (ARC-008).
 target_link_libraries(gfc_cli PRIVATE gfc::cli_lib gfc::io_json gfc::project_warnings)

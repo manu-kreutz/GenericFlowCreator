@@ -27,6 +27,8 @@ struct NodeStyle
     float rounding{ 8.0F };           ///< Corner radius.
     float pin_radius{ 5.5F };         ///< Radius of a pin.
     float title_size{ 14.0F };        ///< Font size of the title.
+    float status_radius{ 4.0F };      ///< Radius of the status dot at the right end of the title.
+    float status_gap{ 6.0F };         ///< Least space between the title and the status dot.
     float text_size{ 12.5F };         ///< Font size of rows, pins and badges.
     float link_thickness{ 2.5F };     ///< Width of links.
     float grid_spacing{ 24.0F };      ///< Distance between grid dots.
@@ -481,7 +483,7 @@ public:
     {
         NodeView view{
             .id = node.id,
-            .title = node.label.empty() ? node.id : node.label,
+            .title = model::displayName(node),
             .type_title = node.type,
             .category = categoryIndex(_categories, node.type),
             .status = nodeStatus(result),
@@ -576,13 +578,21 @@ private:
         return _measure(font, size, text).x;
     }
 
+    /// @brief Measures the title and the status dot, whose centre is on the right edge of the content.
+    /// @param[in] view  the node view.
+    /// @return the width both need without overlapping.
+    [[nodiscard]] float measureHeader(const NodeView & view) const
+    {
+        return textWidth(ui::FontRole::SEMIBOLD, _style.title_size, view.title) + _style.status_gap + _style.status_radius;
+    }
+
     /// @brief Measures all texts of a node and stores the widths the painter needs for alignment.
     /// @param[in,out] view  the node view; receives column and text widths.
     /// @return the node width: the widest content plus padding, clamped to the style's limits.
     [[nodiscard]] float measure(NodeView & view) const
     {
         const float content = std::max({
-            textWidth(ui::FontRole::SEMIBOLD, _style.title_size, view.title),
+            measureHeader(view),
             measureRows(view),
             measurePins(view),
             measureBadges(view),

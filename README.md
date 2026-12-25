@@ -102,9 +102,9 @@ Everything runs inside the **dev container**. The host only needs Docker and VS 
    `xhost +SI:localuser:$(id -un)` on the host when it starts. If the editor reports
    `Authorization required` (e.g. after logging in again), run that command on the host once more.
 
-**No build needed?** Every release has two archives for Linux (x86_64, Ubuntu 24.04, Debian 13 or newer): `gfc-gui-…` with the
+**No build needed?** Every release has archives for Linux on x86_64 and ARM64 (Ubuntu 24.04, Debian 13 or newer): `gfc-gui-…` with the
 node editor and `gfc-…` with the command line. Unpack and start; the editor needs a graphics driver with Vulkan 1.3
-([details](docs/getting_started.md#install-a-release)). `gfc-cli` is also published as a container image:
+([details](docs/getting_started.md#install-a-release)). `gfc-cli` is also published as a container image, for the same processors:
 
 ```bash
 docker run --rm -v "$PWD:/data" ghcr.io/manu-kreutz/gfc validate .   # checks the libraries and flows in the current folder
@@ -120,9 +120,9 @@ Start it with the files or folders to open, or none and use **File > Open** (Ctr
   arrow keys while the *Flow* panel has the focus; zoom with the wheel. Ctrl- or Shift-drag selects a box.
 - **Place nodes** from the *Library* panel (click, or drag onto the canvas) or with a right click on the canvas.
 - **Connect pins** by dragging from a pin. A link that does not fit turns red and shows why at the pointer.
-- **Edit** parameters in the *Inspector* (double-click a node to open it there), delete nodes and links,
-  undo and redo everything (Ctrl+Z / Ctrl+Y). Values and failed checks update as you edit; the *Problems*
-  panel lists them.
+- **Edit** parameters in the *Inspector* (double-click a node to open it there), rename the selected node (F2;
+  an empty name shows its id again), delete nodes and links, undo and redo everything (Ctrl+Z / Ctrl+Y).
+  Values and failed checks update as you edit; the *Problems* panel lists them.
 - **Open** (Ctrl+O) shows a file browser: double-click folders and files, or type or paste a path into
   the address bar. **Save** (Ctrl+S), **Save as** (Ctrl+Shift+S), **New flow** (Ctrl+N), **Open recent** in the File menu.
 - **Arrange** the panels by dragging their tabs; hide and show them in the View menu; **View > Reset layout** restores the default.

@@ -1,0 +1,98 @@
+# Builds and tests everything on Windows x86_64 with the GCC of MSYS2 (PLT-005, PLT-006), and packages gfc-cli and
+# the node editor as zip archives that need no MSYS2 (DEV-010). Reused by CI (every pull request, without the
+# archives), Packages and Release. The artifacts are named like the archives: gfc-<suffix>, gfc-gui-<suffix>.
+#
+# MSYS2 offers only the newest version of each package, so the versions of the tools change over time; the first
+# step prints them.
+name: Windows
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: Whether to make and test the archives, too
+        required: true
+        type: boolean
+      suffix:
+        description: End of the archive names, e.g. v0.1.0-windows-x86_64 for gfc-v0.1.0-windows-x86_64
+        default: windows-x86_64
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: build + test (gcc-release, x86_64)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install MSYS2 with GCC, the tools and a software driver for Vulkan
+        uses: msys2/setup-msys2@f84a36b4009b96413f91c01441130855db9392e5 # v2.9.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-jsonschema
+            mingw-w64-ucrt-x86_64-vulkan-headers
+            mingw-w64-ucrt-x86_64-vulkan-loader
+            mingw-w64-ucrt-x86_64-mesa
+      - name: Show the versions and choose the folder for downloads
+        run: |
+          g++ --version | head -n 1
+          cmake --version | head -n 1
+          echo "CPM_SOURCE_CACHE=$(cygpath --mixed "${GITHUB_WORKSPACE}")/.cache/cpm" >> "${GITHUB_ENV}"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/cpm
+          key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+      - name: Build and test (gcc-release)
+        run: cmake --workflow --preset gcc-release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: test-log-gcc-release-windows-x86_64
+          path: build/gcc-release/Testing/Temporary/
+          retention-days: 7
+
+      - name: Package and smoke test gfc-cli
+        if: inputs.package
+        run: tools/package.sh build/gcc-release cli "gfc-${{ inputs.suffix }}" dist
+      # The Vulkan loader ignores the variable VK_DRIVER_FILES for an administrator, which this job is.
+      - name: Register the software driver for Vulkan
+        if: inputs.package
+        env:
+          MSYS2_ARG_CONV_EXCL: "*" # the options of reg start with a slash and are no paths
+        run: |
+          driver="$(cygpath --windows /ucrt64/share/vulkan/icd.d/lvp_icd.x86_64.json)"
+          reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' /v "${driver}" /t REG_DWORD /d 0 /f
+      - name: Package and smoke test the node editor
+        if: inputs.package
+        run: tools/package.sh build/gcc-release gui "gfc-gui-${{ inputs.suffix }}" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.package
+        with:
+          name: gfc-${{ inputs.suffix }}
+          path: |
+            dist/gfc-${{ inputs.suffix }}.zip
+            dist/gfc-${{ inputs.suffix }}.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.package
+        with:
+          name: gfc-gui-${{ inputs.suffix }}
+          path: |
+            dist/gfc-gui-${{ inputs.suffix }}.zip
+            dist/gfc-gui-${{ inputs.suffix }}.zip.sha256
+          if-no-files-found: error
+          retention-days: 7

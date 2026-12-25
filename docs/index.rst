@@ -31,6 +31,12 @@ and verified against a compile-time type system built on `mp-units <https://gith
 
       The global requirements baseline of the project.
 
+   .. grid-item-card:: Platforms
+      :link: platforms
+      :link-type: doc
+
+      Which systems GFC runs on, and what the others still need.
+
    .. grid-item-card:: API reference
       :link: api/index
       :link-type: doc
@@ -51,5 +57,6 @@ and verified against a compile-time type system built on `mp-units <https://gith
    architecture
    json_rules
    requirements
+   platforms
    contributing
    api/index

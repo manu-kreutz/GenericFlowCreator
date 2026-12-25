@@ -1041,8 +1041,8 @@ TEST_F(ExampleLayer, ChangesShortcutsInTheShortcutsPanel)
     focusPanel(layer, context, gfc::gui::ShortcutsPanel::info());
     pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_Enter }); // from "Reset all" to the shortcut of "New flow"
     EXPECT_EQ(bench().capturing(), new_flow);
-    pressKeys(layer, context, { ImGuiKey_F2 });
-    EXPECT_EQ(bench().commands().shortcut(new_flow), (gfc::ui::Shortcut{ .key = gfc::ui::Key::F2, .modifiers = {} }));
+    pressKeys(layer, context, { ImGuiKey_F8 });
+    EXPECT_EQ(bench().commands().shortcut(new_flow), (gfc::ui::Shortcut{ .key = gfc::ui::Key::F8, .modifiers = {} }));
 
     pressKeys(layer, context, { ImGuiKey_RightArrow, ImGuiKey_Enter }); // Clear
     EXPECT_EQ(bench().commands().shortcut(new_flow), std::nullopt);
@@ -1057,7 +1057,7 @@ TEST_F(ExampleLayer, EditsParametersInTheInspector)
     settle(layer, context);
 
     focusPanel(layer, context, gfc::gui::InspectorPanel::info());
-    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_Enter }); // into the field of P_phase
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_DownArrow, ImGuiKey_Enter }); // past the name into P_phase
     ImGui::GetIO().AddInputCharactersUTF8("4 kW");
     HeadlessImGui::frame(layer, context);
     pressKeys(layer, context, { ImGuiKey_Enter });
@@ -1078,7 +1078,7 @@ TEST_F(ExampleLayer, CommitsAParameterWhenItsFieldIsLeft)
     settle(layer, context);
 
     focusPanel(layer, context, gfc::gui::InspectorPanel::info());
-    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_Enter }); // into the field of P_phase
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_DownArrow, ImGuiKey_Enter }); // past the name into P_phase
     ImGui::GetIO().AddInputCharactersUTF8("3 kW");
     HeadlessImGui::frame(layer, context);
     pressKeys(layer, context, { ImGuiKey_Tab }); // on to the next field
@@ -1087,6 +1087,206 @@ TEST_F(ExampleLayer, CommitsAParameterWhenItsFieldIsLeft)
     const gfc::model::Flow before = flow();
     pressKeys(layer, context, { ImGuiKey_Enter, ImGuiKey_Enter }); // into the field and out unchanged
     EXPECT_EQ(flow(), before);
+}
+
+/// @brief Types text into the field with the cursor.
+/// @param[in,out] layer    the editor layer.
+/// @param[in,out] context  the application services.
+/// @param[in]     text     the text (UTF-8).
+void typeText(EditorLayer & layer, AppContext & context, const char * text)
+{
+    ImGui::GetIO().AddInputCharactersUTF8(text);
+    HeadlessImGui::frame(layer, context);
+}
+
+/// @brief The view position of the middle of a node.
+/// @param[in] layer  the editor layer.
+/// @param[in] id     the node id.
+/// @return the point in view coordinates.
+[[nodiscard]] gfc::ui::Vec2 nodeCentre(const EditorLayer & layer, std::string_view id)
+{
+    const gfc::editor::Scene scene = layer.session().document().scene();
+    return inView(layer, scene.rect(*scene.find(id)).center());
+}
+
+TEST_F(ExampleLayer, RenamesTheSelectedNodeWithTheKeyboard)
+{
+    bench().session().focus("light");
+    settle(layer, context);
+    const std::string original = flow().findNode("light")->label;
+
+    pressKey(layer, context, ImGuiKey_F2, false);
+    settle(layer, context);
+    EXPECT_FALSE(bench().renaming());
+    EXPECT_TRUE(ImGui::GetIO().WantTextInput);
+    typeText(layer, context, "B\xC3\xBChne");             // replaces the selected old name
+    EXPECT_EQ(flow().findNode("light")->label, original); // nothing changes while typing
+    pressKeys(layer, context, { ImGuiKey_Enter });
+    EXPECT_EQ(flow().findNode("light")->label, "B\xC3\xBChne");
+
+    bench().session().undo();
+    EXPECT_EQ(flow().findNode("light")->label, original);
+    EXPECT_FALSE(layer.session().document().canUndo()); // it was one step
+}
+
+TEST_F(ExampleLayer, KeepsTheNameOnEscapeAndRemovesItWhenEmptied)
+{
+    bench().session().focus("light");
+    settle(layer, context);
+    ASSERT_TRUE(bench().session().renameNode({ .node = "light", .label = "Front" }));
+    settle(layer, context);
+
+    pressKey(layer, context, ImGuiKey_F2, false);
+    settle(layer, context);
+    typeText(layer, context, "Back");
+    pressKeys(layer, context, { ImGuiKey_Escape });
+    settle(layer, context);
+    EXPECT_EQ(flow().findNode("light")->label, "Front");
+
+    pressKey(layer, context, ImGuiKey_F2, false);
+    settle(layer, context);
+    pressKeys(layer, context, { ImGuiKey_Backspace, ImGuiKey_Enter });
+    EXPECT_EQ(flow().findNode("light")->label, "");
+}
+
+TEST_F(ExampleLayer, RenamesTheClickedNodeFromTheContextMenu)
+{
+    bench().setPanelVisible("inspector", false);
+    settle(layer, context);
+
+    rightClickCanvas(layer, context, nodeCentre(layer, "light"));
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_Enter }); // Rename, below Delete
+    settle(layer, context);
+
+    EXPECT_TRUE(bench().panelVisible("inspector"));
+    EXPECT_FALSE(bench().renaming());
+    ASSERT_TRUE(ImGui::GetIO().WantTextInput);
+    typeText(layer, context, "Front");
+    pressKeys(layer, context, { ImGuiKey_Enter });
+    EXPECT_EQ(flow().findNode("light")->label, "Front");
+}
+
+TEST_F(ExampleLayer, GivesATypedNameToItsNodeWhenAnotherOneIsClicked)
+{
+    bench().session().focus("light");
+    settle(layer, context);
+    const std::string sound = flow().findNode("sound")->label;
+    pressKey(layer, context, ImGuiKey_F2, false);
+    settle(layer, context);
+    typeText(layer, context, "Front");
+
+    const gfc::ui::Vec2 other = nodeCentre(layer, "sound");
+    leftButtonAt(layer, context, other, true);
+    leftButtonAt(layer, context, other, false);
+    settle(layer, context);
+
+    EXPECT_EQ(layer.session().document().state().selection, (gfc::editor::Selection{ "sound" }));
+    EXPECT_EQ(flow().findNode("light")->label, "Front");
+    EXPECT_EQ(flow().findNode("sound")->label, sound);
+    bench().session().undo();
+    EXPECT_FALSE(layer.session().document().canUndo());
+}
+
+/// @brief Puts the cursor into the first parameter field of the selected node or link and types a value.
+/// @param[in,out] layer    the editor layer.
+/// @param[in,out] context  the application services.
+/// @param[in]     value    the value (UTF-8).
+void typeFirstParameter(EditorLayer & layer, AppContext & context, const char * value)
+{
+    focusPanel(layer, context, gfc::gui::InspectorPanel::info());
+    pressKeys(layer, context, { ImGuiKey_DownArrow, ImGuiKey_DownArrow, ImGuiKey_Enter }); // past the name or the type
+    typeText(layer, context, value);
+}
+
+/// @brief Types a power for the node "light", clicks another node and checks that only "light" changed.
+/// @param[in,out] layer    the editor layer with the example.
+/// @param[in,out] context  the application services.
+/// @param[in]     other    the id of the clicked node.
+void expectTypedPowerStaysWithLight(EditorLayer & layer, AppContext & context, const std::string & other)
+{
+    const gfc::editor::Document & document = layer.session().document();
+    const gfc::model::ParameterValues untouched = document.flow().findNode(other)->parameters;
+    layer.workbench().session().focus("light");
+    settle(layer, context);
+    typeFirstParameter(layer, context, "7 kW");
+
+    const gfc::ui::Vec2 target = nodeCentre(layer, other);
+    leftButtonAt(layer, context, target, true);
+    leftButtonAt(layer, context, target, false);
+    settle(layer, context);
+
+    EXPECT_EQ(document.state().selection, (gfc::editor::Selection{ other }));
+    EXPECT_EQ(document.flow().findNode("light")->parameters.at("P_phase").text, "7 kW");
+    EXPECT_EQ(document.flow().findNode(other)->parameters, untouched);
+    layer.workbench().session().undo();
+    EXPECT_FALSE(document.canUndo()); // it was one step
+}
+
+TEST_F(ExampleLayer, GivesATypedParameterToItsNodeWhenAnotherOneIsClicked)
+{
+    expectTypedPowerStaysWithLight(layer, context, "sound"); // has a parameter of the same name
+}
+
+TEST_F(ExampleLayer, GivesATypedParameterToItsNodeWhenOneWithoutItIsClicked)
+{
+    expectTypedPowerStaysWithLight(layer, context, "food");
+}
+
+TEST_F(ExampleLayer, EditsAnItemOnlyInItsOwnFlow)
+{
+    const gfc::editor::Document & document = layer.session().document();
+    const auto light = gfc::gui::fieldOwner(document, "light");
+    EXPECT_TRUE(gfc::gui::canEdit(document, light));
+    EXPECT_FALSE(gfc::gui::canEdit(document, gfc::gui::fieldOwner(document, "nobody")));
+    EXPECT_FALSE(gfc::gui::canEdit(document, std::nullopt));
+
+    bench().session().open(std::array{ example() }); // the original: the same position and node ids, another file
+    ASSERT_TRUE(flow().findNode("light").has_value());
+    EXPECT_FALSE(gfc::gui::canEdit(document, light));
+}
+
+TEST_F(ExampleLayer, KeepsATypedParameterWhenAnotherNodeIsDragged)
+{
+    bench().session().focus("light");
+    settle(layer, context);
+    typeFirstParameter(layer, context, "7 kW");
+    const gfc::editor::Scene before = layer.session().document().scene();
+    const float start = before.rect(*before.find("sound")).min.x;
+
+    const gfc::ui::Vec2 grabbed = nodeCentre(layer, "sound");
+    const gfc::ui::Vec2 dropped = grabbed + gfc::ui::Vec2{ .x = 60.0F, .y = 0.0F };
+    leftButtonAt(layer, context, grabbed, true);
+    leftButtonAt(layer, context, dropped, true);
+    leftButtonAt(layer, context, dropped, false);
+    settle(layer, context);
+
+    const gfc::editor::Scene after = layer.session().document().scene();
+    EXPECT_GT(after.rect(*after.find("sound")).min.x, start);
+    EXPECT_EQ(flow().findNode("light")->parameters.at("P_phase").text, "7 kW");
+    EXPECT_EQ(flow().findNode("sound")->parameters.at("P_phase").text, "3 kW");
+}
+
+TEST_F(ExampleLayer, DropsARenameWhoseNodeIsNoLongerSelected)
+{
+    bench().session().focus("light");
+    bench().startRenaming();
+    bench().session().clearSelection();
+    settle(layer, context);
+
+    EXPECT_FALSE(bench().renaming());
+    EXPECT_FALSE(ImGui::GetIO().WantTextInput);
+}
+
+TEST_F(ExampleLayer, ShowsAVeryLongNameInTheInspector)
+{
+    constexpr std::size_t VERY_LONG = 5000;
+    bench().session().focus("light");
+    ASSERT_TRUE(bench().session().renameNode({ .node = "light", .label = std::string(VERY_LONG, 'x') }));
+    settle(layer, context);
+
+    const ImGuiWindow * inspector = ImGui::FindWindowByName(gfc::gui::windowName(gfc::gui::InspectorPanel::info()).c_str());
+    ASSERT_NE(inspector, nullptr);
+    EXPECT_LE(inspector->ContentSize.x, inspector->Size.x); // the name scrolls in its field and widens nothing
 }
 
 TEST_F(ExampleLayer, RunsNoShortcutWhileAMenuIsOpen)
@@ -1409,7 +1609,7 @@ TEST_F(ExampleLayer, FocusesTheNodeOfAProblem)
 {
     ASSERT_TRUE(bench().session().placeNode("consumer.three_phase", {}));
     gfc::gui::ParameterFields fields;
-    fields.follow("three_phase_1");
+    fields.follow(bench().session(), "three_phase_1");
     fields.text("cos_phi", "") = "0"; // its current divides by cos_phi
     ASSERT_TRUE(fields.commit(bench().session(), "cos_phi"));
     bench().session().clearSelection();
@@ -1477,6 +1677,24 @@ TEST_F(ExampleLayer, EditsTheParametersOfACableInTheInspector)
     pressKeys(layer, context, { ImGuiKey_Enter });
 
     EXPECT_EQ(flow().findLink(foodFeed())->parameters.at("length").text, "60 m");
+}
+
+TEST_F(ExampleLayer, GivesATypedLengthToItsCableWhenAnotherOneIsClicked)
+{
+    const auto [other, middle] = freeLinkMiddle(layer);
+    ASSERT_NE(other, foodFeed());
+    const gfc::model::ParameterValues untouched = flow().findLink(other)->parameters;
+    bench().session().selectLink(foodFeed());
+    settle(layer, context);
+    typeFirstParameter(layer, context, "60 m");
+
+    leftButtonAt(layer, context, inView(layer, middle), true);
+    leftButtonAt(layer, context, inView(layer, middle), false);
+    settle(layer, context);
+
+    EXPECT_EQ(layer.session().document().state().selected_link, other);
+    EXPECT_EQ(flow().findLink(foodFeed())->parameters.at("length").text, "60 m");
+    EXPECT_EQ(flow().findLink(other)->parameters, untouched);
 }
 
 TEST_F(ExampleLayer, ChangesTheTypeOfALinkInTheInspector)
@@ -1577,11 +1795,11 @@ TEST(EditorLayer, RecordsANewShortcut)
     bench.setPanelVisible("shortcuts", true); // drawn behind the node library, as a tab
     settle(layer, context);
     const gfc::ui::CommandId select_all{ std::string{ gfc::editor::command_id::SELECT_ALL } };
-    const gfc::ui::Shortcut f2{ .key = gfc::ui::Key::F2, .modifiers = {} };
+    const gfc::ui::Shortcut f8{ .key = gfc::ui::Key::F8, .modifiers = {} };
 
     bench.startCapture(select_all);
-    pressKey(layer, context, ImGuiKey_F2, false);
-    EXPECT_EQ(bench.commands().shortcut(select_all), f2);
+    pressKey(layer, context, ImGuiKey_F8, false);
+    EXPECT_EQ(bench.commands().shortcut(select_all), f8);
     EXPECT_EQ(bench.capturing(), std::nullopt);
     EXPECT_TRUE(bench.session().document().state().selection.empty()); // recording ran no command
 
@@ -1591,10 +1809,10 @@ TEST(EditorLayer, RecordsANewShortcut)
 
     bench.startCapture(select_all);
     pressKey(layer, context, ImGuiKey_Z, true); // taken by Undo
-    EXPECT_EQ(bench.commands().shortcut(select_all), f2);
+    EXPECT_EQ(bench.commands().shortcut(select_all), f8);
     EXPECT_EQ(bench.captureError(), "Ctrl+Z is already used by 'Undo'");
 
-    pressKey(layer, context, ImGuiKey_F2, false);
+    pressKey(layer, context, ImGuiKey_F8, false);
     EXPECT_FALSE(bench.session().document().state().selection.empty()); // the new shortcut works
 }
 
@@ -1826,12 +2044,12 @@ TEST(Keys, ReadThePressedShortcut)
     ImGui::Render();
 
     ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
-    ImGui::GetIO().AddKeyEvent(ImGuiKey_F2, true);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_F8, true);
     ImGui::NewFrame();
     const std::optional<gfc::ui::Shortcut> pressed = gfc::gui::pressedShortcut();
     ImGui::Render();
 
-    const gfc::ui::Shortcut expected{ .key = gfc::ui::Key::F2, .modifiers = { .ctrl = true, .shift = false, .alt = false } };
+    const gfc::ui::Shortcut expected{ .key = gfc::ui::Key::F8, .modifiers = { .ctrl = true, .shift = false, .alt = false } };
     EXPECT_EQ(pressed, expected);
 }
 

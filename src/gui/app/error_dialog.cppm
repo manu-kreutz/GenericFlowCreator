@@ -8,13 +8,10 @@ module;
 #    include <unistd.h>
 #endif
 
-#ifdef __APPLE__
-#    include <crt_externs.h> // _NSGetEnviron: unistd.h of macOS does not declare environ
-#endif
-
 // An error message for somebody who started the program from the desktop and sees no terminal. The editor
 // cannot draw the message itself, because it is needed exactly when there is no window or no graphics
-// driver; so it is shown by a small program that desktops bring along.
+// driver; so it is shown by a small program that desktops bring along. Windows has a function for it, which
+// gfc.gui.desktop calls.
 export module gfc.gui.app:error_dialog;
 
 import std;
@@ -66,13 +63,8 @@ using ProgramCall = std::vector<std::string>;
     };
     std::vector<char *> arguments = call | std::views::transform(to_pointer) | std::ranges::to<std::vector>();
     arguments.push_back(nullptr); // the C interface takes a null-terminated array
-#    ifdef __APPLE__
-    char ** const environment = *::_NSGetEnviron();
-#    else
-    char ** const environment = ::environ;
-#    endif
     pid_t process{};
-    if (::posix_spawnp(&process, arguments.front(), nullptr, nullptr, arguments.data(), environment) != 0)
+    if (::posix_spawnp(&process, arguments.front(), nullptr, nullptr, arguments.data(), ::environ) != 0)
     {
         return false;
     }

@@ -2,7 +2,7 @@
 #
 # The build context is the unpacked archive of tools/package.sh (directory gfc/), not the repository:
 # the binary is built and tested once in the dev container (.github/workflows/package.yml) and copied
-# in unchanged. Debian trixie matches the glibc of the dev container (gcc image, Debian trixie).
+# in unchanged. The image for each processor is built on a computer with that processor, from its archive. Debian trixie matches the glibc of the dev container (gcc image, Debian trixie).
 #
 #   docker run --rm -v "$PWD:/data" ghcr.io/manu-kreutz/gfc validate .
 FROM debian:trixie-slim

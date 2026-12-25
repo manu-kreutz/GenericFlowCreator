@@ -23,7 +23,11 @@ What a user can do today:
 - place nodes from the Library panel (click or drag onto the canvas) or the canvas context menu;
 - connect pins by dragging from a pin; a refused link is drawn red and its reason is shown at the
   pointer (GUI-004);
-- remove links and nodes, edit parameters in the Inspector, undo and redo every change;
+- remove links and nodes, edit parameters in the Inspector, undo and redo every change; Enter or leaving a
+  field applies the value to the node or link it was typed for, also when another one is clicked meanwhile;
+- rename the selected node in the Inspector's Name field, which Rename (F2, menu Edit, context menu) enters:
+  Enter or leaving the field applies the name, Esc keeps the old one, and without a name the id is shown.
+  The id, to which the links refer, never changes;
 - click a link or its label to select it (a double click brings the Inspector to the front): the
   Inspector chooses its type among the link types that fit its pins (e.g. a cable size) and edits its
   parameters; a typed link shows its label and caption on the wire and takes the colour of a failed

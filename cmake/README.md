@@ -10,7 +10,7 @@ warnings, dependencies and the tool targets `docs`, `tidy` and `coverage`. The t
 | [Dependencies.cmake](Dependencies.cmake) | Fetches spdlog, nlohmann/json, mp-units, GoogleTest at fixed versions | PLT-007, §11 |
 | [Licenses.cmake](Licenses.cmake) | Installs the licence texts of the libraries a program contains | DEP-014 |
 | [Contracts.cmake](Contracts.cmake) | Enables C++26 contracts and selects the evaluation semantic | LNG-003, LNG-004 |
-| [Hardening.cmake](Hardening.cmake) | Standard library assertions, stack protection, CET, full RELRO | LNG-010 |
+| [Hardening.cmake](Hardening.cmake) | Standard library assertions, stack protection, CET (x86_64), PAC and BTI (ARM64), full RELRO | LNG-010 |
 | [Sanitizers.cmake](Sanitizers.cmake) | AddressSanitizer, UndefinedBehaviorSanitizer, ThreadSanitizer | LNG-009 |
 | [Coverage.cmake](Coverage.cmake) | gcov instrumentation and the `coverage` report target (goal 95 %, gate 94 %) | TST-002 |
 | [ResetCoverage.cmake](ResetCoverage.cmake) | Script: deletes old coverage counters before a test run | TST-002 |

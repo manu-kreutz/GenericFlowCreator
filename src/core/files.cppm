@@ -27,7 +27,7 @@ inline constexpr int MAX_TEMPORARY_NAMES = 100;
 void openNewFile(const std::filesystem::path & path, std::ofstream & stream)
 {
 #ifdef _WIN32
-    // libstdc++ refuses `noreplace` for the wide file names of Windows, so the file is created before it is opened.
+    // libstdc++ cannot open the wide file names of Windows with `noreplace`, so the file is created first.
     int descriptor = -1;
     if (::_wsopen_s(&descriptor, path.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY, _SH_DENYNO, _S_IREAD | _S_IWRITE) != 0)
     {

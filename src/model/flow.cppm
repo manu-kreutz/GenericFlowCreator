@@ -35,6 +35,14 @@ struct Node
     [[nodiscard]] bool operator==(const Node &) const = default;
 };
 
+/// @brief The name under which a node is shown to users: its label, or its id if it has none.
+/// @param[in] node  the node.
+/// @return the name.
+[[nodiscard]] std::string displayName(const Node & node)
+{
+    return node.label.empty() ? node.id : node.label;
+}
+
 /// Refers to one pin of a node: "node.pin" or "node.pin[index]" for pin groups.
 struct PinRef
 {

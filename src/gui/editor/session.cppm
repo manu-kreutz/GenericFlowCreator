@@ -429,6 +429,21 @@ public:
         return true;
     }
 
+    /// @brief Gives a node the name the user typed, without the blanks around it, as one undo step. The name it
+    /// has already changes nothing.
+    /// @param[in] typed  the node and the typed name; an empty or blank name shows the id instead.
+    /// @return true if the node has the name; otherwise the notice tells why it is refused.
+    /// @pre a flow is active.
+    bool renameNode(const SetNodeLabel & typed) GFC_PRE(document().hasFlow())
+    {
+        const SetNodeLabel edit{ .node = typed.node, .label = std::string{ trimmed(typed.label) } };
+        if (const auto node = _document.flow().findNode(edit.node); node.has_value() && node->label == edit.label)
+        {
+            return true;
+        }
+        return apply(edit);
+    }
+
     /// @brief Removes the link into an input pin, as one undo step.
     /// @param[in] to  the input pin.
     /// @return true if it was removed.
