@@ -21,24 +21,21 @@ namespace gfc::core::detail {
 /// Most names tried for a temporary file; more than one is only needed if earlier ones were left behind.
 inline constexpr int MAX_TEMPORARY_NAMES = 100;
 
-/// @brief Creates a new, empty file and opens it. An existing file is not opened.
-/// @param[in] path     the file to create.
-/// @param[out] stream  writes to the new file; not open if the file exists or cannot be created.
-void openNewFile(const std::filesystem::path & path, std::ofstream & stream)
-{
 #ifdef _WIN32
-    // libstdc++ cannot open the wide file names of Windows with `noreplace`, so the file is created first.
+/// @brief Creates a new, empty file. libstdc++ cannot do that with the wide file names of Windows (`noreplace`).
+/// @param[in] path  the file to create.
+/// @return true if the file was created, false if it exists or cannot be created.
+[[nodiscard]] bool createNewFile(const std::filesystem::path & path)
+{
     int descriptor = -1;
     if (::_wsopen_s(&descriptor, path.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY, _SH_DENYNO, _S_IREAD | _S_IWRITE) != 0)
     {
-        return;
+        return false;
     }
     ::_close(descriptor);
-    stream.open(path, std::ios::binary);
-#else
-    stream.open(path, std::ios::binary | std::ios::noreplace);
-#endif
+    return true;
 }
+#endif
 
 /// @brief Creates a new, empty file in a folder and opens it. Existing files are never opened or changed.
 /// @param[in] folder   the folder; empty for the working directory.
@@ -49,7 +46,14 @@ void openNewFile(const std::filesystem::path & path, std::ofstream & stream)
     for (const int number : std::views::iota(1, MAX_TEMPORARY_NAMES + 1))
     {
         std::filesystem::path path = folder / std::format(".gfc-save-{}.tmp", number);
-        openNewFile(path, stream);
+#ifdef _WIN32
+        if (createNewFile(path))
+        {
+            stream.open(path, std::ios::binary);
+        }
+#else
+        stream.open(path, std::ios::binary | std::ios::noreplace);
+#endif
         if (stream.is_open())
         {
             return path;
