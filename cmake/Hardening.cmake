@@ -40,6 +40,15 @@ if (CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     add_compile_options(-fcf-protection=full)
 endif ()
 
+# --- Compile options: ARM64 Linux only ------------------------------------------------------------
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
+    # The counterpart on ARM64: return addresses are signed and checked before the return (PAC), and
+    # functions are marked as targets of indirect jumps and calls (BTI). The system enforces BTI only
+    # for a program in which every object file has the marks, including those of the C++ runtime. A
+    # no-op on older CPUs.
+    add_compile_options(-mbranch-protection=standard)
+endif ()
+
 # --- Link options: Linux (ELF) only ---------------------------------------------------------------
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # -z,relro      : the relocation tables (e.g. the GOT) become read-only after start-up.

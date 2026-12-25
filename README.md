@@ -104,7 +104,7 @@ Everything runs inside the **dev container**. The host only needs Docker and VS 
 
 **No build needed?** Every release has archives for Linux on x86_64 and ARM64 (Ubuntu 24.04, Debian 13 or newer): `gfc-gui-…` with the
 node editor and `gfc-…` with the command line. Unpack and start; the editor needs a graphics driver with Vulkan 1.3
-([details](docs/getting_started.md#install-a-release)). `gfc-cli` is also published as a container image for x86_64:
+([details](docs/getting_started.md#install-a-release)). `gfc-cli` is also published as a container image, for the same processors:
 
 ```bash
 docker run --rm -v "$PWD:/data" ghcr.io/manu-kreutz/gfc validate .   # checks the libraries and flows in the current folder
