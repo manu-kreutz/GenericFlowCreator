@@ -1,6 +1,7 @@
 module;
 
 #include "gfc/contracts.hpp"
+#include "gfc/windows.hpp" // before spdlog, which includes windows.h
 
 #include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/sinks/stdout_sinks.h>
@@ -245,10 +246,10 @@ private:
     {
         std::error_code ignored; // the sink reports the error when it cannot open the file
         std::filesystem::create_directories(path.parent_path(), ignored);
-        constexpr bool TRUNCATE_EXISTING = true; // every run starts a fresh file (the name carries the start time)
+        constexpr bool START_EMPTY = true; // every run starts a fresh file (the name carries the start time)
         try
         {
-            return std::make_shared<spdlog::sinks::basic_file_sink_mt>(path.string(), TRUNCATE_EXISTING);
+            return std::make_shared<spdlog::sinks::basic_file_sink_mt>(path.string(), START_EMPTY);
         }
         catch (const spdlog::spdlog_ex &)
         {

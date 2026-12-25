@@ -37,8 +37,14 @@ target_sources(
            text.cppm
            timestamp.cppm
            "${CMAKE_CURRENT_BINARY_DIR}/build_info.cppm"
-    # The contract macros (GFC_PRE, GFC_POST, GFC_ASSERT) are the only header.
-    PUBLIC FILE_SET HEADERS BASE_DIRS include FILES include/gfc/contracts.hpp
+    # The contract macros (GFC_PRE, GFC_POST, GFC_ASSERT) and windows.h are the only headers.
+    PUBLIC FILE_SET
+           HEADERS
+           BASE_DIRS
+           include
+           FILES
+           include/gfc/contracts.hpp
+           include/gfc/windows.hpp
 )
 
 # --- Dependencies ---------------------------------------------------------------------------------

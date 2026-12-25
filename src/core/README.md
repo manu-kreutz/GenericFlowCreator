@@ -17,6 +17,7 @@ information.
 | `:files` | `replaceFile`: writes a file completely or not at all; `FileLock`: tells running programs apart, released even after a crash |
 | `:timestamp`, `:build_info` | time stamps, project name and version |
 | `include/gfc/contracts.hpp` | `GFC_PRE`, `GFC_POST`, `GFC_ASSERT` (C++26 contracts) |
+| `include/gfc/windows.hpp` | `windows.h` without the macros and declarations that clash with GFC's code; empty on other systems |
 
 ## Where the log is written
 
