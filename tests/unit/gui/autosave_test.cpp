@@ -278,6 +278,9 @@ TEST_F(AutosaveTest, WorksWithoutARecoveryFile)
 
 TEST_F(AutosaveTest, SurvivesAFolderThatDisappears)
 {
+#ifdef _WIN32
+    GTEST_SKIP() << "Windows does not remove a folder with an open file, and the lock file is open";
+#else
     Autosave autosave{ claim() };
     edit();
     std::ignore = autosave.update(session, now);
@@ -285,6 +288,7 @@ TEST_F(AutosaveTest, SurvivesAFolderThatDisappears)
 
     EXPECT_EQ(autosave.update(session, now + Autosave::DELAY), std::nullopt); // logged, the editor goes on
     EXPECT_TRUE(session.document().dirty());
+#endif
 }
 
 TEST_F(AutosaveTest, FindsTheChangesOfAKilledInstance)
