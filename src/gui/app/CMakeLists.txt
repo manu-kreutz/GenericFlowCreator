@@ -56,27 +56,30 @@ add_executable(gfc_gui main.cpp)
 target_sources(gfc_gui PRIVATE FILE_SET CXX_MODULES FILES desktop.cppm)
 set_target_properties(gfc_gui PROPERTIES OUTPUT_NAME GenericFlowCreator)
 target_link_libraries(gfc_gui PRIVATE gfc::gui_app gfc::io_json gfc::core gfc::project_warnings)
-if (GFC_STATIC_RUNTIME)
-    # As for gfc-cli. Graphics drivers may load a shared libstdc++ into the same process; the two do not
-    # meet, because Vulkan is a C interface and the program exports no C++ symbols (D-25).
-    target_link_options(gfc_gui PRIVATE -static-libstdc++ -static-libgcc)
-endif ()
+gfc_use_utf8(gfc_gui)
+# Graphics drivers may load a shared libstdc++ into the same process; the two do not meet, because Vulkan is
+# a C interface and the program exports no C++ symbols (D-25).
+gfc_make_self_contained(gfc_gui)
+# On Windows a program of the desktop: started with a double click, it opens no terminal beside its window.
+set_target_properties(gfc_gui PROPERTIES WIN32_EXECUTABLE ON)
 
 # --- Install --------------------------------------------------------------------------------------
 # Component gui: tools/package.sh makes an archive of its own from it. The menu entry and the icon are
-# found when the archive is copied into a prefix such as ~/.local or /usr/local.
+# for Linux desktops, which find them when the archive is copied into a prefix such as ~/.local or /usr/local.
 install(TARGETS gfc_gui RUNTIME DESTINATION bin COMPONENT gui)
-install(
-    FILES GenericFlowCreator.desktop
-    DESTINATION share/applications
-    COMPONENT gui
-)
-install(
-    FILES "${PROJECT_SOURCE_DIR}/docs/media/logo.svg"
-    DESTINATION share/icons/hicolor/scalable/apps
-    RENAME GenericFlowCreator.svg
-    COMPONENT gui
-)
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    install(
+        FILES GenericFlowCreator.desktop
+        DESTINATION share/applications
+        COMPONENT gui
+    )
+    install(
+        FILES "${PROJECT_SOURCE_DIR}/docs/media/logo.svg"
+        DESTINATION share/icons/hicolor/scalable/apps
+        RENAME GenericFlowCreator.svg
+        COMPONENT gui
+    )
+endif ()
 gfc_install_licenses(
     gui
     spdlog
