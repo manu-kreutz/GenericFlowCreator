@@ -630,7 +630,12 @@ TEST(FileBrowser, LeavesOutSupportedNamesThatAreNoFiles)
 {
     const TemporaryFolder folder;
     touch(folder.path() / "flow.json");
-    std::filesystem::create_symlink(folder.path() / "missing.json", folder.path() / "dangling.json");
+    std::error_code error;
+    std::filesystem::create_symlink(folder.path() / "missing.json", folder.path() / "dangling.json", error);
+    if (error)
+    {
+        GTEST_SKIP() << "cannot create links here: " << error.message(); // e.g. GCC's standard library on Windows
+    }
     gfc::gui::FileBrowser browser{ { ".json" } };
 
     ASSERT_TRUE(browser.go(folder.path()));
@@ -704,7 +709,7 @@ protected:
     [[nodiscard]] std::string in(const std::filesystem::path & name) const
     {
         const std::filesystem::path root = std::filesystem::weakly_canonical(folder.path());
-        return (name.empty() ? root : root / name).string();
+        return name.empty() ? root.string() : (root / name).make_preferred().string();
     }
 };
 
@@ -733,9 +738,10 @@ TEST_F(Chooser, OpensAClickedFileOrFolder)
     EXPECT_EQ(chooser.address(), in({}));
     EXPECT_CONTRACT_VIOLATION(static_cast<void>(chooser.click(2, false)));
 
-    chooser.start(ChooserMode::OPEN, "/", {});
+    const std::filesystem::path root = std::filesystem::weakly_canonical(folder.path()).root_path(); // "/", on Windows a drive
+    chooser.start(ChooserMode::OPEN, root, {});
     chooser.up(); // the root has no parent
-    EXPECT_EQ(chooser.address(), "/");
+    EXPECT_EQ(chooser.address(), root.string());
 }
 
 TEST_F(Chooser, KeepsTheFileNameWhenSavingInAnotherFolder)

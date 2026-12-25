@@ -54,7 +54,9 @@ jobs:
       - run: tools/platform_trial/step.sh "Build" cmake --build --preset ${{ matrix.preset }} -- -k 0
       - run: tools/platform_trial/step.sh "Tests" ctest --preset ${{ matrix.preset }} -j4
         if: ${{ !cancelled() }}
-      - run: tools/platform_trial/step.sh "Skipped tests" bash -c 'grep -A6 -h "GTEST_SKIP\|Skipped$" build/${{ matrix.preset }}/Testing/Temporary/LastTest.log | grep -v "^--" | head -60'
+      - run: tools/platform_trial/step.sh "Failed assertions" bash -c 'grep -A8 -h ": Failure$" build/${{ matrix.preset }}/Testing/Temporary/LastTest.log | tail -80 || true'
+        if: ${{ failure() }}
+      - run: tools/platform_trial/step.sh "Skipped tests" bash -c 'grep -A1 -h ": Skipped$" build/${{ matrix.preset }}/Testing/Temporary/LastTest.log | grep -v "^--" | head -60'
         if: ${{ !cancelled() }}
       - if: ${{ !cancelled() && matrix.preset == 'gcc-release' }}
         run: |

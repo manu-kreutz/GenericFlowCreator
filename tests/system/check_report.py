@@ -131,7 +131,8 @@ def main():
     validator = jsonschema.Draft202012Validator(closed(schema))
     reports, problems = [], []
     with tempfile.TemporaryDirectory() as folder:
-        broken = pathlib.Path(folder) / 'broken "ü".json'
+        # A quotation mark has to be escaped in JSON. Windows does not allow it in a file name.
+        broken = pathlib.Path(folder) / ('broken ü.json' if os.name == 'nt' else 'broken "ü".json')
         broken.write_text('{ "format": ', encoding='utf-8')
         cases = [[examples], [examples, f'{data}/overloaded.json', f'{data}/undersized_cable.json'], [f'{data}/invalid'], [f'{data}/schema'],
                  [f'{data}/report'], [broken, f'{folder}/missing.json', examples]]
