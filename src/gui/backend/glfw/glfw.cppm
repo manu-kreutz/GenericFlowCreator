@@ -25,6 +25,10 @@ inline constexpr Extent MIN_WINDOW_SIZE{ .width = 800, .height = 500 };
 #ifdef _WIN32
 inline constexpr const char * NO_VULKAN_LOADER =
     "Vulkan is not installed: the Vulkan loader was not found; it comes with a current driver of the graphics card";
+#elifdef __APPLE__
+inline constexpr const char * NO_VULKAN_LOADER =
+    "Vulkan was not found: the library lib/libvulkan.1.dylib of GenericFlowCreator is missing or macOS blocks it; unpack the "
+    "whole archive again and allow it as its instructions say";
 #else
 inline constexpr const char * NO_VULKAN_LOADER =
     "Vulkan is not installed: the Vulkan loader was not found (on Debian and Ubuntu the package libvulkan1)";
@@ -33,6 +37,8 @@ inline constexpr const char * NO_VULKAN_LOADER =
 /// What to do if no graphics driver offers Vulkan.
 #ifdef _WIN32
 inline constexpr const char * NO_VULKAN_DRIVER = "no Vulkan driver found: install a current driver of the graphics card";
+#elifdef __APPLE__
+inline constexpr const char * NO_VULKAN_DRIVER = "no graphics device with Metal found, which the editor needs on macOS";
 #else
 inline constexpr const char * NO_VULKAN_DRIVER =
     "no Vulkan driver found: install the driver of the graphics card (on Debian and Ubuntu the package "
