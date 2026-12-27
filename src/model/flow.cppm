@@ -131,6 +131,19 @@ struct Link
     [[nodiscard]] bool operator==(const Link &) const = default;
 };
 
+/// A rule for the whole flow, e.g. "the plan needs at most 40 kW". It is kept as written, because whether its
+/// formulas fit depends on the nodes: `compileCheck` finds that out for the flow as it is now.
+struct FlowCheck
+{
+    std::string condition;                             ///< The condition, e.g. "sum(main.P) <= 40 kW".
+    core::Severity severity{ DEFAULT_CHECK_SEVERITY }; ///< Severity reported when the condition is false.
+    std::string message;                               ///< Message for that case, with formulas in braces.
+
+    /// @brief Compares all members.
+    /// @return true if both objects are equal member by member.
+    [[nodiscard]] bool operator==(const FlowCheck &) const = default;
+};
+
 /// The document a user edits and saves. A regular value type: every edit produces a new flow, so
 /// undo and redo can store what changed between two flows.
 struct Flow
@@ -139,6 +152,7 @@ struct Flow
     std::vector<std::string> libraries; ///< Ids of the libraries the flow needs.
     std::vector<Node> nodes;            ///< Nodes.
     std::vector<Link> links;            ///< Links.
+    std::vector<FlowCheck> checks;      ///< Rules for the whole flow.
     data::Value layout;                 ///< Front-end data (positions, …), stored but never interpreted by the model.
 
     /// @brief Looks up a node.
@@ -185,12 +199,27 @@ public:
     /// @return the node with id @p id, or std::nullopt.
     [[nodiscard]] core::OptionalRef<Node> findNode(std::string_view id) const
     {
-        const auto position = _positions.find(id);
+        const auto position = findPosition(id);
         if (!position.has_value())
         {
             return std::nullopt;
         }
         return _nodes.at(*position);
+    }
+
+    /// @brief Looks up the position of a node, e.g. to find what belongs to it in a list of the same order.
+    /// @param[in] id  the node id.
+    /// @return the index into `Flow::nodes`, or std::nullopt.
+    [[nodiscard]] std::optional<std::size_t> findPosition(std::string_view id) const
+    {
+        return _positions.find(id);
+    }
+
+    /// @brief All nodes.
+    /// @return the nodes in flow order.
+    [[nodiscard]] std::span<const Node> all() const noexcept
+    {
+        return _nodes;
     }
 
 private:

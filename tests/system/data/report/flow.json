@@ -8,5 +8,9 @@
   ],
   "links": [
     { "from": "a.out", "to": "b.in[1]", "type": "cable", "label": "Long cable" }
+  ],
+  "checks": [
+    { "condition": "sum(a.out.P) <= 50 W", "message": "{sum(a.out.P)} is more than 50 W" },
+    { "condition": "sum(b.broken) <= 1", "message": "b cannot be evaluated" }
   ]
 }

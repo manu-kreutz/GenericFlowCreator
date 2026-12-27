@@ -41,6 +41,13 @@
         "$ref": "#/$defs/link"
       }
     },
+    "checks": {
+      "type": "array",
+      "description": "Rules for the whole flow, e.g. what the grid connection allows.",
+      "items": {
+        "$ref": "#/$defs/check"
+      }
+    },
     "layout": {
       "description": "Positions of the nodes, written by the node editor."
     }
@@ -112,6 +119,34 @@
             "type": "string",
             "description": "Quantity: a number and a unit, or a number alone if it has no dimension."
           }
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "description": "A rule for the whole flow. If the condition is false, the message is shown.",
+      "required": [
+        "condition",
+        "message"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "condition": {
+          "type": "string",
+          "description": "Formula that is true if the rule is met, e.g. sum(main.P) <= 40 kW. It names a node by its id, then a parameter, a value or an output field: main.I_rated, main.P, sound.supply.P."
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "default": "error",
+          "description": "How serious a violation is."
+        },
+        "message": {
+          "type": "string",
+          "description": "Message for a violation; formulas in braces, e.g. {sum(main.P)}."
         }
       }
     }

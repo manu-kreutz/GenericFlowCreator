@@ -113,6 +113,7 @@ flowchart LR
 | JSN-054 | In `outputs` the key is the target field as `<pin>.<field>`: `"supply.P"`. | enforced |
 | JSN-055 | A link MAY name a link type by its full id: `"type": "cable.h07rn_f.5g4"`. The type SHALL carry the pin type of the linked pins. Only a typed link MAY have `parameters`, and only those its type declares. | enforced |
 | JSN-056 | A variant of a link type SHALL have an `id`; it inherits the base type and MAY override `title`, `description`, `connectors` and the `defaults` of declared parameters. | enforced |
+| JSN-057 | A check of a flow names what it reads as `<instance id>.<name>`, where the name is a parameter, a value or an output field `<pin>.<field>` of the node: `main.P`, `sound.supply.P`. The instance id SHALL be an identifier (JSN-041) to be named there. | enforced (reported; the flow still opens) |
 
 ## 6. Values
 
@@ -130,7 +131,7 @@ flowchart LR
 
 | ID | Rule | Status |
 |----|------|--------|
-| JSN-070 | Formulas are JSON strings in the formula language (architecture §8.3). They SHALL only read bindings, pin fields and element labels visible to the node type. | enforced |
+| JSN-070 | Formulas are JSON strings in the formula language (architecture §8.3). They SHALL only read bindings, pin fields and element labels visible to the node type; in the checks of a flow, those of its nodes (JSN-057). | enforced |
 | JSN-071 | Logical operators SHOULD be written as words (`and`, `or`, `not`), not as `&&`, `\|\|`, `!`. | style |
 | JSN-072 | A space SHOULD surround binary operators and follow commas: `P_phase / cos_phi`, `if(a, b, c)`. | style |
 | JSN-073 | A literal in a formula SHALL carry its unit unless it is dimensionless: `0 W`, not `0` where a power is expected. | enforced (dimension check) |

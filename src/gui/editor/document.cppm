@@ -30,7 +30,7 @@ export namespace gfc::editor {
 struct Problem
 {
     core::Severity severity{};         ///< Severity.
-    std::string source;                ///< File, node name or link name (e.g. "a.out -> b.in") for evaluation results.
+    std::string source;                ///< File, or node name or link name (e.g. "a.out -> b.in") for their results.
     std::string message;               ///< The message.
     std::optional<std::string> node;   ///< The node the problem belongs to, if any.
     std::optional<model::PinRef> link; ///< The input pin of the link the problem belongs to, if any.
@@ -548,8 +548,8 @@ private:
     }
 
     /// @brief The problems of the active flow's evaluation: why it failed, or the failed checks and errors of
-    /// its nodes and typed links.
-    /// @return the problems, nodes first, in flow order.
+    /// its nodes, its typed links and the flow itself.
+    /// @return the problems in this order.
     [[nodiscard]] std::vector<Problem> evaluationProblems() const
     {
         if (!hasFlow())
@@ -583,10 +583,13 @@ private:
             owner.link = result.to;
             addResultProblems(owner, result.checks, result.diagnostics, problems);
         }
+        Problem whole_flow;
+        whole_flow.source = displayName(path());
+        addResultProblems(whole_flow, _evaluation->flow.checks, _evaluation->flow.diagnostics, problems);
         return problems;
     }
 
-    /// @brief Adds the failed checks and the errors of one node or link result as problems.
+    /// @brief Adds the failed checks and the errors of a node, a link or the flow as problems.
     /// @param[in]     owner        source, node and link of the problems (severity and message are replaced).
     /// @param[in]     checks       the check outcomes of the result.
     /// @param[in]     diagnostics  the errors of the result.

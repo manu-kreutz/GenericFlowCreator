@@ -196,9 +196,9 @@ def print_values(definition):
 
 
 def print_checks(definition):
-    """Prints the checks of a node type or link type.
+    """Prints the checks of a node type, a link type or a flow.
 
-    :param definition: the node type or link type object.
+    :param definition: the node type, link type or flow object.
     """
     for check in definition.get('checks', []):
         print(f'- check [{check.get("severity", "error")}] `{check.get("condition")}`')
@@ -310,6 +310,7 @@ def print_flows(paths):
         for link in document.get('links', []):
             link_type = f': `{link["type"]}`' if 'type' in link else ''
             print(f'- link {link.get("from")} -> {link.get("to")}{link_type}{parameters_text(link)}')
+        print_checks(document)
         print()
 
 

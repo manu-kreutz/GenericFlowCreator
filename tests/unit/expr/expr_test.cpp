@@ -130,6 +130,8 @@ TEST_F(ExprTest, ReportsSyntaxErrorsWithColumn)
     EXPECT_EQ(error("outlets[*]"), "'.field' expected after pin selector");
     EXPECT_EQ(error("outlets[1.5].P"), "pin index expected");
     EXPECT_EQ(error("feed."), "field name expected");
+    EXPECT_EQ(error("feed.P."), "field name expected");
+    EXPECT_EQ(error("outlets[0].P.x"), "unexpected '.'");
     EXPECT_EQ(error("sum(1,"), "unexpected end of formula");
     EXPECT_EQ(error("sum(1"), "unexpected end of formula");
     EXPECT_EQ(error("1..2"), "invalid number '1..2'");
@@ -332,6 +334,31 @@ TEST_F(ExprTest, AssignabilityFollowsKinds)
     EXPECT_FALSE(isAssignable(power, apparent));
     EXPECT_FALSE(isAssignable(booleanType(), power));
     EXPECT_EQ(keyOf(Reference{ .name = "a", .pin = PinSelector{ 2 }, .field = "b" }), "a[*].b");
+}
+
+TEST_F(ExprTest, ReadsNamesOfThreeParts)
+{
+    // The checks of a flow name an output field of a node: "node.pin.field".
+    const auto syntax = parse("sound.supply.P", registry);
+
+    ASSERT_TRUE(syntax.has_value());
+    const Reference reference = std::get<Reference>(syntax->nodes.at(syntax->root).content);
+    EXPECT_EQ(reference, (Reference{ .name = "sound", .pin = std::nullopt, .field = "supply.P" }));
+    EXPECT_EQ(keyOf(reference), "sound.supply.P");
+    EXPECT_EQ(error("sound.supply.P"), "unknown name 'sound.supply.P'");
+}
+
+TEST_F(ExprTest, TellsWhatCanBeAName)
+{
+    EXPECT_TRUE(isName("stand_a"));
+    EXPECT_TRUE(isName("_1"));
+    EXPECT_TRUE(isName("bühne"));
+    EXPECT_FALSE(isName(""));
+    EXPECT_FALSE(isName("1st"));
+    EXPECT_FALSE(isName("food court"));
+    EXPECT_FALSE(isName("three-phase"));
+    EXPECT_FALSE(isName("50%"));
+    EXPECT_FALSE(isName("not"));
 }
 
 TEST_F(ExprTest, CoversLexerCorners)

@@ -3,7 +3,8 @@
 The formula language of node types: `sum(outlets[*].P)`, `max(I) <= I_rated`,
 `if(positions(phases) == phase, P, 0 W)`. Formulas are parsed into a flat syntax tree (children
 before parents), checked once when a library is loaded (dimension, kind and shape of every
-sub-expression) and evaluated many times. Neither checking nor evaluation recurses, so deeply nested
+sub-expression) and evaluated many times. Only the checks of a flow are checked at every evaluation, because its nodes
+may have changed. Neither checking nor evaluation recurses, so deeply nested
 or very long formulas are safe.
 
 Comparisons treat numbers that differ by at most 1e-9 of the larger one as equal

@@ -170,6 +170,81 @@ TEST(Engine, ReportsInputsOfNodesThatFailed)
     EXPECT_TRUE(evaluation->find("light").value().complete());
 }
 
+/// @brief Evaluates the checks of the festival after changing it.
+/// @param[in] checks     the checks, instead of those of the example.
+/// @param[in] parameter  a parameter of the sound system.
+/// @return the results of the checks.
+[[nodiscard]] gfc::engine::FlowResult festivalChecks(std::vector<gfc::model::FlowCheck> checks,
+                                                     const gfc::model::ParameterInput & parameter)
+{
+    const auto workspace = festival();
+    gfc::model::Flow flow = gfc::model::setParameter(workspace.catalog, workspace.flows.front().second, "sound", parameter).value();
+    flow.checks = std::move(checks);
+    return gfc::engine::evaluate(workspace.catalog, flow).value().flow;
+}
+
+/// @brief A parameter of the sound system with its value in the example.
+/// @return the parameter.
+[[nodiscard]] gfc::model::ParameterInput unchanged()
+{
+    return { .name = "cos_phi", .text = "0.9" };
+}
+
+TEST(FlowChecks, PassInTheExample)
+{
+    const auto workspace = festival();
+    const auto evaluation = gfc::engine::evaluate(workspace.catalog, workspace.flows.front().second);
+    ASSERT_TRUE(evaluation.has_value());
+    ASSERT_EQ(evaluation->flow.checks.size(), 2U);
+    EXPECT_TRUE(std::ranges::all_of(evaluation->flow.checks, &gfc::engine::CheckOutcome::passed));
+    EXPECT_TRUE(evaluation->flow.diagnostics.empty());
+}
+
+TEST(FlowChecks, SeeParametersValuesAndOutputFieldsOfAllNodes)
+{
+    const std::string message = "{sum(food.P) + sum(stage.P)}, {main.I_rated}, {sound.supply.P[L2]}, {sound.cos_phi}";
+    const auto result = festivalChecks(
+        {
+            { .condition = "sum(main.P) != sum(food.P) + sum(stage.P)", .message = message },
+            { .condition = "food.supply.P[L2] == 5 kW and sum(positions(phases)) == 6", .message = "x" },
+        },
+        unchanged());
+    EXPECT_TRUE(result.diagnostics.empty());
+    ASSERT_EQ(result.checks.size(), 2U);
+    EXPECT_FALSE(result.checks.front().passed);
+    EXPECT_EQ(result.checks.front().message, "28 kW, 125 A, 3 kW, 0.9");
+    EXPECT_TRUE(result.checks.back().passed);
+}
+
+TEST(FlowChecks, ReportNodesThatCouldNotBeEvaluated)
+{
+    const auto result = festivalChecks(
+        {
+            { .condition = "sum(main.P) <= 40 kW", .message = "x" },
+            { .condition = "sound.cos_phi > 0", .message = "{sum(main.P)} is not known, {sum(food.P)} is" },
+        },
+        { .name = "cos_phi", .text = "0" });
+    ASSERT_EQ(result.diagnostics.size(), 1U);
+    EXPECT_EQ(gfc::core::format(result.diagnostics.front()),
+              "/checks/0/condition:5: error: check 'sum(main.P) <= 40 kW': node 'main' could not be evaluated");
+    ASSERT_EQ(result.checks.size(), 1U); // a parameter has a value also if the node could not be evaluated
+    EXPECT_EQ(result.checks.front().message, "? is not known, 13 kW is");
+}
+
+TEST(FlowChecks, ReportFormulasThatDoNotFitAndFailedArithmetic)
+{
+    const auto result = festivalChecks(
+        {
+            { .condition = "sum(bar.P) <= 1 kW", .message = "x" },
+            { .condition = "1 / (main.I_rated / 1 A - 125) > 0", .message = "x" },
+        },
+        unchanged());
+    EXPECT_TRUE(result.checks.empty());
+    ASSERT_EQ(result.diagnostics.size(), 2U);
+    EXPECT_EQ(result.diagnostics.front().message, "check 'sum(bar.P) <= 1 kW': node 'bar' does not exist");
+    EXPECT_EQ(result.diagnostics.back().message, "check '1 / (main.I_rated / 1 A - 125) > 0': division by zero");
+}
+
 constexpr std::string_view LIBRARY = R"({
   "format": "gfc.library/1",
   "library": { "id": "t", "version": "1" },

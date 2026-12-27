@@ -346,6 +346,8 @@ TEST(FlowChange, LeadsFromEveryVersionOfAFlowToTheNextAndBack)
     versions.push_back(flow);
     flow.schema = "flow.schema.json";
     versions.push_back(flow);
+    flow.checks.push_back({ .condition = "a.P > 0 W", .message = "no power" });
+    versions.push_back(flow);
     versions.emplace_back();
 
     for (const auto & [before, after] : versions | std::views::pairwise)
@@ -1514,6 +1516,49 @@ TEST(Document, ListsErrorsBeforeWarnings)
     ASSERT_FALSE(problems.empty());
     EXPECT_EQ(problems.front().severity, gfc::core::Severity::ERROR);
     EXPECT_TRUE(std::ranges::is_sorted(problems, std::ranges::greater{}, &gfc::editor::Problem::severity));
+}
+
+TEST(Document, ReportsAFlowCheckWhoseNodeWasDeletedUntilItIsBack)
+{
+    Document document = openWithViews({ example() });
+    const std::size_t before = document.problems().size();
+
+    ASSERT_TRUE(document.apply(gfc::editor::RemoveNodes{ .ids = { "gen" } }).has_value());
+
+    const gfc::editor::Problem problem = document.problems().front(); // errors come first
+    EXPECT_EQ(problem.severity, gfc::core::Severity::ERROR);
+    EXPECT_EQ(problem.source, "festival.json");
+    EXPECT_EQ(problem.message, "check 'gen.load <= 0.7': node 'gen' does not exist");
+    EXPECT_EQ(problem.node, std::nullopt);
+    EXPECT_EQ(problem.link, std::nullopt);
+    document.undo();
+    EXPECT_EQ(document.problems().size(), before);
+}
+
+TEST(Document, ListsAFailedCheckOfTheFlow)
+{
+    Document document = openWithViews({ example() });
+
+    ASSERT_TRUE(document.apply(gfc::editor::SetParameter{ .node = "light", .values = { .name = "P_phase", .text = "10 kW" } }).has_value());
+
+    const std::vector<gfc::editor::Problem> problems = document.problems();
+    EXPECT_TRUE(std::ranges::contains(problems,
+                                      std::string{ "the plan needs 52 kW, but the grid connection allows only 40 kW" },
+                                      &gfc::editor::Problem::message));
+}
+
+TEST(Document, SavesAndOpensAFlowWithACheckThatDoesNotFit)
+{
+    const ExampleCopy copy;
+    Document document = openWithViews({ copy.root() });
+    ASSERT_TRUE(document.apply(gfc::editor::RemoveNodes{ .ids = { "gen" } }).has_value());
+    ASSERT_TRUE(document.save(formats()).has_value());
+
+    const Document reopened = openWithViews({ copy.root() });
+
+    ASSERT_TRUE(reopened.hasFlow());
+    EXPECT_EQ(reopened.flow().checks.size(), 2U);
+    EXPECT_EQ(reopened.problems(), document.problems());
 }
 
 TEST(Document, UndoesAndRedoesMoves)

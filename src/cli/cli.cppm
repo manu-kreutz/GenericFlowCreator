@@ -290,6 +290,36 @@ constexpr std::size_t INDENTED_LEVELS = 32;
     return depth <= INDENTED_LEVELS ? label : std::format("[level {}] {}", depth, label);
 }
 
+/// @brief Prints failed checks and errors.
+/// @param[in,out] out      where to print.
+/// @param[in] indent       the indentation of the line of what they belong to.
+/// @param[in] checks       the outcomes of the checks.
+/// @param[in] diagnostics  the errors.
+/// @return the number of errors and warnings.
+EvaluationSummary printProblems(std::ostream & out,
+                                std::string_view indent,
+                                std::span<const engine::CheckOutcome> checks,
+                                std::span<const core::Diagnostic> diagnostics)
+{
+    EvaluationSummary summary;
+    const auto failed = [](const engine::CheckOutcome & outcome)
+    {
+        return !outcome.passed;
+    };
+    for (const engine::CheckOutcome & check : checks | std::views::filter(failed))
+    {
+        std::println(out, "{}  {}: {}", indent, core::toString(check.severity), check.message);
+        summary.errors += check.severity == core::Severity::ERROR ? 1 : 0;
+        summary.warnings += check.severity == core::Severity::WARNING ? 1 : 0;
+    }
+    for (const core::Diagnostic & diagnostic : diagnostics)
+    {
+        std::println(out, "{}  error: {}", indent, diagnostic.message);
+        ++summary.errors;
+    }
+    return summary;
+}
+
 /// @brief Prints the values, failed checks and errors of one node or link.
 /// @tparam Result  engine::NodeResult or engine::LinkResult.
 /// @param[in,out] out      where to print.
@@ -301,28 +331,29 @@ template<typename Result>
     requires std::same_as<Result, engine::NodeResult> || std::same_as<Result, engine::LinkResult>
 EvaluationSummary printResult(std::ostream & out, std::string_view indent, const model::Catalog & catalog, const Result & result)
 {
-    EvaluationSummary summary;
     for (const engine::NamedValue & value : result.values)
     {
         const std::string text = engine::formatValue(value.type, value.value, catalog);
         std::println(out, "{}  {} = {}", indent, value.name, text);
     }
-    const auto failed = [](const engine::CheckOutcome & outcome)
+    return printProblems(out, indent, result.checks, result.diagnostics);
+}
+
+/// @brief Prints how many checks of the flow itself passed, then the failed ones and the errors. A flow without
+/// checks prints nothing.
+/// @param[in,out] out  where to print.
+/// @param[in] flow     the flow.
+/// @param[in] result   the results of its checks.
+/// @return the number of errors and warnings.
+EvaluationSummary printFlowChecks(std::ostream & out, const model::Flow & flow, const engine::FlowResult & result)
+{
+    if (flow.checks.empty())
     {
-        return !outcome.passed;
-    };
-    for (const engine::CheckOutcome & check : result.checks | std::views::filter(failed))
-    {
-        std::println(out, "{}  {}: {}", indent, core::toString(check.severity), check.message);
-        summary.errors += check.severity == core::Severity::ERROR ? 1 : 0;
-        summary.warnings += check.severity == core::Severity::WARNING ? 1 : 0;
+        return {};
     }
-    for (const core::Diagnostic & diagnostic : result.diagnostics)
-    {
-        std::println(out, "{}  error: {}", indent, diagnostic.message);
-        ++summary.errors;
-    }
-    return summary;
+    const auto passed = std::ranges::count(result.checks, true, &engine::CheckOutcome::passed);
+    std::println(out, "Checks of the flow: {} of {} passed", passed, flow.checks.size());
+    return printProblems(out, {}, result.checks, result.diagnostics);
 }
 
 /// @brief Prints a link with a type above the node it feeds: its type and pins, then its values, failed
@@ -343,7 +374,8 @@ EvaluationSummary printLink(std::ostream & out, std::string_view indent, const m
 
 /// @brief Prints the result tree of a flow: every node with its values and failed checks, followed by the
 /// nodes that feed it (indented), each after the link with a type it feeds over. Nodes reachable on several
-/// paths are printed once; nodes deeper than INDENTED_LEVELS show their level as a number.
+/// paths are printed once; nodes deeper than INDENTED_LEVELS show their level as a number. The checks of the
+/// flow itself come last.
 /// @param[in,out] out         where to print.
 /// @param[in] catalog     the loaded libraries.
 /// @param[in] flow        the flow.
@@ -389,6 +421,7 @@ EvaluationSummary
         add(printResult(out, indent, catalog, evaluation.nodes.at(pending.node)));
         stack.append_range(tree.feedingNodes(pending) | std::views::reverse);
     }
+    add(printFlowChecks(out, flow, evaluation.flow));
     return summary;
 }
 
@@ -434,7 +467,7 @@ void printEvaluations(const Findings & findings, std::ostream & out)
 
 /// @brief Checks the results of a flow for errors.
 /// @param[in] evaluation  the results.
-/// @return true if a node or link could not be evaluated or fails a check of severity error.
+/// @return true if a node, a link or a check of the flow could not be evaluated or a check of severity error failed.
 [[nodiscard]] bool hasErrors(const engine::Evaluation & evaluation)
 {
     const auto is_error = [](const engine::CheckOutcome & check)
@@ -445,10 +478,33 @@ void printEvaluations(const Findings & findings, std::ostream & out)
     {
         return !result.diagnostics.empty() || std::ranges::any_of(result.checks, is_error);
     };
-    return std::ranges::any_of(evaluation.nodes, failed) || std::ranges::any_of(evaluation.links, failed);
+    return std::ranges::any_of(evaluation.nodes, failed) || std::ranges::any_of(evaluation.links, failed) || failed(evaluation.flow);
 }
 
-/// @brief Loads documents and, in evaluate mode, evaluates every flow.
+/// @brief Evaluates every loaded flow.
+/// @param[in,out] workspace  the loaded documents; receives an error for a flow that cannot be evaluated.
+/// @return the results.
+[[nodiscard]] std::vector<EvaluatedFlow> evaluateFlows(app::Workspace & workspace)
+{
+    std::vector<EvaluatedFlow> evaluated;
+    for (const auto & [index, entry] : core::indexed(workspace.flows))
+    {
+        const auto & [path, flow] = entry;
+        auto evaluation = engine::evaluate(workspace.catalog, flow);
+        if (!evaluation.has_value()) // GCOVR_EXCL_BR_LINE: decodeFlow rejects cycles and unknown nodes
+        {
+            core::Location location{ .source = path.string(), .pointer = {}, .column = std::nullopt };        // GCOVR_EXCL_LINE
+            workspace.diagnostics.push_back(core::error(std::move(location), std::move(evaluation.error()))); // GCOVR_EXCL_LINE
+            continue;                                                                                         // GCOVR_EXCL_LINE
+        }
+        evaluated.push_back({ .flow = index, .evaluation = std::move(*evaluation) });
+    }
+    return evaluated;
+}
+
+/// @brief Loads documents and, in evaluate mode, evaluates every flow. In validate mode, the checks of the flows are
+/// compiled, so that a formula that does not fit is reported with its place in the file; evaluating reports it
+/// with the results.
 /// @param[in] paths    files and directories.
 /// @param[in] mode     whether the flows are evaluated, too.
 /// @param[in] formats  the supported file formats.
@@ -460,17 +516,16 @@ void printEvaluations(const Findings & findings, std::ostream & out)
     findings.command = evaluates ? "evaluate" : "validate";
     findings.workspace = app::load(paths, formats);
     app::Workspace & workspace = findings.workspace;
-    for (std::size_t index = 0; evaluates && index < workspace.flows.size(); ++index)
+    if (evaluates)
     {
-        const auto & [path, flow] = workspace.flows.at(index);
-        auto evaluation = engine::evaluate(workspace.catalog, flow);
-        if (!evaluation.has_value()) // GCOVR_EXCL_BR_LINE: decodeFlow rejects cycles and unknown nodes
+        findings.evaluated = evaluateFlows(workspace);
+    }
+    else
+    {
+        for (const auto & [path, flow] : workspace.flows)
         {
-            core::Location location{ .source = path.string(), .pointer = {}, .column = std::nullopt };        // GCOVR_EXCL_LINE
-            workspace.diagnostics.push_back(core::error(std::move(location), std::move(evaluation.error()))); // GCOVR_EXCL_LINE
-            continue;                                                                                         // GCOVR_EXCL_LINE
+            workspace.diagnostics.append_range(model::checkErrors(workspace.catalog, flow, path.string()));
         }
-        findings.evaluated.push_back({ .flow = index, .evaluation = std::move(*evaluation) });
     }
     const auto failed = [](const EvaluatedFlow & evaluated)
     {

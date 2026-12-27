@@ -1,0 +1,1 @@
+sum(sound.supply.P) + main.P[L1] <= 40 kW
