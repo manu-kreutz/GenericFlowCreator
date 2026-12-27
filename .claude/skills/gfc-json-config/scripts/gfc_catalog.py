@@ -121,11 +121,12 @@ def print_limits(root):
     keywords = re.search(r'KEYWORDS\{([^}]*)\}', syntax)
     symbols = re.search(r'TWO_CHAR_SYMBOLS\{([^}]*)\}', syntax)
     check = read_source(root, 'src/expr/check.cppm')
-    functions = re.findall(r'\.name\s*=\s*"(\w+)",\s*\.function\s*=\s*Function::\w+,\s*\.arity\s*=\s*(\d+)', check)
+    functions = re.findall(r'\.name\s*=\s*"(\w+)",\s*\.function\s*=\s*Function::\w+,\s*\.arity\s*=\s*(\d+)(?:,\s*\.optional\s*=\s*(\d+))?', check)
     print('\n## Formula language\n')
     print(f'- keywords: {keywords[1].strip() if keywords else "?"}')
     print(f'- two-character operators: {symbols[1].strip() if symbols else "?"}')
-    print('- functions: ' + ', '.join(f'{name}/{arity}' for name, arity in functions))
+    print('- functions: ' + ', '.join(
+        f'{name}/{arity}' + (f'-{int(arity) + int(optional)}' if optional else '') for name, arity, optional in functions))
 
 
 def documents(paths, document_format):

@@ -1629,8 +1629,9 @@ TEST(Document, KeepsUnsavedChangesWhenSwitchingFlows)
     document.activate(first);
     document.refreshViews(fixedWidth, {});
 
-    EXPECT_EQ(document.state().positions.at("gen").x,
-              50.0F + openWithViews({ copy.root() / "festival.json", copy.root() / "power.events.json" }).state().positions.at("gen").x);
+    const Document unmoved = openWithViews({ copy.root() / "festival.json", copy.root() / "power.events.json" });
+    const float expected = std::round(unmoved.state().positions.at("gen").x + 50.0F); // a flow stores whole numbers
+    EXPECT_EQ(document.state().positions.at("gen").x, expected);
     EXPECT_TRUE(document.dirty()) << "the moved node is not in the file, so the flow must still count as unsaved";
 }
 

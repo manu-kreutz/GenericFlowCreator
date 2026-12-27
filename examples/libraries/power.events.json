@@ -3,7 +3,7 @@
   "format": "gfc.library/1",
   "library": {
     "id": "power.events",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Temporary three-phase power distribution (230/400 V) for events"
   },
   "index_sets": {
@@ -71,15 +71,17 @@
       "parameters": [
         { "name": "I_rated", "kind": "current", "default": "32 A", "description": "Rated current per phase" },
         { "name": "U_phase", "kind": "voltage", "default": "230 V", "description": "Phase voltage" },
-        { "name": "max_imbalance", "kind": "power", "default": "3 kW", "description": "Largest allowed difference between the phase loads" }
+        { "name": "max_imbalance", "kind": "power", "default": "3 kW", "description": "Largest allowed difference between the phase loads" },
+        { "name": "f_simultaneity", "kind": "dimensionless", "default": "1", "description": "Simultaneity factor: share of the connected load that runs at the same time (1 = everything at once). The demand is never below the largest load on one outlet" }
       ],
       "pins": [
         { "name": "supply", "direction": "output", "type": "ac3", "connector": "cee32" },
         { "name": "outlets", "direction": "input", "type": "ac3", "connector": "cee16", "count": 6 }
       ],
       "values": [
-        { "name": "P", "formula": "sum(outlets[*].P)" },
-        { "name": "S", "formula": "sum(outlets[*].S)" },
+        { "name": "P_connected", "formula": "sum(outlets[*].P)" },
+        { "name": "P", "formula": "max(outlets[*].P, f_simultaneity * P_connected)" },
+        { "name": "S", "formula": "max(outlets[*].S, f_simultaneity * sum(outlets[*].S))" },
         { "name": "I", "kind": "current", "formula": "S / U_phase" }
       ],
       "outputs": {
@@ -88,7 +90,8 @@
       },
       "checks": [
         { "condition": "max(I) <= I_rated", "message": "phase current {max(I)} exceeds the rating of {I_rated}" },
-        { "condition": "max(P) - min(P) <= max_imbalance", "severity": "warning", "message": "phase imbalance of {max(P) - min(P)} exceeds {max_imbalance}" }
+        { "condition": "max(P_connected) - min(P_connected) <= max_imbalance", "severity": "warning", "message": "phase imbalance of {max(P_connected) - min(P_connected)} exceeds {max_imbalance}" },
+        { "condition": "f_simultaneity > 0 and f_simultaneity <= 1", "message": "simultaneity factor {f_simultaneity} must be in (0, 1]" }
       ]
     },
     {
@@ -98,15 +101,17 @@
       "parameters": [
         { "name": "I_rated", "kind": "current", "default": "125 A", "description": "Rated current per phase" },
         { "name": "U_phase", "kind": "voltage", "default": "230 V", "description": "Phase voltage" },
-        { "name": "max_imbalance", "kind": "power", "default": "10 kW", "description": "Largest allowed difference between the phase loads" }
+        { "name": "max_imbalance", "kind": "power", "default": "10 kW", "description": "Largest allowed difference between the phase loads" },
+        { "name": "f_simultaneity", "kind": "dimensionless", "default": "1", "description": "Simultaneity factor: share of the connected load that runs at the same time (1 = everything at once). The demand is never below the largest load on one outlet" }
       ],
       "pins": [
         { "name": "supply", "direction": "output", "type": "ac3", "connector": "cee125" },
         { "name": "outlets", "direction": "input", "type": "ac3", "connector": "cee32", "count": 4 }
       ],
       "values": [
-        { "name": "P", "formula": "sum(outlets[*].P)" },
-        { "name": "S", "formula": "sum(outlets[*].S)" },
+        { "name": "P_connected", "formula": "sum(outlets[*].P)" },
+        { "name": "P", "formula": "max(outlets[*].P, f_simultaneity * P_connected)" },
+        { "name": "S", "formula": "max(outlets[*].S, f_simultaneity * sum(outlets[*].S))" },
         { "name": "I", "kind": "current", "formula": "S / U_phase" }
       ],
       "outputs": {
@@ -115,7 +120,8 @@
       },
       "checks": [
         { "condition": "max(I) <= I_rated", "message": "phase current {max(I)} exceeds the rating of {I_rated}" },
-        { "condition": "max(P) - min(P) <= max_imbalance", "severity": "warning", "message": "phase imbalance of {max(P) - min(P)} exceeds {max_imbalance}" }
+        { "condition": "max(P_connected) - min(P_connected) <= max_imbalance", "severity": "warning", "message": "phase imbalance of {max(P_connected) - min(P_connected)} exceeds {max_imbalance}" },
+        { "condition": "f_simultaneity > 0 and f_simultaneity <= 1", "message": "simultaneity factor {f_simultaneity} must be in (0, 1]" }
       ]
     },
     {
@@ -124,20 +130,22 @@
       "description": "Three-phase generator with two CEE 125 A outlets.",
       "parameters": [
         { "name": "S_rated", "kind": "apparent_power", "default": "100 kVA", "description": "Rated apparent power" },
-        { "name": "U_phase", "kind": "voltage", "default": "230 V", "description": "Phase voltage" }
+        { "name": "U_phase", "kind": "voltage", "default": "230 V", "description": "Phase voltage" },
+        { "name": "f_simultaneity", "kind": "dimensionless", "default": "1", "description": "Simultaneity factor: share of the connected load that runs at the same time (1 = everything at once). The demand is never below the largest load on one outlet" }
       ],
       "pins": [
         { "name": "outlets", "direction": "input", "type": "ac3", "connector": "cee125", "count": 2 }
       ],
       "values": [
-        { "name": "S_phase", "formula": "sum(outlets[*].S)" },
+        { "name": "S_phase", "formula": "max(outlets[*].S, f_simultaneity * sum(outlets[*].S))" },
         { "name": "S_total", "formula": "sum(S_phase)" },
         { "name": "I", "kind": "current", "formula": "S_phase / U_phase" },
         { "name": "load", "formula": "S_total / S_rated" }
       ],
       "checks": [
         { "condition": "max(S_phase) <= S_rated / 3", "message": "a phase draws {max(S_phase)}, more than a third of {S_rated}" },
-        { "condition": "load <= 0.8", "severity": "warning", "message": "generator load {load * 100} % is above 80 %" }
+        { "condition": "load <= 0.8", "severity": "warning", "message": "generator load {load * 100} % is above 80 %" },
+        { "condition": "f_simultaneity > 0 and f_simultaneity <= 1", "message": "simultaneity factor {f_simultaneity} must be in (0, 1]" }
       ]
     }
   ],

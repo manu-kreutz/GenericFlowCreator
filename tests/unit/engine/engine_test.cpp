@@ -44,7 +44,7 @@ TEST(Engine, EvaluatesTheFestival)
     EXPECT_TRUE(food.complete());
     EXPECT_EQ(value(food, "P").value.elements, (std::vector<double>{ 6000.0, 5000.0, 2000.0 }));
     EXPECT_NEAR(value(food, "I").value.elements.at(0), ((2000.0 / 0.95) + 2500.0 + (1500.0 / 0.8)) / 230.0, 1e-9);
-    ASSERT_EQ(food.checks.size(), 2U);
+    ASSERT_EQ(food.checks.size(), 3U);
     EXPECT_TRUE(food.checks.at(0).passed);
     EXPECT_FALSE(food.checks.at(1).passed);
     EXPECT_EQ(food.checks.at(1).severity, gfc::core::Severity::WARNING);
@@ -56,6 +56,49 @@ TEST(Engine, EvaluatesTheFestival)
                 1e-6);
     EXPECT_EQ(gfc::engine::formatValue(value(food, "P").type, value(food, "P").value, workspace.catalog), "[L1 6 kW, L2 5 kW, L3 2 kW]");
     EXPECT_FALSE((evaluation->find("nope")).has_value());
+}
+
+/// @brief Evaluates the festival after changing the simultaneity factor of its food court distributor.
+/// @param[in] factor  the factor, e.g. "0.5".
+/// @return the results of all nodes and links.
+[[nodiscard]] gfc::engine::Evaluation festivalWithFactor(std::string_view factor)
+{
+    const auto workspace = festival();
+    const gfc::model::ParameterInput simultaneity{ .name = "f_simultaneity", .text = std::string{ factor } };
+    const auto edited = gfc::model::setParameter(workspace.catalog, workspace.flows.front().second, "food", simultaneity);
+    return gfc::engine::evaluate(workspace.catalog, edited.value()).value();
+}
+
+TEST(Engine, SimultaneityFactorLowersTheDemandButNotBelowTheLargestLoad)
+{
+    const auto evaluation = festivalWithFactor("0.5");
+    const gfc::engine::NodeResult food = evaluation.find("food").value();
+    EXPECT_EQ(value(food, "P_connected").value.elements, (std::vector<double>{ 6000.0, 5000.0, 2000.0 }));
+    // L1: half of 6 kW. L2: food stand B alone draws 3 kW. L3: food stand A alone draws 2 kW.
+    EXPECT_EQ(value(food, "P").value.elements, (std::vector<double>{ 3000.0, 3000.0, 2000.0 }));
+    // The main distributor plans with the lowered demand; the stage adds 5 kW per phase.
+    EXPECT_EQ(value(evaluation.find("main").value(), "P").value.elements, (std::vector<double>{ 8000.0, 8000.0, 7000.0 }));
+    // The factor does not hide that the connected loads are spread unevenly.
+    EXPECT_EQ(food.checks.at(1).message, "phase imbalance of 4 kW exceeds 3 kW");
+}
+
+TEST(Engine, RejectsASimultaneityFactorOutOfRange)
+{
+    EXPECT_TRUE(festivalWithFactor("100 %").find("food")->checks.back().passed);
+    EXPECT_EQ(festivalWithFactor("0").find("food")->checks.back().message, "simultaneity factor 0 must be in (0, 1]");
+    EXPECT_FALSE(festivalWithFactor("1.1").find("food")->checks.back().passed);
+}
+
+TEST(Engine, EvaluatesADistributorWithoutLoads)
+{
+    const auto workspace = festival();
+    const std::string text = R"({"format": "gfc.flow/1", "libraries": ["power.events"], "nodes": [
+        {"id": "d", "type": "distributor.sub_32a"}], "links": []})";
+    const auto document = gfc::io::json::format().parse(text, "empty.json");
+    const auto flow = gfc::model::decodeFlow(workspace.catalog, document.value(), "empty.json");
+    const gfc::engine::NodeResult result = gfc::engine::evaluate(workspace.catalog, flow.value())->find("d").value();
+    EXPECT_TRUE(result.complete());
+    EXPECT_EQ(value(result, "P").value.elements, (std::vector<double>{ 0.0, 0.0, 0.0 }));
 }
 
 /// @brief Checks the phase current of a 32 A distributor with three consumers.
