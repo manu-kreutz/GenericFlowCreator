@@ -38,6 +38,15 @@ void wrappedText(std::string_view text)
     ImGui::PopTextWrapPos();
 }
 
+/// @brief Shows wrapped secondary text in the style's disabled colour.
+/// @param[in] text  the UTF-8 text.
+void wrappedMutedText(std::string_view text)
+{
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
+    wrappedText(text);
+    ImGui::PopStyleColor();
+}
+
 /// @brief Shows text that can be chosen, wrapped at the right edge of the window (ImGui::Selectable draws one line).
 /// @param[in] id    the ImGui id; "##" starts an id that is not shown.
 /// @param[in] text  the UTF-8 text, in the style's text colour; every line of it can be clicked.

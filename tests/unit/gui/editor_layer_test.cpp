@@ -984,6 +984,17 @@ TEST_F(ExampleLayer, LeavesTheArrowKeysToOtherPanels)
     EXPECT_EQ(canvas.offset(), before);
 }
 
+TEST_F(ExampleLayer, WrapsTheHintOfTheEmptyInspector)
+{
+    bench().session().clearSelection();
+    settle(layer, context);
+
+    const ImGuiWindow * inspector = ImGui::FindWindowByName(gfc::gui::windowName(gfc::gui::InspectorPanel::info()).c_str());
+    ASSERT_NE(inspector, nullptr);
+    EXPECT_LE(inspector->ContentSize.x, inspector->WorkRect.GetWidth());
+    EXPECT_GE(inspector->ContentSize.y, 2.0F * ImGui::GetFontSize()); // the hint is longer than one line
+}
+
 TEST_F(ExampleLayer, OpensADoubleClickedNodeInTheInspector)
 {
     bench().setPanelVisible("inspector", false);

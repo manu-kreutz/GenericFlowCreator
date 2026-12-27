@@ -506,8 +506,8 @@ public:
         _fields.follow(bench.session(), item);
         if (!item.has_value())
         {
-            mutedText(document.state().selection.size() > 1 ? "Several nodes are selected"
-                                                            : "Select a node or a link to see its parameters and values");
+            wrappedMutedText(document.state().selection.size() > 1 ? "Several nodes are selected"
+                                                                   : "Select a node or a link to see its parameters and values");
             return;
         }
         // Another item gets other fields. With the same ones, ImGui would put a text that is still being typed into
