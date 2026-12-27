@@ -28,6 +28,8 @@ with a reason, which `ctest` shows in its log.
 The code these tests check is the same on every platform and is tested on Linux, except for how `gfc.core` creates,
 replaces and locks files; `tests/unit/core/files_test.cpp` tests that on Windows, too.
 
+**macOS ARM64:** none.
+
 **Linux in CI:** `ReplaceFile.DoesNotReplaceAReadOnlyFile` and `AppTest.LoadsTheReadableFoldersNextToAnUnreadableOne`,
 because the container runs as root, who may read and write everything. They run in the dev container.
 

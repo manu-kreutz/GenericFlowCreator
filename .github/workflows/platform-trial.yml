@@ -49,7 +49,7 @@ jobs:
       - run: |
           tools/platform_trial/step.sh "Skipped tests" bash -c 'grep -A1 -h ": Skipped$" build/${{ matrix.preset }}/Testing/Temporary/LastTest.log | grep -v "^--" | head -60 || true'
         if: ${{ !cancelled() }}
-      - if: ${{ success() && matrix.preset == 'macos-release' }}
+      - if: ${{ !cancelled() && matrix.preset == 'macos-release' }}
         run: |
           status=0
           tools/platform_trial/step.sh "Package gfc-cli" tools/package.sh build/macos-release cli gfc-macos-arm64 dist || status=1

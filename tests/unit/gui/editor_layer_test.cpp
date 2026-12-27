@@ -418,9 +418,10 @@ void settle(EditorLayer & layer, AppContext & context)
 class TemporaryFolder
 {
 public:
-    /// @brief Creates the folder (empty).
+    /// @brief Creates the folder (empty). Its path contains no link, as the file dialog returns it (on macOS, the
+    /// folder for temporary files is behind one).
     TemporaryFolder() :
-        _path(std::filesystem::temp_directory_path()
+        _path(std::filesystem::canonical(std::filesystem::temp_directory_path())
               / std::format("gfc_gui_test_{}", ::testing::UnitTest::GetInstance()->current_test_info()->name()))
     {
         std::filesystem::remove_all(_path);
