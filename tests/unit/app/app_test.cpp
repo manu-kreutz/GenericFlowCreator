@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#ifdef __unix__
+#ifndef _WIN32
 #    include <signal.h>       // NOLINT(modernize-deprecated-headers, hicpp-deprecated-headers): SIGXFSZ is POSIX
 #    include <sys/resource.h> // setrlimit: a folder that cannot be opened, even as root
 #    include <unistd.h>       // geteuid
@@ -278,7 +278,7 @@ TEST_F(AppTest, KeepsTheFlowFileWhenSavingFails)
     const auto before = gfc::app::readFile(path);
     ASSERT_TRUE(before.has_value());
 
-#ifdef __unix__
+#ifndef _WIN32
     // A limit on the file size fails the write halfway, like a full disk. Every test runs in a process of its
     // own.
     constexpr rlim_t MAX_SIZE = 1024;
@@ -317,7 +317,7 @@ TEST_F(AppTest, WarnsAboutALibraryThatAFlowUsesButDoesNotList)
 
 TEST_F(AppTest, ReportsAFolderItCannotRead)
 {
-#ifdef __unix__
+#ifndef _WIN32
     // Without free file descriptors no folder can be opened, whatever the user's rights (CI runs as root).
     const std::vector<fs::path> paths{ directory };
     rlimit limit{};
@@ -358,7 +358,7 @@ TEST_F(AppTest, DoesNotFollowLinksToFolders)
 
 TEST_F(AppTest, LoadsTheReadableFoldersNextToAnUnreadableOne)
 {
-#ifdef __unix__
+#ifndef _WIN32
     if (::geteuid() == 0)
     {
         GTEST_SKIP() << "permissions do not lock a folder for root";

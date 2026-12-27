@@ -2,7 +2,7 @@
 
 #include <gtest/gtest.h>
 
-#ifdef __unix__
+#ifndef _WIN32
 #    include <signal.h> // NOLINT(modernize-deprecated-headers, hicpp-deprecated-headers): SIGKILL is POSIX
 #endif
 
@@ -293,7 +293,7 @@ TEST_F(AutosaveTest, SurvivesAFolderThatDisappears)
 
 TEST_F(AutosaveTest, FindsTheChangesOfAKilledInstance)
 {
-#ifdef __unix__
+#ifndef _WIN32
     ::testing::GTEST_FLAG(death_test_style) = "fast"; // the killed process is a copy of this one
     const auto work_until_killed = [this]
     {
