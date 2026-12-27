@@ -117,7 +117,7 @@ public:
     /// @throws std::runtime_error if the window cannot be created.
     explicit Platform(WindowSpec spec) :
         _spec(std::move(spec)),
-        _custom_title_bar(_spec.custom_title_bar && glfwGetPlatform() != GLFW_PLATFORM_WAYLAND)
+        _custom_title_bar(_spec.custom_title_bar && !managedBySystem())
     {
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); // Vulkan renders, so no OpenGL context
         glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
@@ -187,14 +187,14 @@ public:
         return size;
     }
 
-    /// @brief The display scale of the window.
-    /// @return the horizontal content scale (1 = 96 DPI).
+    /// @brief How much larger the UI has to draw because of the display.
+    /// @return the horizontal content scale (1 = 96 DPI); 1 where the window system enlarges the window itself.
     [[nodiscard]] float contentScale() const
     {
         float x_scale = 1.0F;
         float y_scale = 1.0F;
         glfwGetWindowContentScale(_window.get(), &x_scale, &y_scale);
-        return x_scale;
+        return drawingScale(x_scale);
     }
 
     /// @brief The window controls for layers.
@@ -370,6 +370,26 @@ private:
         Rect start_window;     ///< Window rectangle at the start (screen coordinates).
         Vec2 start_cursor;     ///< Cursor at the start (screen coordinates).
     };
+
+    /// @brief Tells whether the window system is Wayland or that of macOS, which do more for a window than others:
+    /// they enlarge it on a display with a high resolution, and it keeps their title bar. Wayland does not let a
+    /// program move its window, and on macOS the title bar has the buttons, tiling and full screen users expect.
+    /// @return true on Wayland and macOS.
+    [[nodiscard]] static bool managedBySystem() noexcept
+    {
+        const int platform = glfwGetPlatform();
+        return platform == GLFW_PLATFORM_WAYLAND || platform == GLFW_PLATFORM_COCOA;
+    }
+
+    /// @brief Converts the content scale of a display into the scale for drawing. On Wayland and macOS, sizes are in
+    /// units that the system enlarges, and only the framebuffer has more pixels; drawing larger, too, would apply
+    /// the scale twice.
+    /// @param[in] content_scale  the content scale reported by GLFW.
+    /// @return the scale for drawing.
+    [[nodiscard]] static float drawingScale(float content_scale) noexcept
+    {
+        return managedBySystem() ? 1.0F : content_scale;
+    }
 
     /// @brief Converts a pair of integers into a vector.
     /// @param[in] x  horizontal component.
@@ -582,7 +602,7 @@ private:
     static void onContentScale(GLFWwindow * window, float x_scale, float y_scale)
     {
         static_cast<void>(y_scale);
-        report(window, ContentScaleChanged{ .scale = x_scale });
+        report(window, ContentScaleChanged{ .scale = drawingScale(x_scale) });
     }
 
     /// @brief GLFW callback: files were dropped onto the window (untrusted paths, GUI-006).
