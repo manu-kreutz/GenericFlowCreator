@@ -13,6 +13,7 @@ rules. The operations that add a node or give a link a type also add the library
 | `:flow` | `Node`, `PinRef`, `Link`, `Flow`; `IndexedNodes` for many lookups |
 | `:edit` | `FlowBuilder`, `addNode`, `removeNodes`, `setParameter`, `connect`, `disconnect`, `setLinkType`, `setLinkParameter`, `fittingLinkTypes`, `linkName`, `evaluationOrder`, `cycleClosingLinks` |
 | `:reader` | `ObjectReader`: typed member access with collected diagnostics |
+| `:rules` | reading checks: their members, conditions and messages |
 | `:library_io` | `addLibrary`: decodes `gfc.library/1` and compiles every formula |
 | `:flow_io` | `decodeFlow`, `encodeFlow` for `gfc.flow/1` |
 
@@ -27,9 +28,11 @@ flowchart TB
         reader[":reader"]
         libio[":library_io"]
         flowio[":flow_io"]
+        rules[":rules"]
         edit --> definitions & flow
-        libio --> reader & definitions
+        libio --> rules
         flowio --> reader & edit
+        rules --> reader & definitions
     end
     model --> expr["gfc.expr"] & data["gfc.data"]
     engine["gfc.engine · gfc.app"] --> model

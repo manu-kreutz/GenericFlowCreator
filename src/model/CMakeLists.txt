@@ -26,6 +26,7 @@ target_sources(
            flow_io.cppm
            library_io.cppm
            reader.cppm
+           rules.cppm
 )
 
 # --- Dependencies ---------------------------------------------------------------------------------

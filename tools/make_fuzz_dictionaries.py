@@ -54,12 +54,12 @@ def functions() -> list[str]:
 
 
 def document_keys() -> list[str]:
-    """Collects the JSON member names read by the library and flow decoders (src/model/*_io.cppm).
+    """Collects the JSON member names read by the library and flow decoders (src/model).
 
     :returns: the member names, sorted.
     """
     keys: set[str] = set()
-    for path in ("src/model/reader.cppm", "src/model/library_io.cppm", "src/model/flow_io.cppm"):
+    for path in ("src/model/reader.cppm", "src/model/rules.cppm", "src/model/library_io.cppm", "src/model/flow_io.cppm"):
         text = read(path)
         keys |= set(re.findall(r'(?:string|array|object|optional|number|value|required|at)\("(\$?[a-z_]+)"', text))
         # Arrays decoded element by element: forEachElement(reader, "key", ...).

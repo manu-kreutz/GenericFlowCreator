@@ -7,3 +7,4 @@ export import :flow;
 export import :flow_io;
 export import :library_io;
 export import :reader; // declares nothing exported, but interface partitions must be re-exported
+export import :rules;  // likewise

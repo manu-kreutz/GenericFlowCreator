@@ -11,6 +11,7 @@ import gfc.expr;
 import gfc.units;
 import :definitions;
 import :reader;
+import :rules;
 
 export namespace gfc::model {
 
@@ -66,12 +67,6 @@ inline constexpr std::array DIRECTION_NAMES{
     DirectionName{ .name = "output", .direction = Direction::OUTPUT },
 };
 
-/// The severities a check may have; written as core::toString names them.
-inline constexpr std::array CHECK_SEVERITIES{ core::Severity::INFO, core::Severity::WARNING, core::Severity::ERROR };
-
-/// The severity of a check that does not name one.
-inline constexpr core::Severity DEFAULT_CHECK_SEVERITY = core::Severity::ERROR;
-
 /// Decodes one element of an array member, given the element and where it is.
 using ElementDecoder = std::function_ref<void(const data::Value &, const core::Location &)>;
 
@@ -92,59 +87,6 @@ void forEachElement(ObjectReader & reader, std::string_view key, Presence presen
     {
         decode(element, location.child(index));
     }
-}
-
-/// Collects the parts of a check message, merging adjacent text into one part.
-class MessageBuilder
-{
-public:
-    /// @brief Appends literal text.
-    /// @param[in] text  the text.
-    void addText(std::string_view text)
-    {
-        _literal += text;
-    }
-
-    /// @brief Appends a formula whose value is shown in the message.
-    /// @param[in] formula  the checked formula.
-    void addFormula(expr::CheckedExpression formula)
-    {
-        flushText();
-        _parts.emplace_back(std::move(formula));
-    }
-
-    /// @brief Ends the message.
-    /// @return the text and formula parts in order.
-    [[nodiscard]] std::vector<MessagePart> parts() &&
-    {
-        flushText();
-        return std::move(_parts);
-    }
-
-private:
-    /// @brief Turns the text collected so far into a part.
-    void flushText()
-    {
-        if (_literal.empty())
-        {
-            return;
-        }
-        _parts.emplace_back(std::move(_literal));
-        _literal.clear();
-    }
-
-    std::vector<MessagePart> _parts; ///< The finished parts.
-    std::string _literal;            ///< Text not yet turned into a part.
-};
-
-/// @brief Tells whether a brace in a message is doubled, which stands for a literal brace.
-/// @param[in] text   the message text.
-/// @param[in] brace  the position of a '{' or '}' in @p text.
-/// @return true if the next character is the same brace.
-[[nodiscard]] bool isEscapedBrace(std::string_view text, std::size_t brace)
-{
-    const std::size_t next = brace + 1;
-    return next < text.size() && text.at(next) == text.at(brace);
 }
 
 /// Decodes one library document into a catalog; collects all errors instead of stopping at the first.
@@ -964,13 +906,7 @@ private:
     [[nodiscard]] std::optional<expr::CheckedExpression>
         compile(const std::string & formula, const core::Location & location, const expr::Scope & scope)
     {
-        auto checked = expr::compile(formula, scope, _catalog.registry);
-        if (!checked.has_value())
-        {
-            report(location.at(checked.error().column), checked.error().message);
-            return std::nullopt;
-        }
-        return std::move(*checked);
+        return valueOrReport(expr::compile(formula, scope, _catalog.registry), location);
     }
 
     /// @brief Decodes a named value: a formula with an optional declared kind.
@@ -1118,54 +1054,34 @@ private:
     void decodeCheck(const data::Value & value, const core::Location & location, RulesDraft & rules)
     {
         ObjectReader reader{ value, location, _diagnostics };
-        const auto condition_text = reader.string("condition", Presence::REQUIRED);
-        const auto severity_text = reader.string("severity", Presence::OPTIONAL);
-        const auto message_text = reader.string("message", Presence::REQUIRED);
-        reader.finish();
-        if (!condition_text.has_value() || !message_text.has_value())
-        {
-            return;
-        }
-        const auto severity = checkSeverity(reader, severity_text);
-        if (!severity.has_value())
+        const auto written = readCheck(reader);
+        if (!written.has_value())
         {
             return;
         }
         const expr::Scope & scope = rules.scopes.formulas;
-        auto condition = compileCondition(reader, *condition_text, scope);
+        auto condition = decodeCondition(reader, written->condition, scope);
         if (!condition.has_value())
         {
             return;
         }
-        auto message = decodeMessage(*message_text, reader.at("message"), scope);
+        auto message = decodeMessage(written->message, reader.at("message"), scope);
         if (!message.has_value())
         {
             return;
         }
-        rules.checks.push_back({ .condition = std::move(*condition), .severity = *severity, .message = std::move(*message) });
+        rules.checks.push_back({ .condition = std::move(*condition), .severity = written->severity, .message = std::move(*message) });
     }
 
-    /// @brief Reads the severity of a check.
-    /// @param[in,out] reader  the check object; receives the error.
-    /// @param[in] text        the written severity, if any.
-    /// @return the severity (DEFAULT_CHECK_SEVERITY if none is written), or std::nullopt if it is unknown.
-    [[nodiscard]] static std::optional<core::Severity> checkSeverity(ObjectReader & reader, const std::optional<std::string> & text)
+    /// @brief Compiles formulas with a scope.
+    /// @param[in] scope  the names the formulas may use; it must outlive the result.
+    /// @return a function that compiles a formula text (see FormulaCompiler).
+    [[nodiscard]] auto compilerFor(const expr::Scope & scope) const
     {
-        if (!text.has_value())
+        return [this, &scope](std::string_view formula)
         {
-            return DEFAULT_CHECK_SEVERITY;
-        }
-        const auto name_of = [](core::Severity severity)
-        {
-            return core::toString(severity);
+            return expr::compile(formula, scope, _catalog.registry);
         };
-        const auto severity = core::findFirst(CHECK_SEVERITIES, *text, name_of);
-        if (!severity.has_value())
-        {
-            reader.report(reader.at("severity"), std::format("severity must be 'error', 'warning' or 'info', got '{}'", *text));
-            return std::nullopt;
-        }
-        return *severity;
     }
 
     /// @brief Compiles the condition of a check, which must be a scalar boolean.
@@ -1174,90 +1090,38 @@ private:
     /// @param[in] scope       the names the condition may use.
     /// @return the checked condition, or std::nullopt after reporting the error.
     [[nodiscard]] std::optional<expr::CheckedExpression>
-        compileCondition(ObjectReader & reader, const std::string & text, const expr::Scope & scope)
+        decodeCondition(ObjectReader & reader, std::string_view text, const expr::Scope & scope)
     {
-        auto condition = compile(text, reader.at("condition"), scope);
-        if (!condition.has_value())
-        {
-            return std::nullopt;
-        }
-        if (condition->type() != expr::booleanType())
-        {
-            reader.report(
-                reader.at("condition"),
-                std::format("a condition must be a scalar boolean, got {}", expr::describe(condition->type(), _catalog.registry)));
-            return std::nullopt;
-        }
-        return condition;
+        const auto compile_formula = compilerFor(scope);
+        return valueOrReport(compileCondition(text, compile_formula, _catalog.registry), reader.at("condition"));
     }
 
-    /// @brief Splits "text {formula} text" into parts; "{{" and "}}" stand for literal braces.
-    /// @param[in] text      the message text of a check.
-    /// @param[in] location  where the message is, for errors.
+    /// @brief Compiles "text {formula} text", as in the message of a check or the caption of a link type.
+    /// @param[in] text      the text.
+    /// @param[in] location  where it is, for errors.
     /// @param[in] scope     the names the embedded formulas may use.
-    /// @return the text and formula parts, or std::nullopt if the braces do not match or a formula is
-    ///         invalid (the error is reported).
+    /// @return the text and formula parts, or std::nullopt after reporting the error.
     [[nodiscard]] std::optional<std::vector<MessagePart>>
         decodeMessage(std::string_view text, const core::Location & location, const expr::Scope & scope)
     {
-        constexpr std::string_view BRACES = "{}";
-        constexpr std::size_t ESCAPED_BRACE_LENGTH = 2;
-        MessageBuilder message;
-        std::size_t position = 0;
-        while (position < text.size())
-        {
-            const std::size_t brace = text.find_first_of(BRACES, position);
-            // Without a further brace, substr takes the rest of the text.
-            message.addText(text.substr(position, brace - position));
-            if (brace == std::string_view::npos)
-            {
-                break;
-            }
-            if (isEscapedBrace(text, brace))
-            {
-                message.addText(text.substr(brace, 1));
-                position = brace + ESCAPED_BRACE_LENGTH;
-                continue;
-            }
-            const auto close = closingBrace(text, brace, location);
-            if (!close.has_value())
-            {
-                return std::nullopt;
-            }
-            // The formula is the text between the braces.
-            const std::string formula_text{ text.substr(brace + 1, *close - brace - 1) };
-            auto formula = compile(formula_text, location, scope);
-            if (!formula.has_value())
-            {
-                return std::nullopt;
-            }
-            message.addFormula(std::move(*formula));
-            position = *close + 1;
-        }
-        return std::move(message).parts();
+        const auto compile_formula = compilerFor(scope);
+        return valueOrReport(compileMessage(text, compile_formula), location);
     }
 
-    /// @brief Finds the brace that closes a formula embedded in a message.
-    /// @param[in] text      the message text.
-    /// @param[in] brace     the position of a single (not doubled) brace in @p text.
-    /// @param[in] location  where the message is; receives the error.
-    /// @return the position of the closing '}', or std::nullopt if @p brace is a '}' or no '}' follows.
-    [[nodiscard]] std::optional<std::size_t> closingBrace(std::string_view text, std::size_t brace, const core::Location & location)
+    /// @brief Reports the error of a formula.
+    /// @tparam T  what was compiled.
+    /// @param[in] compiled  the result of compiling, or its error.
+    /// @param[in] location  where the formula is.
+    /// @return the result, or std::nullopt after reporting the error.
+    template<std::movable T>
+    [[nodiscard]] std::optional<T> valueOrReport(std::expected<T, expr::FormulaError> compiled, const core::Location & location)
     {
-        // Columns are counted from 1.
-        const std::size_t column = brace + 1;
-        if (text.at(brace) == '}')
+        if (!compiled.has_value())
         {
-            report(location.at(column), "unmatched '}' (write '}}' for a literal brace)");
+            report(location.at(compiled.error().column), compiled.error().message);
             return std::nullopt;
         }
-        const std::size_t close = text.find('}', brace);
-        if (close == std::string_view::npos)
-        {
-            report(location.at(column), "unmatched '{' (write '{{' for a literal brace)");
-            return std::nullopt;
-        }
-        return close;
+        return std::move(*compiled);
     }
 
     Catalog _catalog;                                                        ///< The catalog being extended.
