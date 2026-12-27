@@ -10,7 +10,8 @@ module;
 
 // An error message for somebody who started the program from the desktop and sees no terminal. The editor
 // cannot draw the message itself, because it is needed exactly when there is no window or no graphics
-// driver; so it is shown by a small program that desktops bring along.
+// driver; so it is shown by a small program that desktops bring along. Windows has a function for it, which
+// gfc.gui.desktop calls.
 export module gfc.gui.app:error_dialog;
 
 import std;

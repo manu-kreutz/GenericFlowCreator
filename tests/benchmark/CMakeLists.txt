@@ -16,6 +16,8 @@ target_link_libraries(
 )
 target_compile_definitions(gfc_benchmark PRIVATE GFC_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples")
 
+gfc_use_utf8(gfc_benchmark)
+
 add_test(NAME benchmark.runs COMMAND gfc_benchmark 29)
 set_tests_properties(
     benchmark.runs PROPERTIES FIXTURES_REQUIRED "${GFC_TEST_FIXTURES}" ENVIRONMENT

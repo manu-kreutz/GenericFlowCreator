@@ -10,7 +10,7 @@ examples`. Files and folders can also be dropped onto the window or opened with 
 and `--version` answer without a window. If the display, the Vulkan loader or the graphics driver is
 missing, the program names the missing part on the error output, in the log and, when it was started from the
 desktop, in a dialog. `tools/smoke_test_gui.sh <program> examples` tests a build on a virtual display
-(`--quit-after-frames N`: draw N frames, then quit).
+(`--quit-after-frames N`: draw N frames, then quit); on Windows, `tools/smoke_test_gui_windows.sh` does.
 
 What a user can do today:
 

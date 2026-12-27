@@ -144,7 +144,7 @@ class Decoder:
         files = [self.folder / f'{name}_{index}.json' for index in range(len(documents))]
         for file, document in zip(files, documents):
             file.write_text(json.dumps(document), encoding='utf-8')
-        result = subprocess.run([self.program, 'validate', *files], capture_output=True, text=True, check=False)
+        result = subprocess.run([self.program, 'validate', *files], capture_output=True, encoding='utf-8', check=False)
         if result.returncode not in (0, 1):
             raise RuntimeError(f'gfc-cli ended with {result.returncode}: {result.stderr}')
         return result.stderr if result.returncode == 1 else ''

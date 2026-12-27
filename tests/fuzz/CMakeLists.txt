@@ -30,6 +30,7 @@ function (gfc_add_fuzz_target name)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "CORPUS" "SOURCES;LIBRARIES;DICTIONARIES")
     set(target ${name}_fuzz)
     add_executable(${target} ${ARG_SOURCES})
+    gfc_use_utf8(${target})
     target_link_libraries(${target} PRIVATE gfc::project_warnings ${ARG_LIBRARIES})
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 

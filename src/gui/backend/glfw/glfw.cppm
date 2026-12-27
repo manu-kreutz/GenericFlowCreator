@@ -21,6 +21,24 @@ inline constexpr Extent DEFAULT_WINDOW_SIZE{ .width = 1600, .height = 960 };
 /// Smallest window size in screen coordinates: the title bar, the menus and a usable canvas still fit.
 inline constexpr Extent MIN_WINDOW_SIZE{ .width = 800, .height = 500 };
 
+/// What to do if the computer has no Vulkan loader.
+#ifdef _WIN32
+inline constexpr const char * NO_VULKAN_LOADER =
+    "Vulkan is not installed: the Vulkan loader was not found; it comes with a current driver of the graphics card";
+#else
+inline constexpr const char * NO_VULKAN_LOADER =
+    "Vulkan is not installed: the Vulkan loader was not found (on Debian and Ubuntu the package libvulkan1)";
+#endif
+
+/// What to do if no graphics driver offers Vulkan.
+#ifdef _WIN32
+inline constexpr const char * NO_VULKAN_DRIVER = "no Vulkan driver found: install a current driver of the graphics card";
+#else
+inline constexpr const char * NO_VULKAN_DRIVER =
+    "no Vulkan driver found: install the driver of the graphics card (on Debian and Ubuntu the package "
+    "mesa-vulkan-drivers, for NVIDIA cards the driver of NVIDIA)";
+#endif
+
 /// How the window is created.
 struct WindowSpec
 {
@@ -64,8 +82,7 @@ public:
         if (glfwVulkanSupported() != GLFW_TRUE)
         {
             glfwTerminate();
-            throw std::runtime_error{ "Vulkan is not installed: the Vulkan loader was not found (on Debian and Ubuntu "
-                                      "the package libvulkan1)" };
+            throw std::runtime_error{ NO_VULKAN_LOADER };
         }
     }
 
@@ -274,8 +291,7 @@ public:
         const char ** names = glfwGetRequiredInstanceExtensions(&count);
         if (names == nullptr)
         {
-            throw std::runtime_error{ "no Vulkan driver found: install the driver of the graphics card (on Debian and Ubuntu "
-                                      "the package mesa-vulkan-drivers, for NVIDIA cards the driver of NVIDIA)" };
+            throw std::runtime_error{ NO_VULKAN_DRIVER };
         }
         return { names, std::next(names, static_cast<std::ptrdiff_t>(count)) };
     }

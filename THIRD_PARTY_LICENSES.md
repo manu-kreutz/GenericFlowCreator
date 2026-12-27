@@ -50,6 +50,10 @@ The C++ runtime of GCC (`libstdc++`, `libgcc`) is under GPL-3.0-or-later with th
 allows programs compiled with GCC to contain the runtime under any licence. The released programs
 therefore have the runtime compiled in; the archives ship no separate runtime library.
 
+The programs for Windows also contain the start-up code and the thread library of
+[mingw-w64](https://www.mingw-w64.org) (`crt`, `winpthreads`), under the Zope Public License 2.1, MIT, BSD and similar
+licences. Their texts are in the Windows archives as `mingw-w64-crt.txt` and `mingw-w64-winpthreads.txt`.
+
 ## Not part of a release
 
 - **Libraries of the system:** the C library, and for the GUI the Vulkan loader, the graphics driver and

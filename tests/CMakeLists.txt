@@ -44,6 +44,7 @@ target_include_directories(gfc_test_support PUBLIC support)
 function (gfc_add_test name)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "SOURCES;LIBRARIES")
     add_executable(${name} ${ARG_SOURCES})
+    gfc_use_utf8(${name})
     target_link_libraries(
         ${name} PRIVATE gfc_test_support GTest::gtest_main gfc::project_warnings ${ARG_LIBRARIES}
     )

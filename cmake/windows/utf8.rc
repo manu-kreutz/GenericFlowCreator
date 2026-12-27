@@ -1,0 +1,2 @@
+// The manifest as a resource of the program: 1 is its fixed number, 24 the type "manifest".
+1 24 "utf8.manifest"

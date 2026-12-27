@@ -1,5 +1,5 @@
 # Builds and tests every package outside of a release: the archives of gfc-cli and the node editor for
-# x86_64 and ARM64 (DEV-010), and the container image of gfc-cli (DEV-013). The archives are kept as
+# Linux on x86_64 and ARM64 and for Windows on x86_64 (DEV-010), and the container image of gfc-cli (DEV-013). The archives are kept as
 # artifacts of the run for some days; a release builds its own (release.yml). The image contains gfc-cli
 # from the archives, so it is the same, tested program. Docker picks the variant for the processor. The
 # image is published to GHCR, ghcr.io/<owner>/gfc, once the variants for both processors have been tested:
@@ -19,15 +19,19 @@ on:
       - docker/**
       - tools/package.sh
       - tools/smoke_test_gui.sh
+      - tools/smoke_test_gui_windows.sh
       - tools/check_licenses.py
       - THIRD_PARTY_LICENSES.md
       - cmake/Dependencies.cmake
       - cmake/Licenses.cmake
+      - cmake/Programs.cmake
+      - cmake/windows/**
       - src/cli/CMakeLists.txt
       - src/gui/app/CMakeLists.txt
       - src/gui/app/GenericFlowCreator.desktop
       - .github/workflows/packages.yml
       - .github/workflows/package.yml
+      - .github/workflows/windows.yml
       - .github/workflows/devcontainer.yml
   workflow_dispatch:
 
@@ -51,6 +55,11 @@ jobs:
     with:
       suffix: linux-${{ matrix.arch }}
       arch: ${{ matrix.arch }}
+
+  windows:
+    uses: ./.github/workflows/windows.yml
+    with:
+      package: true
 
   # Builds and tests the image on a computer with the processor it is for. Outside of pull requests it is
   # uploaded without a tag, so nobody gets it before the job `publish` has given it one.

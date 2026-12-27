@@ -56,3 +56,11 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # -z,noexecstack: the stack is never executable, so code injected into it cannot run.
     add_link_options(-Wl,-z,relro,-z,now,-z,noexecstack)
 endif ()
+
+# --- Link options: Windows (PE) only --------------------------------------------------------------
+if (WIN32)
+    # --dynamicbase, --high-entropy-va: the program is loaded at a random 64-bit address (ASLR), so an
+    #                                   attacker cannot know where its code is.
+    # --nxcompat                      : data and stack are never executable (DEP).
+    add_link_options(-Wl,--dynamicbase,--high-entropy-va,--nxcompat)
+endif ()
