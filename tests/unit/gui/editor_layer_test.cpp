@@ -4,7 +4,7 @@
 #include <imgui.h>
 #include <imgui_internal.h> // FindWindowByName: which panels are drawn
 
-#ifdef __unix__
+#ifndef _WIN32
 #    include <sys/resource.h> // setrlimit: a folder that cannot be opened, even as root
 #endif
 
@@ -667,7 +667,7 @@ TEST(FileBrowser, MovesUpAndReportsFoldersItCannotShow)
 
 TEST(FileBrowser, ReportsAFolderItCannotRead)
 {
-#ifdef __unix__
+#ifndef _WIN32
     // Without free file descriptors the folder cannot be opened, whatever the user's rights (CI runs as
     // root, where permissions do not lock a folder). Finding the folder needs no descriptor. Every test
     // runs in a process of its own.

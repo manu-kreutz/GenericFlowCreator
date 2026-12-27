@@ -73,6 +73,37 @@
                 "GFC_SANITIZERS": "address;undefined",
                 "GFC_BUILD_GUI": "OFF"
             }
+        },
+        {
+            "name": "macos",
+            "hidden": true,
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Darwin"
+            },
+            "cacheVariables": {
+                "CMAKE_CXX_COMPILER": "g++-16",
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_OBJC_COMPILER": "clang",
+                "CMAKE_OSX_DEPLOYMENT_TARGET": "15.0"
+            }
+        },
+        {
+            "name": "macos-debug",
+            "displayName": "macOS Debug: GCC from Homebrew",
+            "inherits": [
+                "macos",
+                "gcc-debug"
+            ]
+        },
+        {
+            "name": "macos-release",
+            "displayName": "macOS Release: GCC from Homebrew",
+            "inherits": [
+                "macos",
+                "gcc-release"
+            ]
         }
     ],
     "buildPresets": [
@@ -102,6 +133,14 @@
             "targets": [
                 "fuzz_targets"
             ]
+        },
+        {
+            "name": "macos-debug",
+            "configurePreset": "macos-debug"
+        },
+        {
+            "name": "macos-release",
+            "configurePreset": "macos-release"
         },
         {
             "name": "gcc-coverage-report",
@@ -161,6 +200,16 @@
             "environment": {
                 "TSAN_OPTIONS": "halt_on_error=1"
             }
+        },
+        {
+            "name": "macos-debug",
+            "inherits": "base",
+            "configurePreset": "macos-debug"
+        },
+        {
+            "name": "macos-release",
+            "inherits": "base",
+            "configurePreset": "macos-release"
         }
     ],
     "workflowPresets": [
@@ -263,6 +312,40 @@
                 {
                     "type": "build",
                     "name": "gcc-fuzz"
+                }
+            ]
+        },
+        {
+            "name": "macos-debug",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "macos-debug"
+                },
+                {
+                    "type": "build",
+                    "name": "macos-debug"
+                },
+                {
+                    "type": "test",
+                    "name": "macos-debug"
+                }
+            ]
+        },
+        {
+            "name": "macos-release",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "macos-release"
+                },
+                {
+                    "type": "build",
+                    "name": "macos-release"
+                },
+                {
+                    "type": "test",
+                    "name": "macos-release"
                 }
             ]
         }

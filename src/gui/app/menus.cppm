@@ -22,7 +22,7 @@ export namespace gfc::gui {
 void commandItem(Workbench & bench, const ui::Command<Workbench> & command)
 {
     const std::optional<ui::Shortcut> shortcut = bench.commands().shortcut(command.info().id);
-    const std::string keys = shortcut.has_value() ? ui::toString(*shortcut) : std::string{};
+    const std::string keys = shortcut.has_value() ? ui::toString(*shortcut, ui::KEYBOARD_NAMES) : std::string{};
     const std::optional<bool> checked = command.checked(bench);
     const bool enabled = command.enabled(bench);
     if (ImGui::MenuItem(command.info().label.c_str(), keys.c_str(), checked.value_or(false), enabled))

@@ -5,10 +5,12 @@
 #            exactly the same code. All packages are added as SYSTEM: their headers do not trigger
 #            GFC's strict warnings (LNG-010).
 # Inputs   : GFC_BUILD_TESTS  option; GoogleTest is only fetched when tests are built
-#            GFC_BUILD_GUI    option; GLFW, Vulkan, Dear ImGui and the fonts only for the GUI
+#            GFC_BUILD_GUI    option; GLFW, Vulkan (MoltenVK on macOS), Dear ImGui and the fonts only
+#                             for the GUI
 #            CPM_SOURCE_CACHE environment variable; download cache shared by all build folders
 # Provides : spdlog::spdlog, nlohmann_json::nlohmann_json, mp-units::mp-units, GTest::gtest(_main);
-#            with the GUI: glfw, Vulkan::Headers, imgui::imgui and the variables GFC_FONT_DIRS
+#            with the GUI: glfw, Vulkan::Headers, imgui::imgui and the variable GFC_FONT_DIRS; on
+#            macOS also the variable GFC_MOLTENVK_LIBRARY
 # Usage    : include(CPM) and include(Dependencies) in the top-level CMakeLists.txt
 # ==================================================================================================
 
@@ -73,9 +75,25 @@ endif ()
 
 # --- GUI: GLFW, Vulkan, Dear ImGui and fonts (GUI-001, GUI-007, DEP-004, DEP-011, DEP-012) ---------
 if (GFC_BUILD_GUI)
-    # Vulkan comes from the system (loader and headers, MoltenVK on macOS), not from CPM (DEP-012). GFC
-    # links only the headers: the loader is opened at run time, so on a computer without Vulkan the
-    # program still starts and says what is missing.
+    if (APPLE)
+        # macOS has no Vulkan. MoltenVK translates it to Metal, Apple's graphics interface; its release has
+        # the headers, too (DEP-012, D-32).
+        CPMAddPackage(
+            NAME MoltenVK
+            URL https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar
+            URL_HASH SHA256=f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e
+            DOWNLOAD_ONLY YES
+        )
+        set(GFC_MOLTENVK_LIBRARY
+            "${MoltenVK_SOURCE_DIR}/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib"
+        )
+        # Tells FindVulkan to take them and not another Vulkan on this computer.
+        set(Vulkan_INCLUDE_DIR "${MoltenVK_SOURCE_DIR}/MoltenVK/include")
+        set(Vulkan_LIBRARY "${GFC_MOLTENVK_LIBRARY}")
+    endif ()
+    # On other systems, Vulkan (loader and headers) comes from the system, not from CPM (DEP-012). GFC links
+    # only the headers: the loader is opened at run time, so on a computer without Vulkan the program still
+    # starts and says what is missing.
     find_package(Vulkan 1.3 REQUIRED)
     # VK_NO_PROTOTYPES: a direct call of a Vulkan function, which would need the loader, does not compile.
     target_compile_definitions(Vulkan::Headers INTERFACE VK_NO_PROTOTYPES)
@@ -123,6 +141,15 @@ if (GFC_BUILD_GUI)
         imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_IMPL_VULKAN_NO_PROTOTYPES
     )
     target_link_libraries(imgui PUBLIC glfw Vulkan::Headers)
+    if (APPLE)
+        # GCC cannot read the headers of macOS that this file includes; see cocoa_types.h.
+        set_source_files_properties(
+            "${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp"
+            PROPERTIES COMPILE_DEFINITIONS GLFW_NATIVE_INCLUDE_NONE
+                       COMPILE_OPTIONS
+                       "-include;${PROJECT_SOURCE_DIR}/src/gui/backend/imgui/cocoa_types.h"
+        )
+    endif ()
     # Plain C++ without modules: skip the module dependency scan, which only costs build time.
     set_target_properties(imgui PROPERTIES CXX_SCAN_FOR_MODULES OFF)
 

@@ -1,5 +1,5 @@
-# Trial of further platforms (issue #39). Runs only on the branch trial/platforms, which is not merged. The steps are
-# those of windows.yml; each publishes its result as an annotation (tools/platform_trial/step.sh).
+# Trial of further platforms (issue #40). Runs only on the branch trial/platforms, which is not merged. The steps are
+# those of macos.yml; each publishes its result as an annotation (tools/platform_trial/step.sh).
 name: Platform trial
 
 on:
@@ -14,42 +14,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  windows:
-    name: windows (${{ matrix.preset }})
-    runs-on: windows-2025
+  macos:
+    name: macos (${{ matrix.preset }})
+    runs-on: macos-15
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        preset: [gcc-release, gcc-debug]
-    defaults:
-      run:
-        shell: msys2 {0}
+        preset: [macos-release, macos-debug]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install MSYS2 with GCC, the tools and a software driver for Vulkan
-        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
-        with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            git
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-python
-            mingw-w64-ucrt-x86_64-python-jsonschema
-            mingw-w64-ucrt-x86_64-vulkan-headers
-            mingw-w64-ucrt-x86_64-vulkan-loader
-            mingw-w64-ucrt-x86_64-mesa
-      - name: Versions
+      - name: Install
         run: |
-          echo "CPM_SOURCE_CACHE=$(cygpath --mixed "${GITHUB_WORKSPACE}")/.cache/cpm" >> "${GITHUB_ENV}"
-          tools/platform_trial/step.sh "Versions" bash -c 'g++ --version | head -1; cmake --version | head -1; ld --version | head -1; echo "$OSTYPE $MINGW_PREFIX"; ls /ucrt64/share/licenses/crt /ucrt64/share/licenses/winpthreads; ls /c/Windows/System32/vulkan-1.dll'  || true
+          brew update --quiet
+          tools/platform_trial/step.sh "Homebrew" brew install gcc@16 ninja
+          brew upgrade cmake || brew install cmake
+          python3 -m venv "${RUNNER_TEMP}/python"
+          tools/platform_trial/step.sh "pip" "${RUNNER_TEMP}/python/bin/pip" install --quiet jsonschema==4.26.0
+          echo "VIRTUAL_ENV=${RUNNER_TEMP}/python" >> "${GITHUB_ENV}"
+          echo "CPM_SOURCE_CACHE=${GITHUB_WORKSPACE}/.cache/cpm" >> "${GITHUB_ENV}"
+          tools/platform_trial/step.sh "Versions" bash -c 'g++-16 --version | head -1; cmake --version | head -1; sw_vers; env bash --version | head -1; which -a cmake python3 bash; ls /opt/homebrew/lib | grep -i vulkan' || true
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/cpm
-          key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+          key: cpm-macos-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
       - run: tools/platform_trial/step.sh "Configure" cmake --preset ${{ matrix.preset }}
       - run: tools/platform_trial/step.sh "Build" cmake --build --preset ${{ matrix.preset }} -- -k 0
       - run: tools/platform_trial/step.sh "Tests" ctest --preset ${{ matrix.preset }} -j4
@@ -58,32 +46,19 @@ jobs:
           tools/platform_trial/step.sh "Failed assertions" bash -c 'grep -A8 -h ": Failure$" build/${{ matrix.preset }}/Testing/Temporary/LastTest.log | tail -80 || true'
         if: ${{ failure() }}
       - run: |
-          tools/platform_trial/step.sh "Skipped tests" bash -c 'grep -A1 -h ": Skipped$" build/${{ matrix.preset }}/Testing/Temporary/LastTest.log | grep -v "^--" | head -60'
+          tools/platform_trial/step.sh "Skipped tests" bash -c 'grep -A1 -h ": Skipped$" build/${{ matrix.preset }}/Testing/Temporary/LastTest.log | grep -v "^--" | head -60 || true'
         if: ${{ !cancelled() }}
-      - if: ${{ !cancelled() && matrix.preset == 'gcc-release' }}
+      - if: ${{ !cancelled() && matrix.preset == 'macos-release' }}
         run: |
           status=0
-          tools/platform_trial/step.sh "Package gfc-cli" tools/package.sh build/gcc-release cli gfc-windows-x86_64 dist || status=1
-          driver="$(cygpath --windows /ucrt64/share/vulkan/icd.d/lvp_icd.x86_64.json)"
-          MSYS2_ARG_CONV_EXCL='*' reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' /v "${driver}" /t REG_DWORD /d 0 /f
-          tools/platform_trial/step.sh "Package node editor" tools/package.sh build/gcc-release gui gfc-gui-windows-x86_64 dist || status=1
-          tools/platform_trial/step.sh "Archives" bash -c 'ls -l dist; cat dist/*.sha256; find dist/gfc-gui-windows-x86_64 -type f | head -40; objdump -p dist/gfc-gui-windows-x86_64/bin/GenericFlowCreator.exe | grep "DLL Name"' || status=1
+          tools/platform_trial/step.sh "Package gfc-cli" tools/package.sh build/macos-release cli gfc-macos-arm64 dist || status=1
+          tools/platform_trial/step.sh "Package node editor" tools/package.sh build/macos-release gui gfc-gui-macos-arm64 dist || status=1
+          tools/platform_trial/step.sh "Archives" bash -c 'ls -l dist; cat dist/*.sha256; tar -tzvf dist/gfc-gui-macos-arm64.tar.gz | grep -v examples | cut -c1-150; otool -L dist/gfc-gui-macos-arm64/bin/GenericFlowCreator; ' || status=1
+          tools/platform_trial/step.sh "Program" bash -c 'P=dist/gfc-gui-macos-arm64/bin/GenericFlowCreator; otool -l $P | grep -A3 -E "LC_RPATH|LC_BUILD_VERSION" ; codesign -dv $P 2>&1; ls -l $P; osacompile -o /tmp/x.scpt -e "on run {heading, body}" -e "display alert heading message body as critical" -e "end run" && echo script compiles' || status=1
           exit $status
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.preset == 'gcc-release'
+        if: matrix.preset == 'macos-release'
         with:
-          name: gfc-windows-x86_64
-          path: |
-            dist/gfc-windows-x86_64.zip
-            dist/gfc-windows-x86_64.zip.sha256
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.preset == 'gcc-release'
-        with:
-          name: gfc-gui-windows-x86_64
-          path: |
-            dist/gfc-gui-windows-x86_64.zip
-            dist/gfc-gui-windows-x86_64.zip.sha256
-          if-no-files-found: error
+          name: gfc-gui-macos-arm64
+          path: dist/gfc-gui-macos-arm64.tar.gz
           retention-days: 7

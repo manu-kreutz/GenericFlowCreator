@@ -8,8 +8,8 @@ original licence text of everything that is compiled into the program.
 
 ## Dependencies
 
-"Used in" says where the code ends up: in `gfc-cli` (CLI), in the node editor (GUI), only in the tests
-(tests) or only in the build (build). `tools/check_licenses.py` compares this table with the versions the
+"Used in" says where the code ends up: in `gfc-cli` (CLI), in the node editor (GUI), only in its archive for
+macOS (GUI on macOS), only in the tests (tests) or only in the build (build). `tools/check_licenses.py` compares this table with the versions the
 build uses, so a new or updated dependency without its entry here fails the checks.
 
 | Name | Version | Licence (SPDX) | Used in | Project |
@@ -21,6 +21,7 @@ build uses, so a new or updated dependency without its entry here fails the chec
 | imgui | v1.93.1-docking | MIT | GUI | <https://github.com/ocornut/imgui> |
 | inter_font | v4.1 | OFL-1.1 | GUI | <https://github.com/rsms/inter> |
 | jetbrains_mono_font | v2.304 | OFL-1.1 | GUI | <https://github.com/JetBrains/JetBrainsMono> |
+| MoltenVK | v1.4.2 | Apache-2.0 | GUI on macOS | <https://github.com/KhronosGroup/MoltenVK> |
 | googletest | v1.18.0 | BSD-3-Clause | tests | <https://github.com/google/googletest> |
 | CPM.cmake | 0.43.2 | MIT | build | <https://github.com/cpm-cmake/CPM.cmake> |
 
@@ -39,9 +40,39 @@ Some code of other authors is compiled in, too, without being named in the licen
 | imgui | font ProggyForever | Copyright (c) 2026 Disco Hello, Copyright (c) 2019, 2023 Tristan Grimmer | MIT |
 | glfw | gamepad mappings (SDL) | Copyright (C) 1997-2013 Sam Lantinga | Zlib |
 | glfw | Wayland protocol descriptions | the authors named in `deps/wayland` of GLFW | MIT |
-| Vulkan headers of the system | Vulkan-Hpp, the C++ interface of Vulkan (GUI) | Copyright 2015-2025 The Khronos Group Inc. | Apache-2.0 OR MIT, used under MIT |
+| MoltenVK | SPIRV-Cross, SPIRV-Tools | Copyright The Khronos Group Inc., Arm Limited, Google Inc. and others | Apache-2.0 |
+| MoltenVK | cereal | Copyright (c) 2013-2022, Randolph Voorhies, Shane Grant | BSD-3-Clause, text below |
+| Vulkan headers of the system or of MoltenVK | Vulkan-Hpp, the C++ interface of Vulkan (GUI) | Copyright 2015-2025 The Khronos Group Inc. | Apache-2.0 OR MIT, used under MIT |
 
-The text of the MIT licence is the same for all of them; it is in `LICENSE`, with GFC's own copyright line.
+The text of the MIT licence is the same for all of them; it is in `LICENSE`, with GFC's own copyright line. The text of
+the Apache License 2.0 is in the archives for macOS as `MoltenVK.txt`. The licence of cereal:
+
+```text
+Copyright (c) 2013-2022, Randolph Voorhies, Shane Grant
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the distribution.
+    * Neither the name of the copyright holder nor the
+      names of its contributors may be used to endorse or promote products
+      derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ## Runtime of the compiler
 
@@ -56,7 +87,7 @@ licences. Their texts are in the Windows archives as `mingw-w64-crt.txt` and `mi
 
 ## Not part of a release
 
-- **Libraries of the system:** the C library, and for the GUI the Vulkan loader, the graphics driver and
+- **Libraries of the system:** the C library, and for the GUI the Vulkan loader (not on macOS), the graphics driver and
   the X11 or Wayland libraries. GFC uses the ones installed on the computer. The container image is based
   on Debian, whose packages carry their licences in `/usr/share/doc`.
 - **Tools of the dev container** (GCC, CMake, clang-tidy, Doxygen, Sphinx, AFL++, ...): they build, check

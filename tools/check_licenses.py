@@ -5,14 +5,15 @@ Without options, it compares the table "Dependencies" in THIRD_PARTY_LICENSES.md
 versions in cmake/Dependencies.cmake and cmake/CPM.cmake, and accepts only licences known to be compatible
 with GFC's MIT License.
 
-With --package, it checks an unpacked release: the list, GFC's own licence and the licence text of every
-dependency used in that program must be there.
+With --package, it checks an unpacked release for the system it runs on: the list, GFC's own licence and the
+licence text of every dependency used in that program must be there.
 
 Usage: check_licenses.py [--package <directory> --used-in <CLI|GUI>]   (exit code 1 if something is missing)
 """
 
 import argparse
 import pathlib
+import platform
 import re
 import sys
 
@@ -20,8 +21,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 LIST_NAME = 'THIRD_PARTY_LICENSES.md'
 DOCUMENTS = pathlib.Path('share/doc/gfc')
 # A new licence is added here after somebody checked that it is compatible with MIT.
-COMPATIBLE = {'MIT', 'Zlib', 'BSD-3-Clause', 'OFL-1.1'}
-PLACES = {'CLI', 'GUI', 'tests', 'build'}
+COMPATIBLE = {'MIT', 'Zlib', 'BSD-3-Clause', 'OFL-1.1', 'Apache-2.0'}
+PLACES = {'CLI', 'GUI', 'GUI on macOS', 'tests', 'build'}
 
 
 def listed_dependencies(text):
@@ -80,7 +81,8 @@ def check_package(listed, package, program):
     :param program: the program in the release as named in the list, CLI or GUI.
     :returns: a message for every missing or empty file.
     """
-    names = [name for name, (_, _, places) in listed.items() if program in places]
+    wanted = {program, f'{program} on macOS'} if platform.system() == 'Darwin' else {program}
+    names = [name for name, (_, _, places) in listed.items() if wanted & places]
     files = [DOCUMENTS / 'LICENSE', DOCUMENTS / LIST_NAME, *(DOCUMENTS / 'licenses' / f'{name}.txt' for name in names)]
     return [f'{file} is missing or empty' for file in files
             if not (package / file).is_file() or (package / file).stat().st_size == 0]

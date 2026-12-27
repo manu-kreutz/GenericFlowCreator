@@ -122,6 +122,12 @@ TEST(Shortcut, IsWrittenWithModifiersInAFixedOrder)
     EXPECT_EQ(gfc::ui::toString(keys(Key::PLUS, true)), "Ctrl+Plus");
 }
 
+TEST(Shortcut, IsShownWithTheNamesOnTheKeyboard)
+{
+    const Shortcut shortcut{ .key = Key::S, .modifiers = { .ctrl = true, .shift = true, .alt = true } };
+    EXPECT_EQ(gfc::ui::toString(shortcut, gfc::ui::MAC_MODIFIER_NAMES), "Cmd+Shift+Option+S");
+}
+
 TEST(Shortcut, IsReadInAnyCaseAndModifierOrder)
 {
     const Shortcut expected{ .key = Key::Z, .modifiers = { .ctrl = true, .shift = true, .alt = false } };
