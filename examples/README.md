@@ -16,6 +16,9 @@ with checks for current-carrying capacity, voltage drop and loop impedance) and 
 `festival.json`, whose links are cables except the one to the fridge. The 75 m cable to the food court
 drops more than 3 % of the voltage, so the evaluation warns about it.
 
+Distributors and the generator have a simultaneity factor `f_simultaneity`. Set it below 1, e.g. to `0.8` or `80 %`,
+if not all loads run at full power at the same time. The example keeps the default 1.
+
 ```mermaid
 flowchart RL
     consumers["consumers"] --> food["Food court 32 A"] & stage["Stage distributor 32 A"]

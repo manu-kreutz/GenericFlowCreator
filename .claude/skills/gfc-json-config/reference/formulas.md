@@ -98,6 +98,7 @@ load errors. Guard divisors whose parameters may be zero with a check (`U_phase 
 ```text
 sum(outlets[*].S)                               total demand of a distributor, per phase
 S / U_phase                                     current per phase (declare "kind": "current")
+max(outlets[*].S, f * sum(outlets[*].S))        demand with a simultaneity factor f, at least the largest load
 max(I) <= I_rated                               rating check over all phases
 max(P) - min(P) <= max_imbalance                imbalance check
 if(positions(phases) == phase, P, 0 W)          load on one chosen phase

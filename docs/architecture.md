@@ -32,6 +32,12 @@ generator add up what arrives at their outlets. `gfc-cli evaluate examples` prin
 phase, the current per phase, the generator load and every failed check. Here it reports the phase
 imbalance of the food court as a warning.
 
+Not all loads run at full power at the same time. Every node that adds up loads (distributors and the generator)
+therefore has a **simultaneity factor** `f_simultaneity`: demand = factor × connected load, but at least the largest
+load on one of its outlets, because that one can run on its own. The factors of several levels multiply. The
+default 1 plans with everything at once. Currents, ratings and the cable that feeds a distributor use the demand;
+the imbalance is judged on the connected load.
+
 Nothing in the C++ code knows about electricity. Phases, connectors, ratings and the rules all live in
 the library `power.events.json`. Other domains (water, data networks, …) get their own libraries.
 
@@ -393,15 +399,15 @@ Literals with units (`2 kW`, `230 V`, `0.95`, `50 %`); names (`P_phase`, `supply
 `outlets[2].P`); element access `P[L1]`; `+ - * /`, integer powers `^`; comparisons; `and or not`;
 functions `sum min max avg abs sqrt if positions`. Limits: 4096 characters, nesting depth 64.
 
+`min` and `max` have two forms. With one argument they reduce a vector or a pin group like `sum`. With two they give
+the smaller or larger one, element by element; if one is a pin group, all its connected pins take part.
+
 ## 9. Robustness limits
 
 | Input | Limit | Where |
 |-------|-------|-------|
 | File size | 16 MiB | `app::MAX_FILE_SIZE` |
 | JSON nesting | 128 levels | `io::json::MAX_DEPTH` |
-`min` and `max` have two forms. With one argument they reduce a vector or a pin group like `sum`. With two they give
-the smaller or larger one, element by element; if one is a pin group, all its connected pins take part.
-
 | Formula length / nesting | 4096 characters / 64 levels | `expr::MAX_FORMULA_LENGTH`, `expr::MAX_NESTING` |
 | Dimension exponents | ±32 | `units::MAX_EXPONENT` |
 | Pins per group | 1024 | library decoder |
@@ -439,7 +445,7 @@ whole list each time, and cycles are found with one search over all links (`mode
 1. GUI node editor on top of `gfc.app`/`gfc.model`/`gfc.engine` (§7 of the requirements): editing,
    docking panels, commands and settings are in place; open are a native file dialog and recovery after a
    lost GPU device.
-2. Library features: voltage drop over cable length, simultaneity factors, energy per day.
+2. Library features: energy per day.
 3. Library dependencies (`requires`) and version ranges for flows.
 
 ## 12. Open points
