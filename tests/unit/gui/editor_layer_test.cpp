@@ -17,6 +17,7 @@ import gfc.gui.settings;
 import gfc.io.json;
 import gfc.model;
 import gfc.ui;
+import gfc.ui.imgui;
 
 namespace {
 
@@ -983,6 +984,17 @@ TEST_F(ExampleLayer, LeavesTheArrowKeysToOtherPanels)
     EXPECT_EQ(canvas.offset(), before);
 }
 
+TEST_F(ExampleLayer, WrapsTheHintOfTheEmptyInspector)
+{
+    bench().session().clearSelection();
+    settle(layer, context);
+
+    const ImGuiWindow * inspector = ImGui::FindWindowByName(gfc::gui::windowName(gfc::gui::InspectorPanel::info()).c_str());
+    ASSERT_NE(inspector, nullptr);
+    EXPECT_LE(inspector->ContentSize.x, inspector->WorkRect.GetWidth());
+    EXPECT_GE(inspector->ContentSize.y, 2.0F * ImGui::GetFontSize()); // the hint is longer than one line
+}
+
 TEST_F(ExampleLayer, OpensADoubleClickedNodeInTheInspector)
 {
     bench().setPanelVisible("inspector", false);
@@ -1631,6 +1643,56 @@ TEST_F(ExampleLayer, FocusesTheNodeOfAProblem)
 
     focusPanel(layer, context, gfc::gui::ProblemsPanel::info());
     pressKeys(layer, context, { ImGuiKey_UpArrow, ImGuiKey_Enter }); // the first problem
+
+    EXPECT_EQ(layer.session().document().state().selection, (gfc::editor::Selection{ "three_phase_1" }));
+}
+
+/// @brief The area of the item with the keyboard focus.
+/// @return the area in pixels.
+[[nodiscard]] ImRect focusedItem()
+{
+    return ImGui::WindowRectRelToAbs(GImGui->NavWindow, GImGui->NavWindow->NavRectRel[ImGuiNavLayer_Main]);
+}
+
+/// @brief The bottom of the lowest text drawn in an area in the error colour.
+/// @param[in] window  the window that draws the text.
+/// @param[in] area    the area in pixels.
+/// @return the vertical position in pixels; the top of the area if there is no such text.
+[[nodiscard]] float errorTextBottom(const ImGuiWindow & window, const ImRect & area)
+{
+    const gfc::ui::Color error = gfc::ui::palette(ThemeKind::DARK).error;
+    const ImU32 color = ImGui::ColorConvertFloat4ToU32(gfc::ui::imgui::toVec4(error));
+    float bottom = area.Min.y;
+    for (const ImDrawVert & vertex : window.DrawList->VtxBuffer)
+    {
+        if (vertex.col == color && area.Contains(vertex.pos))
+        {
+            bottom = std::max(bottom, vertex.pos.y);
+        }
+    }
+    return bottom;
+}
+
+TEST_F(ExampleLayer, WrapsALongProblemAndTakesAClickOnItsLastLine)
+{
+    ASSERT_TRUE(bench().session().placeNode("consumer.three_phase", {}));
+    gfc::gui::ParameterFields fields;
+    fields.follow(bench().session(), "three_phase_1");
+    fields.text("cos_phi", "") = "0"; // its current divides by cos_phi
+    ASSERT_TRUE(fields.commit(bench().session(), "cos_phi"));
+    bench().session().clearSelection();
+    focusPanel(layer, context, gfc::gui::ProblemsPanel::info());
+    pressKeys(layer, context, { ImGuiKey_UpArrow }); // the first problem
+
+    const ImGuiWindow * panel = ImGui::FindWindowByName(gfc::gui::windowName(gfc::gui::ProblemsPanel::info()).c_str());
+    ASSERT_NE(panel, nullptr);
+    const ImRect row = focusedItem();
+    const float line = ImGui::GetFontSize();
+    ASSERT_GE(row.GetHeight(), 2.0F * line);
+    EXPECT_LE(row.Max.x, panel->Rect().Max.x);
+    EXPECT_GT(errorTextBottom(*panel, row), row.Max.y - line); // the text reaches the last line
+
+    click(layer, context, { row.GetCenter().x, row.Max.y - (0.5F * line) });
 
     EXPECT_EQ(layer.session().document().state().selection, (gfc::editor::Selection{ "three_phase_1" }));
 }
