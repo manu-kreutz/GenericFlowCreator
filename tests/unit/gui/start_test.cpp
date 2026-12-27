@@ -160,7 +160,7 @@ TEST(ErrorDialog, PassesTitleAndMessage)
     }
 }
 
-#ifdef __unix__
+#ifndef _WIN32
 // Programs that are not installed are skipped, and only the first installed one runs.
 TEST(ErrorDialog, RunsTheFirstInstalledProgram)
 {

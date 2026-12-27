@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#ifdef __unix__
+#ifndef _WIN32
 #    include <signal.h>       // NOLINT(modernize-deprecated-headers, hicpp-deprecated-headers): SIGXFSZ is POSIX
 #    include <sys/resource.h> // setrlimit: a write that fails halfway, like on a full disk
 #    include <unistd.h>       // geteuid
@@ -82,7 +82,7 @@ TEST_F(ReplaceFile, WritesIntoTheWorkingDirectory)
 
 TEST_F(ReplaceFile, KeepsTheFileWhenWritingFails)
 {
-#ifdef __unix__
+#ifndef _WIN32
     constexpr rlim_t MAX_SIZE = 1024;
     rlimit limit{};
     ASSERT_EQ(getrlimit(RLIMIT_FSIZE, &limit), 0);
@@ -123,7 +123,7 @@ TEST_F(ReplaceFile, NeverTouchesAnotherTemporaryFile)
 
 TEST_F(ReplaceFile, KeepsLinksAndPermissions)
 {
-#ifdef __unix__
+#ifndef _WIN32
     constexpr fs::perms PRIVATE = fs::perms::owner_read | fs::perms::owner_write;
     fs::permissions(file, PRIVATE);
     const fs::path link = folder / "link.txt";
@@ -141,7 +141,7 @@ TEST_F(ReplaceFile, KeepsLinksAndPermissions)
 
 TEST_F(ReplaceFile, DoesNotReplaceAReadOnlyFile)
 {
-#ifdef __unix__
+#ifndef _WIN32
     if (::geteuid() == 0)
     {
         GTEST_SKIP() << "root may write every file";

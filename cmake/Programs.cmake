@@ -1,11 +1,12 @@
 # ==================================================================================================
 # Programs.cmake - settings of the executables on every platform (PLT-001, D-25)
 # ==================================================================================================
-# Purpose  : What a program needs beyond its code: UTF-8 as its code page on Windows, and for released
-#            programs the C++ runtime inside the program.
-# Inputs   : GFC_STATIC_RUNTIME  option (top-level CMakeLists.txt)
-# Provides : functions gfc_use_utf8(<target>) and gfc_make_self_contained(<target>); on Windows global
-#            compile and link options
+# Purpose  : What a program needs beyond its code: UTF-8 as its code page on Windows, Vulkan on macOS, and
+#            for released programs the C++ runtime inside the program.
+# Inputs   : GFC_STATIC_RUNTIME    option (top-level CMakeLists.txt)
+#            GFC_MOLTENVK_LIBRARY  on macOS, set by Dependencies.cmake
+# Provides : functions gfc_use_utf8(<target>), gfc_bring_vulkan(<target> <component>) and
+#            gfc_make_self_contained(<target>); on Windows global compile and link options
 # Usage    : include(Programs) in the top-level CMakeLists.txt, then e.g. gfc_use_utf8(gfc_cli)
 # ==================================================================================================
 
@@ -53,6 +54,29 @@ function (gfc_use_utf8 target)
     endif ()
 endfunction ()
 
+# --- Vulkan on macOS ------------------------------------------------------------------------------
+# Puts MoltenVK next to a program that draws with Vulkan, in the build folder and in the installed
+# component; needed only on macOS. GLFW opens Vulkan by the name libvulkan.1.dylib, which belongs to the
+# Vulkan loader. The loader chooses among several drivers; with a single one, MoltenVK can take its place.
+function (gfc_bring_vulkan target component)
+    if (NOT APPLE)
+        return()
+    endif ()
+    set(_folder "${PROJECT_BINARY_DIR}/vulkan")
+    file(COPY "${GFC_MOLTENVK_LIBRARY}" DESTINATION "${_folder}")
+    file(CREATE_LINK libMoltenVK.dylib "${_folder}/libvulkan.1.dylib" SYMBOLIC)
+    # @executable_path: the folder of the program, wherever the archive was unpacked.
+    set_target_properties(
+        ${target} PROPERTIES BUILD_RPATH "${_folder}" INSTALL_RPATH "@executable_path/../lib"
+    )
+    install(
+        DIRECTORY "${_folder}/"
+        DESTINATION lib
+        COMPONENT ${component}
+        USE_SOURCE_PERMISSIONS
+    )
+endfunction ()
+
 # --- C++ runtime ----------------------------------------------------------------------------------
 # Compiles the C++ runtime of GCC into a released program, so it runs on systems with an older GCC or none
 # (GFC_STATIC_RUNTIME, D-25).
@@ -65,5 +89,10 @@ function (gfc_make_self_contained target)
         target_link_options(${target} PRIVATE -static)
     else ()
         target_link_options(${target} PRIVATE -static-libstdc++ -static-libgcc)
+    endif ()
+    if (APPLE)
+        # std::format converts character sets with iconv, a library of macOS. The shared C++ runtime links
+        # it itself, the static one leaves it to the program.
+        target_link_libraries(${target} PRIVATE iconv)
     endif ()
 endfunction ()

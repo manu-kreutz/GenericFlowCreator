@@ -79,7 +79,7 @@ private:
         const std::optional<ui::Shortcut> shortcut = bench.commands().shortcut(info.id);
         const auto text_of = [](ui::Shortcut keys)
         {
-            return ui::toString(keys);
+            return ui::toString(keys, ui::KEYBOARD_NAMES);
         };
         const std::string label = waiting ? std::string{ "Press keys (Esc: cancel)" } : shortcut.transform(text_of).value_or("-");
         if (ImGui::Button(label.c_str()) && !waiting)

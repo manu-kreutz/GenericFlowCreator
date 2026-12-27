@@ -129,11 +129,28 @@ struct Shortcut
     [[nodiscard]] constexpr bool operator==(const Shortcut &) const = default;
 };
 
-/// @brief Writes a shortcut as shown in menus and stored in settings: modifiers in the order Ctrl, Shift,
-/// Alt, then the key, joined by '+'.
+/// The names of the modifier keys that differ between keyboards.
+struct ModifierNames
+{
+    std::string_view ctrl{ "Ctrl" }; ///< Modifiers::ctrl.
+    std::string_view alt{ "Alt" };   ///< Modifiers::alt.
+};
+
+/// The names on the keyboard of a Mac.
+inline constexpr ModifierNames MAC_MODIFIER_NAMES{ .ctrl = "Cmd", .alt = "Option" };
+
+/// The names on the keyboard of this system, for shortcuts shown to the user.
+#ifdef __APPLE__
+inline constexpr ModifierNames KEYBOARD_NAMES = MAC_MODIFIER_NAMES;
+#else
+inline constexpr ModifierNames KEYBOARD_NAMES{};
+#endif
+
+/// @brief Writes a shortcut: modifiers in the order Ctrl, Shift, Alt, then the key, joined by '+'.
 /// @param[in] shortcut  the shortcut.
+/// @param[in] names     KEYBOARD_NAMES to show it; without them as stored in settings, the same on every system.
 /// @return e.g. "Ctrl+Shift+Z".
-[[nodiscard]] std::string toString(const Shortcut & shortcut)
+[[nodiscard]] std::string toString(const Shortcut & shortcut, const ModifierNames & names = {})
 {
     std::string text;
     const auto add = [&text](std::string_view part)
@@ -143,7 +160,7 @@ struct Shortcut
     };
     if (shortcut.modifiers.ctrl)
     {
-        add("Ctrl");
+        add(names.ctrl);
     }
     if (shortcut.modifiers.shift)
     {
@@ -151,7 +168,7 @@ struct Shortcut
     }
     if (shortcut.modifiers.alt)
     {
-        add("Alt");
+        add(names.alt);
     }
     text += toString(shortcut.key);
     return text;

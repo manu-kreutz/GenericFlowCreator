@@ -139,6 +139,9 @@ void connectToTerminal()
 {
 #ifdef _WIN32
     return ::_fileno(stderr) < 0; // see connectToTerminal
+#elifdef __APPLE__
+    // Every Mac has a desktop. A program started from a terminal gets TERM, also if its output is redirected.
+    return ::isatty(STDERR_FILENO) == 0 && !core::getEnvVariable(core::EnvVarName{ "TERM" }).has_value();
 #else
     const core::EnvVarName x11_display{ "DISPLAY" };
     const core::EnvVarName wayland_display{ "WAYLAND_DISPLAY" };
