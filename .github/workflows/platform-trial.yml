@@ -1,5 +1,6 @@
 # Trial of further platforms (issue #40). Runs only on the branch trial/platforms, which is not merged. The steps are
 # those of macos.yml; each publishes its result as an annotation (tools/platform_trial/step.sh).
+# Attempt 15:31: the last one got no runner.
 name: Platform trial
 
 on:
