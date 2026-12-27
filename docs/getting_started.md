@@ -133,7 +133,7 @@ every node (`jq` is a command-line JSON processor, not part of the dev container
 gfc-cli evaluate --format json . | jq '.flows[].nodes[] | {id, failed: [.checks[] | select(.passed | not) | .message]}'
 ```
 
-The exit code stays 0 without errors and 1 with errors. All members are described in
+The checks of the flow itself are in `.flows[].checks`. The exit code stays 0 without errors and 1 with errors. All members are described in
 `schemas/gfc.report-1.schema.json`.
 
 ## Write libraries and flows in VS Code

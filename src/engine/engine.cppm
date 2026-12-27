@@ -25,7 +25,7 @@ struct NamedValue
     [[nodiscard]] bool operator==(const NamedValue &) const = default;
 };
 
-/// The outcome of one check of a node.
+/// The outcome of one check of a node, a link or the flow.
 struct CheckOutcome
 {
     core::Severity severity{}; ///< Severity of the check.
@@ -81,11 +81,23 @@ struct LinkResult
     [[nodiscard]] bool operator==(const LinkResult &) const = default;
 };
 
+/// What the checks of the flow itself found.
+struct FlowResult
+{
+    std::vector<CheckOutcome> checks; ///< Outcomes of the checks that could be evaluated, in flow order.
+    core::Diagnostics diagnostics;    ///< Why the others could not be evaluated (e.g. a node does not exist).
+
+    /// @brief Compares all members.
+    /// @return true if both objects are equal member by member.
+    [[nodiscard]] bool operator==(const FlowResult &) const = default;
+};
+
 /// The result of evaluating a flow.
 struct Evaluation
 {
     std::vector<NodeResult> nodes; ///< One result per node, in the order of `Flow::nodes`.
     std::vector<LinkResult> links; ///< One result per link with a type, in the order of `Flow::links`.
+    FlowResult flow;               ///< The checks of the flow itself.
 
     /// @brief Looks up the result of a node.
     /// @param[in] id  the node id.
@@ -219,6 +231,15 @@ enum class Section : std::uint8_t
     return core::error(location, std::move(message));
 }
 
+/// @brief Writes why a check could not be evaluated.
+/// @param[in] condition  the condition of the check, which tells the user which check it is.
+/// @param[in] reason     what is wrong.
+/// @return the message.
+[[nodiscard]] std::string checkProblem(std::string_view condition, std::string_view reason)
+{
+    return std::format("check '{}': {}", condition, reason);
+}
+
 /// @brief The links into every node by node id, as indices into `Flow::links`. A view of the flow (D-18).
 using IncomingLinks = std::map<std::string_view, std::vector<std::size_t>>;
 
@@ -331,6 +352,17 @@ private:
     return missing;
 }
 
+/// @brief The value of a parameter of a node or a link: its own value, else the default.
+/// @param[in] values     the node's or link's parameter values.
+/// @param[in] parameter  the parameter.
+/// @return the value as a scalar.
+[[nodiscard]] expr::Value parameterValue(const model::ParameterValues & values, const model::Parameter & parameter)
+{
+    const auto override_value = values.find(parameter.name);
+    const double value = override_value == values.end() ? parameter.default_value.value : override_value->second.value.value;
+    return expr::Value{ { value } };
+}
+
 /// @brief Builds the values of the parameters of a node or a link: its own value, else the default.
 /// @param[in] values      the node's or link's parameter values.
 /// @param[in] parameters  the parameters of its type.
@@ -340,9 +372,7 @@ private:
     expr::Environment environment;
     for (const model::Parameter & parameter : parameters)
     {
-        const auto override_value = values.find(parameter.name);
-        const double value = override_value == values.end() ? parameter.default_value.value : override_value->second.value.value;
-        environment.values.insert_or_assign(parameter.name, expr::Value{ { value } });
+        environment.values.insert_or_assign(parameter.name, parameterValue(values, parameter));
     }
     return environment;
 }
@@ -570,6 +600,23 @@ void storeOutput(OutputStore & store, std::string_view node, const model::Defini
     return computed;
 }
 
+/// @brief Evaluates one check.
+/// @param[in] catalog      the loaded libraries (for units in messages).
+/// @param[in] check        the check.
+/// @param[in] environment  the values its formulas see.
+/// @return whether it passed, with the message if not, or why its condition could not be evaluated.
+[[nodiscard]] std::expected<CheckOutcome, expr::FormulaError>
+    evaluateCheck(const model::Catalog & catalog, const model::Check & check, const expr::Environment & environment)
+{
+    const auto to_outcome = [&](const expr::Value & condition)
+    {
+        const bool passed = expr::isTrue(condition.elements.front());
+        std::string message = passed ? std::string{} : formatMessage(check.message, environment, catalog);
+        return CheckOutcome{ .severity = check.severity, .passed = passed, .message = std::move(message) };
+    };
+    return expr::evaluate(check.condition, environment).transform(to_outcome);
+}
+
 /// @brief Evaluates the checks of a node or a link.
 /// @param[in] catalog      the loaded libraries (for units in messages).
 /// @param[in] checks       the checks.
@@ -582,16 +629,14 @@ void evaluateChecks(const model::Catalog & catalog,
 {
     for (const model::Check & check : checks)
     {
-        const auto condition = expr::evaluate(check.condition, environment);
-        if (!condition.has_value())
+        auto outcome = evaluateCheck(catalog, check, environment);
+        if (!outcome.has_value())
         {
-            std::string message = std::format("check '{}': {}", check.condition.source, condition.error().message);
-            result.diagnostics.push_back(ruleError(ownerOf(result), "/checks", condition.error().column, std::move(message)));
+            std::string message = checkProblem(check.condition.source, outcome.error().message);
+            result.diagnostics.push_back(ruleError(ownerOf(result), "/checks", outcome.error().column, std::move(message)));
             continue;
         }
-        const bool passed = expr::isTrue(condition->elements.front());
-        std::string message = passed ? std::string{} : formatMessage(check.message, environment, catalog);
-        result.checks.push_back({ .severity = check.severity, .passed = passed, .message = std::move(message) });
+        result.checks.push_back(std::move(*outcome));
     }
 }
 
@@ -690,12 +735,139 @@ void evaluateChecks(const model::Catalog & catalog,
     return result;
 }
 
+/// @brief Looks up what a check of the flow names: a parameter, a value or an output field of a node.
+/// @param[in] catalog    the loaded libraries.
+/// @param[in] nodes      the nodes of the flow.
+/// @param[in] results    the results of the nodes, in flow order.
+/// @param[in] reference  the name, e.g. `main.P`; it was checked when the formula was compiled.
+/// @return the value, or std::nullopt if the node could not be evaluated that far.
+[[nodiscard]] std::optional<expr::Value> valueOf(const model::Catalog & catalog,
+                                                 const model::IndexedNodes & nodes,
+                                                 std::span<const NodeResult> results,
+                                                 const expr::Reference & reference)
+{
+    const auto position = nodes.findPosition(reference.name);
+    GFC_ASSERT(position.has_value() && reference.field.has_value()); // compileCheck rejects other names
+    const model::Node & node = nodes.all().at(*position);
+    const auto type = catalog.findNodeType(node.type);
+    GFC_ASSERT(type.has_value()); // compileCheck finds the name in the node's type
+    if (const auto parameter = type->findParameter(*reference.field))
+    {
+        return parameterValue(node.parameters, *parameter);
+    }
+    const NodeResult & result = results.at(*position);
+    for (const std::span<const NamedValue> values : { std::span{ result.values }, std::span{ result.outputs } })
+    {
+        if (const auto found = core::findFirst(values, *reference.field, &NamedValue::name))
+        {
+            return found->value;
+        }
+    }
+    return std::nullopt;
+}
+
+/// Looks up the value of a name in a check of the flow; std::nullopt if it was not computed.
+using ValueLookup = std::function_ref<std::optional<expr::Value>(const expr::Reference &)>;
+
+/// @brief Makes the values a formula names visible to it.
+/// @param[in] formula          the formula.
+/// @param[in] value_of         looks up the values.
+/// @param[in,out] environment  receives the values.
+/// @return nothing, or the first node whose value was not computed.
+[[nodiscard]] std::expected<void, expr::FormulaError>
+    addNamedValues(const expr::CheckedExpression & formula, ValueLookup value_of, expr::Environment & environment)
+{
+    for (const expr::Node & node : formula.syntax.nodes)
+    {
+        const auto reference = core::alternative<expr::Reference>(node.content);
+        if (!reference.has_value() || !reference->field.has_value()) // a name without a field is an index set
+        {
+            continue;
+        }
+        auto value = value_of(*reference);
+        if (!value.has_value())
+        {
+            std::string message = std::format("node '{}' could not be evaluated", reference->name);
+            return std::unexpected{ expr::FormulaError{ .message = std::move(message), .column = node.column } };
+        }
+        environment.values.insert_or_assign(expr::keyOf(*reference), std::move(*value));
+    }
+    return {};
+}
+
+/// @brief Builds the values the formulas of a check of the flow see. A value that only the message names may be
+/// missing; the message then shows "?" for it.
+/// @param[in] check     the compiled check.
+/// @param[in] value_of  looks up the values.
+/// @return the values, or the first node the condition needs whose value was not computed.
+[[nodiscard]] std::expected<expr::Environment, expr::FormulaError> checkEnvironment(const model::Check & check, ValueLookup value_of)
+{
+    expr::Environment environment;
+    for (const model::MessagePart & part : check.message)
+    {
+        if (const auto formula = core::alternative<expr::CheckedExpression>(part))
+        {
+            std::ignore = addNamedValues(*formula, value_of, environment);
+        }
+    }
+    const auto complete = [&environment]
+    {
+        return std::move(environment);
+    };
+    return addNamedValues(check.condition, value_of, environment).transform(complete);
+}
+
+/// @brief Evaluates the checks of the flow itself. Their formulas are compiled for the nodes the flow has now, so a
+/// check whose node was deleted reports that, and works again when the node is back.
+/// @param[in] catalog  the loaded libraries.
+/// @param[in] checks   the checks as they are written in the flow.
+/// @param[in] nodes    the nodes of the flow.
+/// @param[in] results  the results of the nodes, in flow order.
+/// @return one outcome or at least one error per check.
+[[nodiscard]] FlowResult evaluateFlowChecks(const model::Catalog & catalog,
+                                            std::span<const model::FlowCheck> checks,
+                                            const model::IndexedNodes & nodes,
+                                            std::span<const NodeResult> results)
+{
+    const auto value_of = [&](const expr::Reference & reference)
+    {
+        return valueOf(catalog, nodes, results, reference);
+    };
+    FlowResult result;
+    for (const auto [index, written] : core::indexed(checks))
+    {
+        const core::Location location = model::checkLocation({}, index);
+        const auto check = model::compileCheck(catalog, nodes, written, location);
+        if (!check.has_value())
+        {
+            for (const core::Diagnostic & error : check.error())
+            {
+                result.diagnostics.push_back(core::error(error.location, checkProblem(written.condition, error.message)));
+            }
+            continue;
+        }
+        const auto evaluate = [&](const expr::Environment & environment)
+        {
+            return evaluateCheck(catalog, *check, environment);
+        };
+        auto outcome = checkEnvironment(*check, value_of).and_then(evaluate);
+        if (!outcome.has_value())
+        {
+            core::Location condition = location.child("condition").at(outcome.error().column);
+            result.diagnostics.push_back(core::error(std::move(condition), checkProblem(written.condition, outcome.error().message)));
+            continue;
+        }
+        result.checks.push_back(std::move(*outcome));
+    }
+    return result;
+}
+
 } // namespace gfc::engine::detail
 
 export namespace gfc::engine {
 
-/// @brief Evaluates every node of a flow in data-flow order, then every link with a type. A node whose
-/// inputs could not be computed reports an error; the other nodes are still evaluated.
+/// @brief Evaluates every node of a flow in data-flow order, then every link with a type, then the checks of the
+/// flow. A node whose inputs could not be computed reports an error; the other nodes are still evaluated.
 /// @param[in] catalog  the loaded libraries.
 /// @param[in] flow     a flow built with the model's edit operations or `decodeFlow`.
 /// @return the results, or an error if the flow's links contain a cycle or unknown nodes.
@@ -718,7 +890,8 @@ export namespace gfc::engine {
     {
         links.push_back(detail::evaluateLink(catalog, evaluated, link, outputs));
     }
-    return Evaluation{ .nodes = std::move(results), .links = std::move(links) };
+    FlowResult checks = detail::evaluateFlowChecks(catalog, flow.checks, evaluated.nodes(), results);
+    return Evaluation{ .nodes = std::move(results), .links = std::move(links), .flow = std::move(checks) };
 }
 
 } // namespace gfc::engine

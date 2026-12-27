@@ -46,7 +46,9 @@ gfc-cli evaluate --format json examples > report.json   # shortened below
           "diagnostics": []
         }
       ],
-      "links": []
+      "links": [],
+      "checks": [ { "severity": "error", "passed": true } ],
+      "diagnostics": []
     }
   ]
 }
@@ -55,7 +57,8 @@ gfc-cli evaluate --format json examples > report.json   # shortened below
 - **Values** are exact and in the SI unit without a prefix (`W`, not `kW`), so a script can calculate with them. A
   value over an index set has one element per label.
 - **Problems** in files are in the `diagnostics` of the report, with file, JSON pointer and formula column. A node or
-  link that could not be evaluated has its own `diagnostics`; failed rules are in `checks`.
+  link that could not be evaluated has its own `diagnostics`; failed rules are in `checks`. The
+  `checks` and `diagnostics` next to `nodes` and `links` belong to the checks of the flow itself.
 - **Order:** nodes and links are listed as in the flow, not as a tree.
 - Every member is described in `schemas/gfc.report-1.schema.json`. Later releases may add members.
 

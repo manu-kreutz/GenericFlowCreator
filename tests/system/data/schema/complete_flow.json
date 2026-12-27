@@ -9,5 +9,8 @@
   "links": [
     { "from": "sub.supply", "to": "main.inputs[1]", "type": "cable.long", "label": "Feed", "parameters": { "length": "75 m" } }
   ],
+  "checks": [
+    { "condition": "max(main.I_sum) <= main.I_max", "severity": "warning", "message": "{max(main.I_sum)} is more than {main.I_max}" }
+  ],
   "layout": { "nodes": { "main": { "x": 1, "y": 2 } } }
 }

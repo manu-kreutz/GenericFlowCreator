@@ -85,6 +85,7 @@ scalar, or vector over an index set (`power[phases]`).
 | `checks` (`condition`, `{…}` in `message`) | the above plus output pin fields |
 | link type `values[i].formula` | parameters, carried fields by bare name (`S`), values `0 … i-1`, index sets |
 | link type `checks`, `caption` | the same with all values |
+| flow `checks` | `<node id>.<parameter or value>`, `<node id>.<output pin>.<field>`, index sets |
 
 Output pin fields are written by `outputs`, never read by values or outputs.
 

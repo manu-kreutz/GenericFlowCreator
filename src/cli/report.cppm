@@ -215,7 +215,7 @@ void addText(data::Object & object, std::string key, std::string_view text)
 /// @brief Encodes the results of a flow.
 /// @param[in] workspace  the loaded documents.
 /// @param[in] evaluated  the evaluation of one of its flows.
-/// @return the path of the flow, its nodes and its links with a type, in flow order.
+/// @return the path of the flow, its nodes and its links with a type, in flow order, and its own checks.
 [[nodiscard]] data::Value encodeFlowResults(const app::Workspace & workspace, const EvaluatedFlow & evaluated)
 {
     const auto & [path, flow] = workspace.flows.at(evaluated.flow);
@@ -228,6 +228,8 @@ void addText(data::Object & object, std::string key, std::string_view text)
     object.push_back(textMember("path", path.string()));
     object.push_back({ .key = "nodes", .value = data::Value{ std::move(nodes) } });
     object.push_back({ .key = "links", .value = data::Value{ encodeLinks(flow, evaluated.evaluation.links, workspace.catalog) } });
+    object.push_back(checksMember(evaluated.evaluation.flow.checks));
+    object.push_back(diagnosticsMember(evaluated.evaluation.flow.diagnostics));
     return data::Value{ std::move(object) };
 }
 

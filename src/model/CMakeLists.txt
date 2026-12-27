@@ -23,6 +23,7 @@ target_sources(
            definitions.cppm
            edit.cppm
            flow.cppm
+           flow_checks.cppm
            flow_io.cppm
            library_io.cppm
            reader.cppm

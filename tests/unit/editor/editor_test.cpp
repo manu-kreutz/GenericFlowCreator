@@ -346,6 +346,8 @@ TEST(FlowChange, LeadsFromEveryVersionOfAFlowToTheNextAndBack)
     versions.push_back(flow);
     flow.schema = "flow.schema.json";
     versions.push_back(flow);
+    flow.checks.push_back({ .condition = "a.P > 0 W", .message = "no power" });
+    versions.push_back(flow);
     versions.emplace_back();
 
     for (const auto & [before, after] : versions | std::views::pairwise)

@@ -219,6 +219,7 @@ public:
         change._libraries = ListChange<std::string>::between(before.libraries, after.libraries);
         change._nodes = ListChange<model::Node>::between(before.nodes, after.nodes);
         change._links = ListChange<model::Link>::between(before.links, after.links);
+        change._checks = ListChange<model::FlowCheck>::between(before.checks, after.checks);
         change._layout = LayoutChange::between(before.layout, after.layout);
         return change;
     }
@@ -234,6 +235,7 @@ public:
         _libraries.apply(flow.libraries);
         _nodes.apply(flow.nodes);
         _links.apply(flow.links);
+        _checks.apply(flow.checks);
         _layout.apply(flow.layout);
     }
 
@@ -248,6 +250,7 @@ public:
         _libraries.revert(flow.libraries);
         _nodes.revert(flow.nodes);
         _links.revert(flow.links);
+        _checks.revert(flow.checks);
         _layout.revert(flow.layout);
     }
 
@@ -256,6 +259,7 @@ private:
     ListChange<std::string> _libraries;                         ///< The libraries that differ.
     ListChange<model::Node> _nodes;                             ///< The nodes that differ.
     ListChange<model::Link> _links;                             ///< The links that differ.
+    ListChange<model::FlowCheck> _checks;                       ///< The checks that differ.
     LayoutChange _layout;                                       ///< The layout data that differs.
 };
 

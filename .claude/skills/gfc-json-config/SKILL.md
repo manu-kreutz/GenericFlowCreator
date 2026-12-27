@@ -62,7 +62,7 @@ Steps 1–7 describe creating a document. To change one, follow
    values (in dependency order) → outputs (every field of every output pin) → checks. Per link type:
    carried pin type → connectors → parameters → values → checks → caption → variants. See
    [reference/library.md](reference/library.md) and [reference/formulas.md](reference/formulas.md).
-   For a flow: nodes → links. See [reference/flow.md](reference/flow.md).
+   For a flow: nodes → links → checks. See [reference/flow.md](reference/flow.md).
 4. **Write the file** with 2-space indentation, LF, final newline, members in the documented order,
    short items on one line (JSN-080 … JSN-083). Name a library file `<library id>.json`.
 5. **Validate with the real decoder** and fix every error until it reports `0 error(s)`:

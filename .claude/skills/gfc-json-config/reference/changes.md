@@ -19,14 +19,15 @@ A change has two risks: it breaks the file itself, or it breaks (or silently cha
 - Change only what was asked; keep ids, order and formatting of everything else (JSN-083: GFC never
   sorts arrays, and the order of `values` and `nodes` carries meaning).
 - Keep a flow's `layout` exactly as it is; the GUI owns it. A node you add simply has no position yet.
-- Removing a flow node: remove its links too. Renaming a node id: rename it in every link.
+- Removing a flow node: remove its links too, and ask what to do with `checks` that name it. Renaming a node id:
+  rename it in every link and in the `checks`.
 - Changing a link's `type`: remove the `parameters` the new type does not declare. Removing the `type`:
   remove all its `parameters`.
 - Setting a flow parameter back to its default: remove the entry (JSN-064).
 - Adding a field to a pin type: every node type with an **output** pin of that type needs a new
   `outputs` entry, in this library and in libraries loaded after it.
 - Renaming a value or parameter inside a node type or link type: update every formula and `{…}` in its
-  messages that reads it; for a link type also the `caption` and the `defaults` of every variant.
+  messages that reads it, and the `checks` of flows that name it; for a link type also the `caption` and the `defaults` of every variant.
 - Renaming a pin type or one of its fields: update the `carries` and the formulas of link types too. A new
   field must not have the name of a parameter or value of a link type that carries the pin type.
 - Changing a link type changes all its variants, except defaults and connectors they override.

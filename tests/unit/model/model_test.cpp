@@ -306,6 +306,132 @@ TEST(Flow, RejectsInvalidDocuments)
     EXPECT_EQ(flowError(R"("format")", R"("$schema": 1, "format")"), "expected a string, got number");
 }
 
+/// @brief Decodes the test flow with checks.
+/// @param[in] checks  the content of the "checks" array.
+/// @return the flow, or the errors.
+[[nodiscard]] std::expected<Flow, gfc::core::Diagnostics> flowWithChecks(std::string_view checks)
+{
+    std::string text{ FLOW };
+    text.insert(1, std::format(R"("checks": [{}],)", checks));
+    return gfc::model::decodeFlow(catalog(), parse(text), "flow.json");
+}
+
+/// @brief Finds the errors in the formulas of a check of the test flow.
+/// @param[in] condition  the condition.
+/// @param[in] message    the message.
+/// @return the errors as they are printed.
+[[nodiscard]] std::vector<std::string> checkErrors(std::string_view condition, std::string_view message = "x")
+{
+    const Catalog loaded = catalog();
+    Flow flow = gfc::model::decodeFlow(loaded, parse(FLOW), "flow.json").value();
+    flow.nodes.push_back({ .id = "food court", .type = "load", .label = {}, .parameters = {} });
+    flow.nodes.push_back({ .id = "1", .type = "load", .label = {}, .parameters = {} });
+    flow.checks.push_back({ .condition = std::string{ condition }, .message = std::string{ message } });
+    return gfc::model::checkErrors(loaded, flow, "flow.json") | std::views::transform(gfc::core::format) | std::ranges::to<std::vector>();
+}
+
+/// @brief Lists the only error of a check, for comparisons.
+using OneError = std::vector<std::string>;
+
+TEST(FlowChecks, AreKeptAsWritten)
+{
+    const auto flow = flowWithChecks(R"({ "condition": "nobody.P < 1 W", "message": "{", "severity": "info" },
+                                        { "condition": "max(h.total) <= h.limit", "message": "{h.total}" })");
+
+    ASSERT_TRUE(flow.has_value()); // formulas that do not fit do not keep the flow from being opened
+    ASSERT_EQ(flow->checks.size(), 2U);
+    EXPECT_EQ(flow->checks.front().severity, gfc::core::Severity::INFO);
+    EXPECT_EQ(flow->checks.back().severity, gfc::core::Severity::ERROR);
+    const Catalog loaded = catalog();
+    const gfc::data::Value encoded = gfc::model::encodeFlow(loaded, *flow);
+    EXPECT_EQ(gfc::model::decodeFlow(loaded, encoded, "again"), flow);
+    EXPECT_EQ(encoded.asObject()->at(4).key, "checks"); // between the links and the layout
+    EXPECT_FALSE(encoded.find("checks")->asArray()->back().find("severity").has_value());
+}
+
+TEST(FlowChecks, AreLeftOutIfThereAreNone)
+{
+    const Catalog loaded = catalog();
+    const auto flow = gfc::model::decodeFlow(loaded, parse(FLOW), "flow.json");
+    ASSERT_TRUE(flow.has_value());
+    EXPECT_FALSE(gfc::model::encodeFlow(loaded, *flow).find("checks").has_value());
+}
+
+TEST(FlowChecks, MustHaveTheRightMembers)
+{
+    const auto error = [](std::string_view checks)
+    {
+        const auto flow = flowWithChecks(checks);
+        return flow.has_value() ? std::string{ "<no error>" } : gfc::core::format(flow.error().front());
+    };
+    EXPECT_EQ(error(R"({ "message": "x" })"), "flow.json:/checks/0: error: missing member 'condition'");
+    EXPECT_EQ(error(R"({ "condition": "1 > 0" })"), "flow.json:/checks/0: error: missing member 'message'");
+    EXPECT_EQ(error(R"({ "condition": "1 > 0", "message": "x", "node": "a" })"), "flow.json:/checks/0/node: error: unknown member 'node'");
+    EXPECT_EQ(error(R"({ "condition": "1 > 0", "message": "x", "severity": "bad" })"),
+              "flow.json:/checks/0/severity: error: severity must be 'error', 'warning' or 'info', got 'bad'");
+    EXPECT_EQ(error("5"), "flow.json:/checks/0: error: expected an object, got number");
+    EXPECT_EQ(flowError(R"("nodes")", R"("checks": {}, "nodes")"), "expected an array, got object");
+}
+
+TEST(FlowChecks, ReadParametersValuesAndOutputFieldsOfNodes)
+{
+    EXPECT_EQ(checkErrors("max(h.total) <= h.limit"), OneError{});
+    EXPECT_EQ(checkErrors("h.out.P[L1] + sum(a.out.P) > 0 W", "{h.out.P} {{}} {a.P}"), OneError{});
+    EXPECT_EQ(checkErrors("sum(positions(phases)) > 0"), OneError{});
+}
+
+TEST(FlowChecks, ReportNamesThatDoNotExist)
+{
+    EXPECT_EQ(checkErrors("1 W < zz.P"), OneError{ "flow.json:/checks/0/condition:7: error: node 'zz' does not exist" });
+    EXPECT_EQ(checkErrors("a.Q > 0 W"),
+              OneError{ "flow.json:/checks/0/condition:1: error: node 'a' (load) has no parameter, value or output field 'Q'" });
+    EXPECT_EQ(checkErrors("P > 0 W"),
+              OneError{ "flow.json:/checks/0/condition:1: error: unknown name 'P': a check of a flow names a node first, as in 'node.P'" });
+    EXPECT_EQ(checkErrors("sum(h[*].total) > 0 W"),
+              OneError{ "flow.json:/checks/0/condition:5: error: 'h' is a node, not a pin group: write 'h.total'" });
+}
+
+TEST(FlowChecks, ReportNodesOfAnUnknownType)
+{
+    Flow flow; // built by hand: a loaded or edited flow only has nodes of known types
+    flow.nodes.push_back({ .id = "a", .type = "nope", .label = {}, .parameters = {} });
+    flow.checks.push_back({ .condition = "a.P > 0 W", .message = "x" });
+
+    const gfc::core::Diagnostics errors = gfc::model::checkErrors(catalog(), flow, "flow.json");
+
+    ASSERT_EQ(errors.size(), 1U);
+    EXPECT_EQ(errors.front().message, "node 'a' (nope) has no parameter, value or output field 'P'");
+}
+
+TEST(FlowChecks, ReportErrorsInConditionAndMessage)
+{
+    EXPECT_EQ(checkErrors("a.P", "{zz.P}"),
+              (std::vector<std::string>{
+                  "flow.json:/checks/0/condition:1: error: a condition must be a scalar boolean, got power",
+                  "flow.json:/checks/0/message:1: error: node 'zz' does not exist",
+              }));
+    EXPECT_EQ(checkErrors("a.P > 1 A"), OneError{ "flow.json:/checks/0/condition:5: error: cannot compare power and current" });
+}
+
+TEST(FlowChecks, AskForAnotherIdIfFormulasCannotNameANode)
+{
+    const auto unusable = [](std::string_view id, std::size_t column)
+    {
+        return OneError{
+            std::format("flow.json:/checks/0/condition:{}: error: formulas cannot name the node '{}': give it an id of letters, "
+                        "digits and '_' that does not start with a digit and is not 'and', 'or' or 'not'",
+                        column,
+                        id),
+        };
+    };
+    EXPECT_EQ(checkErrors("food court.P > 0 W"), unusable("food court", 1));
+    EXPECT_EQ(checkErrors("a.P > 1.P"), unusable("1", 7));
+    // The digit is part of a number, of another name or of a whole number here.
+    EXPECT_EQ(checkErrors("a.P > 1.5"), OneError{ "flow.json:/checks/0/condition:5: error: cannot compare power and unnamed 1" });
+    EXPECT_EQ(checkErrors("a1.P > 0 W"), OneError{ "flow.json:/checks/0/condition:1: error: node 'a1' does not exist" });
+    EXPECT_EQ(checkErrors("a.P > 1"), OneError{ "flow.json:/checks/0/condition:5: error: cannot compare power and unnamed 1" });
+}
+
 TEST(PinRef, ParsesAndFormats)
 {
     EXPECT_EQ(gfc::model::parsePinRef("n.p"), (PinRef{ .node = "n", .pin = "p", .index = 0 }));

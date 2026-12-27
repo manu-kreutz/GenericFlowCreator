@@ -7,6 +7,7 @@ import :definitions;
 import :edit;
 import :flow;
 import :reader;
+import :rules;
 
 export namespace gfc::model {
 
@@ -180,6 +181,31 @@ void decodeLinks(ObjectReader & root, const Catalog & catalog, FlowBuilder & bui
     }
 }
 
+/// @brief Reads the optional "checks" member of a flow document. The formulas are kept as text: one that does not
+/// fit the flow is reported by `checkErrors` and does not keep the flow from being opened.
+/// @param[in,out] root  the flow document; receives errors.
+/// @param[in,out] flow  receives the checks.
+void decodeChecks(ObjectReader & root, Flow & flow)
+{
+    const auto checks = root.array("checks", Presence::OPTIONAL);
+    if (!checks.has_value())
+    {
+        return;
+    }
+    for (const auto [index, element] : core::indexed(*checks))
+    {
+        ObjectReader reader = root.child(element, root.at("checks").child(index));
+        if (auto check = readCheck(reader))
+        {
+            flow.checks.push_back({
+                .condition = std::move(check->condition),
+                .severity = check->severity,
+                .message = std::move(check->message),
+            });
+        }
+    }
+}
+
 /// @brief Appends the label and the parameters of a node or a link to its object, if there are any.
 /// @param[in,out] object  the node or link object.
 /// @param[in] label       the label.
@@ -242,6 +268,22 @@ void encodeLabelAndParameters(data::Object & object, const std::string & label, 
     return flow.links | std::views::transform(encode_link) | std::ranges::to<data::Array>();
 }
 
+/// @brief Encodes one check of a flow.
+/// @param[in] check  the check.
+/// @return the check object; the severity only if it is not the default.
+[[nodiscard]] data::Value encodeCheck(const FlowCheck & check)
+{
+    data::Object object{
+        { .key = "condition", .value = data::Value{ check.condition } },
+    };
+    if (check.severity != DEFAULT_CHECK_SEVERITY)
+    {
+        object.push_back({ .key = "severity", .value = data::Value{ std::string{ core::toString(check.severity) } } });
+    }
+    object.push_back({ .key = "message", .value = data::Value{ check.message } });
+    return data::Value{ std::move(object) };
+}
+
 } // namespace gfc::model::detail
 
 export namespace gfc::model {
@@ -274,6 +316,7 @@ export namespace gfc::model {
     detail::decodeLinks(root, catalog, builder);
     Flow flow = std::move(builder).finish();
     flow.schema = detail::schemaAddress(root);
+    detail::decodeChecks(root, flow);
     if (const auto layout = root.optional("layout"))
     {
         flow.layout = *layout;
@@ -310,6 +353,11 @@ export namespace gfc::model {
     if (!flow.schema.empty())
     {
         document.insert(document.begin(), { .key = "$schema", .value = data::Value{ flow.schema } });
+    }
+    if (!flow.checks.empty())
+    {
+        auto checks = flow.checks | std::views::transform(detail::encodeCheck) | std::ranges::to<data::Array>();
+        document.push_back({ .key = "checks", .value = data::Value{ std::move(checks) } });
     }
     if (!flow.layout.isNull())
     {
