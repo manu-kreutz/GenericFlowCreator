@@ -169,20 +169,6 @@ TEST(EditorLayer, OpensDroppedFilesAndIgnoresOtherEvents)
     EXPECT_TRUE(layer.session().document().hasFlow());
 }
 
-TEST(EditorLayer, QuitsOnCtrlQ)
-{
-    const HeadlessImGui imgui;
-    AppContext context = customChromeContext();
-    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT };
-    HeadlessImGui::frame(layer, context);
-
-    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
-    ImGui::GetIO().AddKeyEvent(ImGuiKey_Q, true);
-    HeadlessImGui::frame(layer, context);
-
-    EXPECT_TRUE(context.closeRequested());
-}
-
 /// @brief Clicks with the left mouse button: one frame to move there, one to press and one to release.
 /// @param[in,out] layer     the editor layer.
 /// @param[in,out] context   the application services.
@@ -197,19 +183,39 @@ void click(EditorLayer & layer, AppContext & context, ImVec2 position)
     HeadlessImGui::frame(layer, context);
 }
 
+/// @brief Holds or releases the key that a user holds for shortcuts: Ctrl, or Cmd on a Mac.
+/// @param[in] held  true to hold it.
+void holdCtrl(bool held)
+{
+    ImGuiIO & io = ImGui::GetIO();
+    io.AddKeyEvent(io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, held);
+}
+
 /// @brief Presses a key chord for one frame and releases it in the next.
 /// @param[in,out] layer    the editor layer.
 /// @param[in,out] context  the application services.
 /// @param[in]     key      the key.
-/// @param[in]     ctrl     whether Ctrl is held.
+/// @param[in]     ctrl     whether Ctrl is held (Cmd on a Mac).
 void pressKey(EditorLayer & layer, AppContext & context, ImGuiKey key, bool ctrl)
 {
-    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, ctrl);
+    holdCtrl(ctrl);
     ImGui::GetIO().AddKeyEvent(key, true);
     HeadlessImGui::frame(layer, context);
     ImGui::GetIO().AddKeyEvent(key, false);
-    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    holdCtrl(false);
     HeadlessImGui::frame(layer, context);
+}
+
+TEST(EditorLayer, QuitsOnCtrlQ)
+{
+    const HeadlessImGui imgui;
+    AppContext context = customChromeContext();
+    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT };
+    HeadlessImGui::frame(layer, context);
+
+    pressKey(layer, context, ImGuiKey_Q, true);
+
+    EXPECT_TRUE(context.closeRequested());
 }
 
 /// @brief The window requests other than titles since the last call.
@@ -921,12 +927,12 @@ TEST_F(ExampleLayer, SelectsTheNodesInADraggedBox)
     const gfc::ui::Rect light = scene.rect(*scene.find("light"));
     const gfc::ui::Vec2 margin{ .x = 4.0F, .y = 4.0F };
 
-    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true); // a plain drag on the background pans
+    holdCtrl(true); // a plain drag on the background pans
     leftButtonAt(layer, context, inView(layer, light.min - margin), true);
     leftButtonAt(layer, context, inView(layer, light.center()), true);
     leftButtonAt(layer, context, inView(layer, light.max + margin), true); // the box is drawn while dragging
     leftButtonAt(layer, context, inView(layer, light.max + margin), false);
-    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    holdCtrl(false);
 
     EXPECT_EQ(layer.session().document().state().selection, (gfc::editor::Selection{ "light" }));
 }
@@ -2042,21 +2048,34 @@ TEST(Keys, MapEveryKeyToItsOwnImGuiKey)
     EXPECT_EQ(gfc::gui::imguiKey(gfc::ui::Key::PLUS), ImGuiKey_Equal);
 }
 
-TEST(Keys, ReadThePressedShortcut)
+/// @brief Presses F8 with a modifier key and reads the shortcut.
+/// @param[in] mac       whether the keyboard is that of a Mac.
+/// @param[in] modifier  the modifier key held on it.
+/// @return what the application takes the keys for.
+[[nodiscard]] std::optional<gfc::ui::Shortcut> shortcutOfF8(bool mac, ImGuiKey modifier)
 {
     const HeadlessImGui imgui;
+    ImGui::GetIO().ConfigMacOSXBehaviors = mac; // as Dear ImGui sets it on a Mac
     ImGui::NewFrame();
     EXPECT_EQ(gfc::gui::pressedShortcut(), std::nullopt);
     ImGui::Render();
 
-    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    ImGui::GetIO().AddKeyEvent(modifier, true);
     ImGui::GetIO().AddKeyEvent(ImGuiKey_F8, true);
     ImGui::NewFrame();
     const std::optional<gfc::ui::Shortcut> pressed = gfc::gui::pressedShortcut();
     ImGui::Render();
+    return pressed;
+}
 
-    const gfc::ui::Shortcut expected{ .key = gfc::ui::Key::F8, .modifiers = { .ctrl = true, .shift = false, .alt = false } };
-    EXPECT_EQ(pressed, expected);
+// The same shortcuts work on every system: with Ctrl, and with Cmd on a Mac, where Ctrl is not used for them.
+TEST(Keys, ReadThePressedShortcut)
+{
+    const gfc::ui::Shortcut with_ctrl{ .key = gfc::ui::Key::F8, .modifiers = { .ctrl = true, .shift = false, .alt = false } };
+    const gfc::ui::Shortcut without{ .key = gfc::ui::Key::F8, .modifiers = {} };
+    EXPECT_EQ(shortcutOfF8(false, ImGuiMod_Ctrl), with_ctrl);
+    EXPECT_EQ(shortcutOfF8(true, ImGuiMod_Super), with_ctrl);
+    EXPECT_EQ(shortcutOfF8(true, ImGuiMod_Ctrl), without);
 }
 
 TEST(WorkArea, IsSplitIntoDockspaceAndStatusBar)

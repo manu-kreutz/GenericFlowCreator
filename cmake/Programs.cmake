@@ -90,4 +90,9 @@ function (gfc_make_self_contained target)
     else ()
         target_link_options(${target} PRIVATE -static-libstdc++ -static-libgcc)
     endif ()
+    if (APPLE)
+        # std::format converts character sets with iconv, a library of macOS. The shared C++ runtime links
+        # it itself, the static one leaves it to the program.
+        target_link_libraries(${target} PRIVATE iconv)
+    endif ()
 endfunction ()

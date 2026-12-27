@@ -142,12 +142,12 @@ if (GFC_BUILD_GUI)
     )
     target_link_libraries(imgui PUBLIC glfw Vulkan::Headers)
     if (APPLE)
-        # GCC cannot read the headers of macOS that this file includes; see cocoa_types.h.
+        # GCC cannot read the headers of macOS that this file includes; see cocoa_types.hpp.
         set_source_files_properties(
             "${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp"
             PROPERTIES COMPILE_DEFINITIONS GLFW_NATIVE_INCLUDE_NONE
                        COMPILE_OPTIONS
-                       "-include;${PROJECT_SOURCE_DIR}/src/gui/backend/imgui/cocoa_types.h"
+                       "-include;${PROJECT_SOURCE_DIR}/src/gui/backend/imgui/cocoa_types.hpp"
         )
     endif ()
     # Plain C++ without modules: skip the module dependency scan, which only costs build time.
