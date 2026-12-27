@@ -57,6 +57,7 @@ target_sources(gfc_gui PRIVATE FILE_SET CXX_MODULES FILES desktop.cppm)
 set_target_properties(gfc_gui PROPERTIES OUTPUT_NAME GenericFlowCreator)
 target_link_libraries(gfc_gui PRIVATE gfc::gui_app gfc::io_json gfc::core gfc::project_warnings)
 gfc_use_utf8(gfc_gui)
+gfc_bring_vulkan(gfc_gui gui)
 # Graphics drivers may load a shared libstdc++ into the same process; the two do not meet, because Vulkan is
 # a C interface and the program exports no C++ symbols (D-25).
 gfc_make_self_contained(gfc_gui)
@@ -90,3 +91,6 @@ gfc_install_licenses(
     inter_font
     jetbrains_mono_font
 )
+if (APPLE)
+    gfc_install_licenses(gui MoltenVK)
+endif ()
