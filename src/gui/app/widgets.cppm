@@ -38,6 +38,24 @@ void wrappedText(std::string_view text)
     ImGui::PopTextWrapPos();
 }
 
+/// @brief Shows text that can be chosen, wrapped at the right edge of the window (ImGui::Selectable draws one line).
+/// @param[in] id    the ImGui id; "##" starts an id that is not shown.
+/// @param[in] text  the UTF-8 text, in the style's text colour; every line of it can be clicked.
+/// @return true if the text was chosen in this frame.
+[[nodiscard]] bool wrappedSelectable(const char * id, std::string_view text)
+{
+    const char * const begin = ui::imgui::beginOf(text);
+    const char * const end = ui::imgui::endOf(text);
+    const ImVec2 position = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float height = ImGui::CalcTextSize(begin, end, false, width).y;
+    const bool chosen = ImGui::Selectable(id, false, ImGuiSelectableFlags_None, { 0.0F, height }); // 0: the full width
+    // Drawn after the selectable, whose highlight would cover the text otherwise.
+    const ImU32 color = ImGui::GetColorU32(ImGuiCol_Text);
+    ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), ImGui::GetFontSize(), position, color, begin, end, width);
+    return chosen;
+}
+
 /// @brief Shows a tooltip with wrapped text while the last item is hovered.
 /// @param[in] text  the UTF-8 text; nothing is shown if it is empty.
 void itemTooltip(std::string_view text)
