@@ -7,11 +7,11 @@ warnings, dependencies and the tool targets `docs`, `tidy` and `coverage`. The t
 | File | What it does | Requirements |
 |------|--------------|--------------|
 | [CPM.cmake](CPM.cmake) | Downloads the pinned CPM.cmake package manager | PLT-007 |
-| [Dependencies.cmake](Dependencies.cmake) | Fetches spdlog, nlohmann/json, mp-units, GoogleTest at fixed versions | PLT-007, §11 |
+| [Dependencies.cmake](Dependencies.cmake) | Fetches spdlog, nlohmann/json, mp-units, GoogleTest and, for the GUI, GLFW, Dear ImGui, the fonts and MoltenVK (macOS) at fixed versions | PLT-007, §11 |
 | [Licenses.cmake](Licenses.cmake) | Installs the licence texts of the libraries a program contains | DEP-014 |
 | [Contracts.cmake](Contracts.cmake) | Enables C++26 contracts and selects the evaluation semantic | LNG-003, LNG-004 |
 | [Hardening.cmake](Hardening.cmake) | Standard library assertions, stack protection, CET (x86_64), PAC and BTI (ARM64), full RELRO (Linux), ASLR and DEP (Windows) | LNG-010 |
-| [Programs.cmake](Programs.cmake) | Settings of the executables: UTF-8 on Windows ([windows](windows)), C++ runtime inside released programs | PLT-001, D-25 |
+| [Programs.cmake](Programs.cmake) | Settings of the executables: UTF-8 on Windows ([windows](windows)), MoltenVK on macOS, C++ runtime inside released programs | PLT-001, D-25 |
 | [Sanitizers.cmake](Sanitizers.cmake) | AddressSanitizer, UndefinedBehaviorSanitizer, ThreadSanitizer | LNG-009 |
 | [Coverage.cmake](Coverage.cmake) | gcov instrumentation and the `coverage` report target (goal 95 %, gate 94 %) | TST-002 |
 | [ResetCoverage.cmake](ResetCoverage.cmake) | Script: deletes old coverage counters before a test run | TST-002 |

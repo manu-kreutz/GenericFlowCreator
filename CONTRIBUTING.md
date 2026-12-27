@@ -22,7 +22,7 @@ security problems privately as described in the
 
    | Workflow | Jobs |
    |----------|------|
-   | CI       | build + tests on Linux (`gcc-debug`, `gcc-release`, each on x86_64 and ARM64) and on Windows (`gcc-release`, x86_64), coverage ≥ 94 % branch coverage (goal 95 %, Codecov) |
+   | CI       | build + tests on Linux (`gcc-debug`, `gcc-release`, each on x86_64 and ARM64), on Windows (`gcc-release`, x86_64) and on macOS (`macos-release`, ARM64), coverage ≥ 94 % branch coverage (goal 95 %, Codecov) |
    | Quality  | pre-commit, clang-tidy, ASan + UBSan, TSan, fuzzing |
 
    PRs that change only documentation (Markdown, `docs/`, issue and PR templates) skip the build,
@@ -77,6 +77,21 @@ cmake --workflow --preset gcc-release                                      # bui
 tools/package.sh build/gcc-release gui gfc-gui-windows-x86_64              # the archive in dist/
 ```
 
+### On macOS
+
+The dev container works on a Mac, too. To build a program for macOS itself (Apple Silicon), install
+[Homebrew](https://brew.sh) and the tools below. The build downloads MoltenVK, so no Vulkan package is needed. The presets
+for macOS use the GCC of Homebrew instead of Apple's compiler, which cannot build GFC (PLT-004):
+
+```bash
+brew install gcc@16 cmake ninja
+cmake --workflow --preset macos-debug                                      # build + tests; or macos-release
+build/macos-debug/src/gui/app/GenericFlowCreator examples                  # the node editor
+tools/package.sh build/macos-release gui gfc-gui-macos-arm64               # the archive in dist/
+```
+
+Two tests need the Python package `jsonschema` and are skipped without it.
+
 ## Dependencies
 
 A new or updated dependency also needs its entry in `THIRD_PARTY_LICENSES.md` (DEP-014); the pre-commit hook
@@ -94,10 +109,11 @@ A new or updated dependency also needs its entry in `THIRD_PARTY_LICENSES.md` (D
    ```
 
 3. The **Release** workflow checks that the tag equals the CMake version, builds and tests
-   `gcc-release` on Linux (x86_64 and ARM64) and Windows (x86_64), packages `gfc-cli` and the node editor into
-   self-contained archives for each (`tools/package.sh`) and creates a **draft** release. The node editor is started from
-   its archive, on Linux on a virtual display (`tools/smoke_test_gui.sh`, `tools/smoke_test_gui_windows.sh`). The release notes contain the install instructions and
-   every merged PR, grouped by label and crediting each author and first-time contributor.
+   the release preset on Linux (x86_64 and ARM64), Windows (x86_64) and macOS (ARM64), packages `gfc-cli` and the node
+   editor into self-contained archives for each (`tools/package.sh`) and creates a **draft** release. The node editor is
+   started from its archive, on Linux on a virtual display (`tools/smoke_test_gui.sh`, and `smoke_test_gui_windows.sh`
+   and `smoke_test_gui_macos.sh` next to it). The release notes contain the install instructions and every merged PR,
+   grouped by label and crediting each author and first-time contributor.
 4. The **Packages** workflow publishes the image `ghcr.io/manu-kreutz/gfc:<X.Y.Z>` and `:<X.Y>` for
    x86_64 and ARM64, once both have been tested. Every push to `main` also updates `:latest`.
 5. Write the **Highlights** section of the draft and publish it.
