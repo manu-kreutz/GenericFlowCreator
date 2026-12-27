@@ -46,6 +46,8 @@ scalar, or vector over an index set (`power[phases]`).
 - Fields with `over` and `positions(set)` are vectors. Operations between a vector and a scalar apply
   per element; two vectors must share the index set.
 - `sum min max avg` of a vector give a scalar (`sum(S_phase)`).
+- `min` and `max` with **two** arguments compare them element by element: `max(P, 1 kW)` of a vector is
+  a vector. Dimension and kind must fit as for `+`.
 - A comparison of vectors gives a boolean vector. A check `condition` must be a **scalar** boolean:
   reduce first (`max(I) <= I_rated`, `max(P) - min(P) <= max_imbalance`).
 - `if(cond, a, b)` with a vector condition gives a vector — the standard way to put a value on one
@@ -59,13 +61,16 @@ scalar, or vector over an index set (`power[phases]`).
   still a vector (element-wise over the members): `sum(outlets[*].P)` → `power[phases]`.
 - `outlets[2].P` reads one member; the index must be `< count`.
 - `outlets.P` (no selector) is an error.
-- Unconnected members are skipped; `sum` over nothing is 0.
+- Unconnected members are skipped; `sum` over nothing is 0, `min`, `max` and `avg` over nothing are an
+  evaluation error. A second argument prevents it: `max(outlets[*].P, 0 W)`.
+- `min` and `max` with two arguments take a pin group as one of them; all its connected members take part.
 
 ## Functions
 
 | Function | Arity | Argument → result |
 |----------|-------|-------------------|
 | `sum`, `min`, `max`, `avg` | 1 | vector → scalar; group → element-wise |
+| `min`, `max` | 2 | two quantities or pin groups → the smaller or larger one, element-wise |
 | `abs` | 1 | quantity → same type |
 | `sqrt` | 1 | quantity → halved dimension exponents (must be even), unnamed |
 | `if` | 3 | boolean, quantity, quantity → quantity |

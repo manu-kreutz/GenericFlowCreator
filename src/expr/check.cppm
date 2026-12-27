@@ -37,8 +37,8 @@ struct CheckedExpression
 enum class Function : std::uint8_t
 {
     SUM,       ///< `sum(x)`: sum over the pins of a group or the elements of a vector.
-    MIN,       ///< `min(x)`: smallest value, like sum.
-    MAX,       ///< `max(x)`: largest value, like sum.
+    MIN,       ///< `min(x)`: smallest value, like sum; `min(x, y)`: the smaller one, element-wise.
+    MAX,       ///< `max(x)`: largest value, like sum; `max(x, y)`: the larger one, element-wise.
     AVG,       ///< `avg(x)`: mean value, like sum.
     ABS,       ///< `abs(x)`: magnitude, element-wise.
     SQRT,      ///< `sqrt(x)`: square root, element-wise; halves the dimension's exponents.
@@ -49,16 +49,17 @@ enum class Function : std::uint8_t
 /// How a built-in function is written in formulas.
 struct FunctionSignature
 {
-    std::string_view name; ///< The name in formulas.
-    Function function{};   ///< The function.
-    std::size_t arity{};   ///< Number of arguments it takes.
+    std::string_view name;  ///< The name in formulas.
+    Function function{};    ///< The function.
+    std::size_t arity{};    ///< Number of arguments it needs.
+    std::size_t optional{}; ///< Number of further arguments it may take.
 };
 
 /// All built-in functions with their names and arities.
 inline constexpr std::array FUNCTIONS{
     FunctionSignature{ .name = "sum", .function = Function::SUM, .arity = 1 },
-    FunctionSignature{ .name = "min", .function = Function::MIN, .arity = 1 },
-    FunctionSignature{ .name = "max", .function = Function::MAX, .arity = 1 },
+    FunctionSignature{ .name = "min", .function = Function::MIN, .arity = 1, .optional = 1 },
+    FunctionSignature{ .name = "max", .function = Function::MAX, .arity = 1, .optional = 1 },
     FunctionSignature{ .name = "avg", .function = Function::AVG, .arity = 1 },
     FunctionSignature{ .name = "abs", .function = Function::ABS, .arity = 1 },
     FunctionSignature{ .name = "sqrt", .function = Function::SQRT, .arity = 1 },
@@ -90,6 +91,18 @@ inline constexpr std::array FUNCTIONS{
     const core::OptionalRef<FunctionSignature> signature = core::findFirst(FUNCTIONS, function, &FunctionSignature::function);
     GFC_ASSERT(signature.has_value()); // FUNCTIONS lists every enumerator
     return signature->name;
+}
+
+/// @brief Describes how many arguments a function takes, for error messages.
+/// @param[in] signature  the function's signature.
+/// @return e.g. "3", or "1 or 2" if the last argument is optional.
+[[nodiscard]] std::string arityText(const FunctionSignature & signature)
+{
+    if (signature.optional == 0)
+    {
+        return std::to_string(signature.arity);
+    }
+    return std::format("{} or {}", signature.arity, signature.arity + signature.optional);
 }
 
 /// @brief Checks whether a function reduces a pin group or a vector to one value.
@@ -192,11 +205,14 @@ public:
                 return functionNamed(named.function);
             };
             const std::optional<Function> function = call.and_then(function_of);
-            const bool single_argument = call.has_value() && call->arguments.size() == 1;
-            if (single_argument && function.has_value() && isReduction(*function))
+            if (function.has_value() && isReduction(*function))
             {
-                _group_allowed.at(call->arguments.front()) = true;
+                for (const NodeIndex argument : call->arguments)
+                {
+                    _group_allowed.at(argument) = true;
+                }
             }
+            const bool single_argument = call.has_value() && call->arguments.size() == 1;
             if (single_argument && function == Function::POSITIONS)
             {
                 _index_set_argument.at(call->arguments.front()) = true;
@@ -599,6 +615,22 @@ private:
         return NodeInfo{ .type = std::move(result), .group = false };
     }
 
+    /// @brief Types min(x, y) and max(x, y): two compatible quantities, compared element by element. A pin
+    /// group counts as the type of one of its pins, because all of them take part.
+    /// @param[in] call    the call, with two arguments.
+    /// @param[in] column  the column of the call, for errors.
+    /// @return the facts about the node, or why the arguments do not fit.
+    CheckResult checkExtremum(const Call & call, std::size_t column) const
+    {
+        const Type & first = info(call.arguments.front()).type;
+        const Type & second = info(call.arguments.back()).type;
+        const auto to_info = [](Type type)
+        {
+            return NodeInfo{ .type = std::move(type), .group = false };
+        };
+        return compatible(first, second, column, "compare").transform(to_info);
+    }
+
     /// @brief Types abs() and sqrt(); sqrt() halves every exponent of the dimension.
     /// @param[in] call      the call, with one argument.
     /// @param[in] function  ABS or SQRT.
@@ -663,9 +695,11 @@ private:
         {
             return fail(column, std::format("unknown function '{}'", call.function));
         }
-        if (call.arguments.size() != signature->arity)
+        const std::size_t given = call.arguments.size();
+        const std::size_t most = signature->arity + signature->optional;
+        if (given < signature->arity || given > most)
         {
-            return fail(column, std::format("{}() takes {} argument(s), got {}", call.function, signature->arity, call.arguments.size()));
+            return fail(column, std::format("{}() takes {} argument(s), got {}", call.function, arityText(*signature), given));
         }
         switch (signature->function) // GCOVR_EXCL_BR_LINE: exhaustive switch over an enum class
         {
@@ -673,7 +707,7 @@ private:
         case Function::MIN:
         case Function::MAX:
         case Function::AVG:
-            return checkReduction(call, column);
+            return given == 1 ? checkReduction(call, column) : checkExtremum(call, column);
         case Function::IF:
             return checkIf(call, column);
         case Function::POSITIONS:

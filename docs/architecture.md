@@ -399,6 +399,9 @@ functions `sum min max avg abs sqrt if positions`. Limits: 4096 characters, nest
 |-------|-------|-------|
 | File size | 16 MiB | `app::MAX_FILE_SIZE` |
 | JSON nesting | 128 levels | `io::json::MAX_DEPTH` |
+`min` and `max` have two forms. With one argument they reduce a vector or a pin group like `sum`. With two they give
+the smaller or larger one, element by element; if one is a pin group, all its connected pins take part.
+
 | Formula length / nesting | 4096 characters / 64 levels | `expr::MAX_FORMULA_LENGTH`, `expr::MAX_NESTING` |
 | Dimension exponents | ±32 | `units::MAX_EXPONENT` |
 | Pins per group | 1024 | library decoder |
