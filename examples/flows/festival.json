@@ -25,5 +25,9 @@
     { "from": "coffee.supply", "to": "food.outlets[2]", "type": "cable.h07rn_f.5g2_5", "parameters": { "length": "10 m", "Z_upstream": "0.5 ohm" } },
     { "from": "fridge.supply", "to": "food.outlets[3]" }
   ],
+  "checks": [
+    { "condition": "sum(main.P) <= 40 kW", "message": "the plan needs {sum(main.P)}, but the grid connection allows only 40 kW" },
+    { "condition": "gen.load <= 0.7", "severity": "warning", "message": "less than 30 % reserve: the generator load is {gen.load * 100} %" }
+  ],
   "layout": {}
 }

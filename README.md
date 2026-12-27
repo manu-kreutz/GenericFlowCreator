@@ -124,7 +124,8 @@ On a Mac, use Cmd instead of Ctrl. Start it with the files or folders to open, o
 - **Connect pins** by dragging from a pin. A link that does not fit turns red and shows why at the pointer.
 - **Edit** parameters in the *Inspector* (double-click a node to open it there), rename the selected node (F2;
   an empty name shows its id again), delete nodes and links, undo and redo everything (Ctrl+Z / Ctrl+Y).
-  Values and failed checks update as you edit; the *Problems* panel lists them.
+  Values and failed checks update as you edit; the *Problems* panel lists them, also those of the whole flow
+  (written in the flow file, [example](examples/README.md)).
 - **Open** (Ctrl+O) shows a file browser: double-click folders and files, or type or paste a path into
   the address bar. **Save** (Ctrl+S), **Save as** (Ctrl+Shift+S), **New flow** (Ctrl+N), **Open recent** in the File menu.
 - **Arrange** the panels by dragging their tabs; hide and show them in the View menu; **View > Reset layout** restores the default.

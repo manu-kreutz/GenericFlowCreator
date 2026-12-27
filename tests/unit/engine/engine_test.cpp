@@ -190,6 +190,16 @@ TEST(Engine, ReportsInputsOfNodesThatFailed)
     return { .name = "cos_phi", .text = "0.9" };
 }
 
+TEST(FlowChecks, PassInTheExample)
+{
+    const auto workspace = festival();
+    const auto evaluation = gfc::engine::evaluate(workspace.catalog, workspace.flows.front().second);
+    ASSERT_TRUE(evaluation.has_value());
+    ASSERT_EQ(evaluation->flow.checks.size(), 2U);
+    EXPECT_TRUE(std::ranges::all_of(evaluation->flow.checks, &gfc::engine::CheckOutcome::passed));
+    EXPECT_TRUE(evaluation->flow.diagnostics.empty());
+}
+
 TEST(FlowChecks, SeeParametersValuesAndOutputFieldsOfAllNodes)
 {
     const std::string message = "{sum(food.P) + sum(stage.P)}, {main.I_rated}, {sound.supply.P[L2]}, {sound.cos_phi}";

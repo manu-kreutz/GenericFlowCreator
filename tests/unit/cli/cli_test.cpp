@@ -122,7 +122,8 @@ TEST(CliRun, EvaluatesTheExamples)
     EXPECT_TRUE(result.out.contains("warning: phase imbalance of 4 kW exceeds 3 kW"));
     EXPECT_TRUE(result.out.contains("        via H07RN-F 5G4 · 75 m (food.supply -> main.outlets[1]: cable.h07rn_f.5g4)\n"));
     EXPECT_TRUE(result.out.contains("          warning: voltage drop of 7.831 % exceeds 3 %\n"));
-    EXPECT_TRUE(result.out.contains("10 node(s), 8 link(s) with a type, 0 error(s), 2 warning(s)"));
+    EXPECT_TRUE(result.out.contains("\nChecks of the flow: 2 of 2 passed\n"
+                                    "10 node(s), 8 link(s) with a type, 0 error(s), 2 warning(s)\n"));
 }
 
 TEST(CliRun, EvaluatesTheChecksOfAFlow)
