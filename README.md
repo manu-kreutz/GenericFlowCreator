@@ -102,9 +102,10 @@ Everything runs inside the **dev container**. The host only needs Docker and VS 
    `xhost +SI:localuser:$(id -un)` on the host when it starts. If the editor reports
    `Authorization required` (e.g. after logging in again), run that command on the host once more.
 
-**No build needed?** Every release has archives for Linux on x86_64 and ARM64 (Ubuntu 24.04, Debian 13 or newer) and for
-Windows on x86_64 (10 or 11): `gfc-gui-…` with the node editor and `gfc-…` with the command line. Unpack and start; the
-editor needs a graphics driver with Vulkan 1.3 ([details](docs/getting_started.md#install-a-release)). `gfc-cli` is also
+**No build needed?** Every release has archives for Linux on x86_64 and ARM64 (Ubuntu 24.04, Debian 13 or newer), for
+Windows on x86_64 (10 or 11) and for macOS on Apple Silicon (15 or newer): `gfc-gui-…` with the node editor and `gfc-…`
+with the command line. Unpack and start; on Linux and Windows, the editor needs a graphics driver with Vulkan 1.3
+([details](docs/getting_started.md#install-a-release)). `gfc-cli` is also
 published as a container image for Linux, for both processors:
 
 ```bash
@@ -115,7 +116,7 @@ docker run --rm -v "$PWD:/data" ghcr.io/manu-kreutz/gfc validate .   # checks th
 <summary><b>The node editor</b> (what you can do, shortcuts, settings)</summary>
 <br>
 
-Start it with the files or folders to open, or none and use **File > Open** (Ctrl+O) or drop files onto the window.
+On a Mac, use Cmd instead of Ctrl. Start it with the files or folders to open, or none and use **File > Open** (Ctrl+O) or drop files onto the window.
 
 - **Move around** by dragging the empty canvas with the left mouse button (or any button), or with the
   arrow keys while the *Flow* panel has the focus; zoom with the wheel. Ctrl- or Shift-drag selects a box.
@@ -149,6 +150,7 @@ Everything is driven by [CMakePresets.json](CMakePresets.json); every build land
 | `gcc-asan-ubsan` | All tests under AddressSanitizer + UndefinedBehaviorSanitizer; the first finding aborts the test |
 | `gcc-tsan`       | ThreadSanitizer |
 | `gcc-fuzz`       | AFL++ instrumented fuzz targets only, no unit tests (run them with `tools/fuzz.sh build/gcc-fuzz 60`) |
+| `macos-debug`, `macos-release` | The first two on a Mac, outside of the dev container ([how](CONTRIBUTING.md#on-macos)) |
 
 </details>
 

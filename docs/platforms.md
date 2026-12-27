@@ -7,7 +7,7 @@ pull request builds and tests it (PLT-006) and every release has archives for it
 |---|--------|-------|
 | **Linux** | supported: glibc 2.38 or newer | supported: glibc 2.38 or newer |
 | **Windows** | supported: Windows 10 version 1903 or newer, Windows 11 | planned ([#41](https://github.com/manu-kreutz/GenericFlowCreator/issues/41)) |
-| **macOS** | blocked: no GCC 16 package | planned ([#40](https://github.com/manu-kreutz/GenericFlowCreator/issues/40)) |
+| **macOS** | blocked: no GCC 16 package | supported: macOS 15 or newer |
 
 ## Skipped tests
 
@@ -28,6 +28,8 @@ with a reason, which `ctest` shows in its log.
 The code these tests check is the same on every platform and is tested on Linux, except for how `gfc.core` creates,
 replaces and locks files; `tests/unit/core/files_test.cpp` tests that on Windows, too.
 
+**macOS ARM64:** none.
+
 **Linux in CI:** `ReplaceFile.DoesNotReplaceAReadOnlyFile` and `AppTest.LoadsTheReadableFoldersNextToAnUnreadableOne`,
 because the container runs as root, who may read and write everything. They run in the dev container.
 
@@ -42,7 +44,7 @@ in the [requirements](requirements.md).
 | Target | Result | `gfc-cli` and tests | Node editor | Run |
 |--------|--------|---------------------|-------------|-----|
 | Linux ARM64 | **works** without changes, now supported | all tests pass, 2 are skipped | draws the example on Mesa's software driver | [1](https://github.com/manu-kreutz/GenericFlowCreator/actions/runs/51651674863) |
-| macOS ARM64 | **works with changes** | all tests pass, 8 are skipped | draws the example through MoltenVK | [2](https://github.com/manu-kreutz/GenericFlowCreator/actions/runs/51656641048) |
+| macOS ARM64 | **works with changes**, now supported | all tests pass, 8 are skipped | draws the example through MoltenVK | [2](https://github.com/manu-kreutz/GenericFlowCreator/actions/runs/51656641048) |
 | Windows x86_64 | **works with changes**, now supported | 409 of 420 tests pass, 9 are skipped, 2 fail | draws the example on Mesa's software driver | [3](https://github.com/manu-kreutz/GenericFlowCreator/actions/runs/51659619785) |
 | Windows ARM64 | **works with changes**, only with a cross compiler | 409 of 420 tests pass, 9 are skipped, 2 fail | not tried | [4](https://github.com/manu-kreutz/GenericFlowCreator/actions/runs/51662300483) |
 | macOS x86_64 | **blocked**: no GCC 16 package | – | – | [5](https://github.com/manu-kreutz/GenericFlowCreator/actions/runs/51640658092) |
@@ -68,14 +70,16 @@ brings them to `main` with tests, a CI job and a release archive.
 
 **Linux ARM64:** nothing in the code.
 
-**macOS ARM64**
+**macOS ARM64** (done in issue #40, decisions in D-32)
 
 - The Vulkan renderer has to accept MoltenVK, which does not offer all of Vulkan (`VK_KHR_portability_enumeration` and
   `VK_KHR_portability_subset`).
 - GCC cannot read Apple's Objective-C headers, so Dear ImGui's GLFW backend is built without them.
 - The error dialog reads the environment with a function of macOS, and X11 is not searched.
 - The benchmark measures memory only on Linux.
-- The error dialog exists only for Linux desktops.
+- The error dialog existed only for Linux desktops; macOS shows it with its program `osascript`.
+- The display scale was applied twice on displays with a high resolution, where macOS enlarges the window itself. The same
+  happened on Wayland.
 
 **Windows x86_64** (done in issue #39, decisions in D-31)
 

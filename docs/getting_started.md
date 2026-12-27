@@ -37,7 +37,7 @@ schemas and the licence texts:
 
 | Archive | Program | Needs |
 |---------|---------|-------|
-| `gfc-gui-vX.Y.Z-<system>` | the node editor, `GenericFlowCreator` | a desktop (on Linux with X11 or Wayland), a graphics driver with Vulkan 1.3 |
+| `gfc-gui-vX.Y.Z-<system>` | the node editor, `GenericFlowCreator` | a desktop (on Linux with X11 or Wayland); on Linux and Windows a graphics driver with Vulkan 1.3 |
 | `gfc-vX.Y.Z-<system>` | the command line, `gfc-cli` | nothing else |
 
 | System | Archive ends in | Needs |
@@ -45,6 +45,7 @@ schemas and the licence texts:
 | Linux, x86_64 | `linux-x86_64.tar.gz` | glibc 2.38 or newer, such as Ubuntu 24.04 or Debian 13 |
 | Linux, ARM64 (`uname -m` prints `aarch64`) | `linux-arm64.tar.gz` | the same |
 | Windows, x86_64 | `windows-x86_64.zip` | Windows 10 version 1903 or newer, or Windows 11 |
+| macOS, ARM64 (Apple Silicon: M1 or newer) | `macos-arm64.tar.gz` | macOS 15 or newer |
 
 ### Windows
 
@@ -59,6 +60,25 @@ gfc-v0.1.0-windows-x86_64\bin\gfc-cli.exe validate gfc-v0.1.0-windows-x86_64\sha
 The programs change nothing outside your own folders, and to uninstall them you delete the unpacked folder. Settings
 and unsaved changes kept for recovery are in `%APPDATA%\GenericFlowCreator`, logs in `%LOCALAPPDATA%\GenericFlowCreator`.
 If Vulkan is missing, the node editor says so in a dialog: install a current driver of the graphics card.
+
+### macOS
+
+The programs are not signed with a paid Apple account, so macOS refuses to start them after a download with a browser
+("Apple could not verify ..."). The second command below allows them: it removes the mark that macOS gives to downloaded
+files. Use it only for an archive from the releases of GFC. In a terminal, in the folder with the archive:
+
+```bash
+tar -xzf gfc-gui-v0.1.0-macos-arm64.tar.gz
+xattr -dr com.apple.quarantine gfc-gui-v0.1.0-macos-arm64
+gfc-gui-v0.1.0-macos-arm64/bin/GenericFlowCreator gfc-gui-v0.1.0-macos-arm64/share/gfc/examples
+```
+
+`gfc-cli` works the same way. Nothing else has to be installed: macOS has no Vulkan, so the archive of the node editor
+brings MoltenVK along in its folder `lib`, which has to stay next to `bin`. A double click on `GenericFlowCreator` in the
+Finder works, too, and opens a terminal beside the window. Shortcuts use Cmd instead of Ctrl.
+
+To uninstall the programs, delete the unpacked folder. Settings and unsaved changes kept for recovery are in
+`~/.config/GenericFlowCreator/`, logs in `~/.local/state/GenericFlowCreator/log/`.
 
 ### Linux
 

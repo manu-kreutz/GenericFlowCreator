@@ -434,8 +434,8 @@ whole list each time, and cycles are found with one search over all links (`mode
 ## 11. Roadmap
 
 1. GUI node editor on top of `gfc.app`/`gfc.model`/`gfc.engine` (§7 of the requirements): editing,
-   docking panels, commands and settings are in place; open are a native file dialog, recovery after a
-   lost GPU device and tests on Windows and macOS.
+   docking panels, commands and settings are in place; open are a native file dialog and recovery after a
+   lost GPU device.
 2. Library features: voltage drop over cable length, simultaneity factors, energy per day.
 3. Library dependencies (`requires`) and version ranges for flows.
 
