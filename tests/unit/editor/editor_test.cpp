@@ -2354,6 +2354,23 @@ TEST_F(OpenSession, RestoresTheChangesOfEveryFlow)
     EXPECT_TRUE(next.document().flow().nodes.empty());
 }
 
+TEST_F(OpenSession, WarnsIfTheLibraryIsAnotherOneThanBeforeTheCrash)
+{
+    ASSERT_TRUE(session().placeNode("consumer.three_phase", {}));
+    gfc::editor::Recovery changes = session().document().unsavedChanges();
+    std::string text = gfc::io::json::Json::write(changes.flows.front().content);
+    const std::string_view loaded = R"("version": "0.2.0")";
+    ASSERT_TRUE(text.contains(loaded));
+    text.replace(text.find(loaded), loaded.size(), R"("version": "0.1.0")");
+    changes.flows.front().content = gfc::io::json::Json::parse(text, "recovery").value();
+
+    Session next{ formats() };
+    ASSERT_TRUE(next.restore(changes));
+
+    const std::string expected = "the flow was made with library 'power.events' 0.1.0, but 0.2.0 is loaded: check the results";
+    EXPECT_TRUE(std::ranges::contains(next.document().problems(), expected, &gfc::editor::Problem::message));
+}
+
 TEST_F(OpenSession, RestoresAFlowWhoseFileIsGone)
 {
     ASSERT_TRUE(session().placeNode("consumer.three_phase", {}));

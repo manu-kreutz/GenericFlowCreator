@@ -452,7 +452,9 @@ public:
         std::vector<std::size_t> restored;
         for (const UnsavedFlow & changed : unsaved)
         {
-            auto flow = model::decodeFlow(_workspace.catalog, changed.content, displayName(changed.path));
+            const std::string source = displayName(changed.path);
+            _workspace.diagnostics.append_range(model::versionWarnings(_workspace.catalog, changed.content, source));
+            auto flow = model::decodeFlow(_workspace.catalog, changed.content, source);
             if (!flow.has_value())
             {
                 _workspace.diagnostics.append_range(flow.error());

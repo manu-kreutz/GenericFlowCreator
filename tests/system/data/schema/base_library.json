@@ -1,0 +1,5 @@
+{
+  "$schema": "../../../../schemas/gfc.library-1.schema.json",
+  "format": "gfc.library/1",
+  "library": { "id": "test.base", "version": "0.3.2", "description": "The complete library requires this one" }
+}

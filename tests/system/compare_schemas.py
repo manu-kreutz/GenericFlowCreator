@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Compares the JSON schemas with the decoder of gfc-cli, so they cannot drift apart (DOC-005).
 
-The decoder is the reference. Two documents in data/schema use every member of the formats. From them, the test
-derives documents with one change each and asks both the schema and `gfc-cli validate`:
+The decoder is the reference. Two documents in data/schema use every member of the formats (a third one
+is the library they require). From them, the test derives documents with one change each and asks both the schema and `gfc-cli validate`:
 
 - a missing member: the schema and the decoder must agree on whether it is required,
 - a member in a place where it does not belong: both must refuse it,
@@ -38,7 +38,8 @@ LIBRARY = 'gfc.library/1'
 FLOW = 'gfc.flow/1'
 UNKNOWN_MEMBER = 'no_such_member'
 NO_FORMAT = 'not a GFC document'  # what gfc-cli says if "format" is missing
-TEXTS = ['', 'x', 'X_1', '1x', 'two words', 'a.b', 'a.b[0]', 'a.b[x]', '.', 'ü', '%', '5 A', '-1', 'input', 'info', LIBRARY]
+TEXTS = ['', 'x', 'X_1', '1x', '1', '1.2', '01.2.3', '1.2.3-01', '1.2.3-a.', '1.0.0-rc.1+5', '3.0.0',
+         'two words', 'a.b', 'a.b[0]', 'a.b[x]', '.', 'ü', '%', '5 A', '-1', 'input', 'info', LIBRARY]
 NUMBERS = [0, 1, 1.0, 2.5, -1, 1024, 1025]
 
 
@@ -90,6 +91,15 @@ def resolve(schema, root):
     :returns: the schema that is meant.
     """
     return root['$defs'][schema['$ref'].rsplit('/', 1)[1]] if '$ref' in schema else schema
+
+
+def as_list(value):
+    """Gives the types a schema allows in one form.
+
+    :param value: the value of "type": a name, a list of names or None.
+    :returns: the list of names.
+    """
+    return value if isinstance(value, list) else [value]
 
 
 def schema_at(root, path):
@@ -196,10 +206,13 @@ class Comparison:
         for path, value in walk(self.document):
             if path[:1] == ('layout',):
                 continue  # belongs to the node editor; GFC accepts anything there
+            also_text = 'string' in as_list(schema_at(self.schema, path).get('type')) and not isinstance(value, str)
             for other in ('x', 1.5, True, None, [], {}):
+                if also_text and isinstance(other, str):
+                    continue  # no other type here, see the texts below
                 if type(other) is not type(value) and not (isinstance(value, int) and isinstance(other, float)):
                     yield f'{path} = {other!r}', replaced(self.document, path, other), 'type'
-            for other in TEXTS if isinstance(value, str) else NUMBERS if isinstance(value, int) else ():
+            for other in TEXTS if also_text or isinstance(value, str) else NUMBERS if isinstance(value, int) else ():
                 yield f'{path} = {other!r}', replaced(self.document, path, other), 'value'
             if isinstance(value, dict) and 'properties' not in schema_at(self.schema, path):
                 for name in TEXTS:
@@ -277,14 +290,14 @@ def main():
         return json.loads((pathlib.Path(folder) / name).read_text(encoding='utf-8'))
 
     schemas = {LIBRARY: load(schema_folder, 'gfc.library-1.schema.json'), FLOW: load(schema_folder, 'gfc.flow-1.schema.json')}
-    library, flow = load(data_folder, 'complete_library.json'), load(data_folder, 'complete_flow.json')
+    base, library, flow = (load(data_folder, f'{name}.json') for name in ('base_library', 'complete_library', 'complete_flow'))
     # With the names from the decoder's source, a new member there is noticed although no schema knows it.
     keys = {UNKNOWN_MEMBER, *document_keys()} | {key for schema in schemas.values() for _, value in walk(schema) if isinstance(value, dict)
             for key in value.get('properties', {}) if isinstance(value.get('properties'), dict)}
     problems = refused_files(schemas, valid)
     with tempfile.TemporaryDirectory() as folder, concurrent.futures.ThreadPoolExecutor() as pool:
         decoder = Decoder(program, folder)
-        for schema, document, needed in ((schemas[LIBRARY], library, []), (schemas[FLOW], flow, [library])):
+        for schema, document, needed in ((schemas[LIBRARY], library, [base]), (schemas[FLOW], flow, [base, library])):
             count, found = Comparison(schema, document, needed, decoder).run(keys, pool)
             print(f'{document["format"]}: {count} changed documents compared, {len(found)} difference(s)')
             problems += found

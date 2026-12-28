@@ -46,14 +46,21 @@ struct Document
     }
 };
 
+/// @brief The location of a whole file.
+/// @param[in] path  the file.
+/// @return the location; its child() leads into the document.
+[[nodiscard]] core::Location wholeFile(const std::filesystem::path & path)
+{
+    return { .source = path.string(), .pointer = {}, .column = std::nullopt };
+}
+
 /// @brief Builds an error that refers to a whole file.
 /// @param[in] path     the file.
 /// @param[in] message  what is wrong.
 /// @return the diagnostic.
 [[nodiscard]] core::Diagnostic fileError(const std::filesystem::path & path, std::string message)
 {
-    const core::Location location{ .source = path.string(), .pointer = {}, .column = std::nullopt };
-    return core::error(location, std::move(message));
+    return core::error(wholeFile(path), std::move(message));
 }
 
 /// @brief Reads a whole text file.
@@ -245,7 +252,6 @@ struct Workspace
 /// @param[in] document       the library document.
 void addLibraryDocument(Workspace & workspace, const Document & document)
 {
-    ++workspace.library_count;
     auto catalog = model::addLibrary(workspace.catalog, document.content, document.path.string());
     if (!catalog.has_value())
     {
@@ -253,25 +259,6 @@ void addLibraryDocument(Workspace & workspace, const Document & document)
         return;
     }
     workspace.catalog = std::move(*catalog);
-}
-
-/// @brief The ids of the libraries a flow document names in its "libraries" member.
-/// @param[in] document  the flow document.
-/// @return the ids; members that are no strings are left out (decoding the flow reports them).
-[[nodiscard]] std::vector<std::string> namedLibraries(const Document & document)
-{
-    std::vector<std::string> ids;
-    if (const auto libraries = document.content.find("libraries").and_then(&data::Value::asArray); libraries.has_value())
-    {
-        for (const data::Value & element : *libraries)
-        {
-            if (const auto id = element.asString(); id.has_value())
-            {
-                ids.push_back(*id);
-            }
-        }
-    }
-    return ids;
 }
 
 /// @brief Warns about libraries whose types a flow uses although its document does not name them: such a flow
@@ -282,12 +269,11 @@ void addLibraryDocument(Workspace & workspace, const Document & document)
 /// @param[in] flow           the flow decoded from it.
 void reportUnnamedLibraries(Workspace & workspace, const Document & document, const model::Flow & flow)
 {
-    const core::Location whole_document{ .source = document.path.string(), .pointer = {}, .column = std::nullopt };
-    const core::Location location = whole_document.child("libraries");
-    const std::vector<std::string> named = namedLibraries(document);
+    const core::Location location = wholeFile(document.path).child("libraries");
+    const std::vector<model::LibraryReference> named = model::namedLibraries(document.content);
     for (const std::string & id : flow.libraries)
     {
-        if (!std::ranges::contains(named, id))
+        if (!std::ranges::contains(named, id, &model::LibraryReference::id))
         {
             std::string message = std::format("library '{}' is used but not listed", id);
             workspace.diagnostics.push_back(core::warning(location, std::move(message)));
@@ -295,12 +281,15 @@ void reportUnnamedLibraries(Workspace & workspace, const Document & document, co
     }
 }
 
-/// @brief Decodes a flow document against the workspace's catalog and adds the flow, or its errors.
+/// @brief Decodes a flow document against the workspace's catalog and adds the flow, or its errors. Libraries that
+/// do not fit the versions the flow was made with are reported in either case.
 /// @param[in,out] workspace  the workspace.
 /// @param[in] document       the flow document.
 void addFlowDocument(Workspace & workspace, const Document & document)
 {
-    auto flow = model::decodeFlow(workspace.catalog, document.content, document.path.string());
+    const std::string source = document.path.string();
+    workspace.diagnostics.append_range(model::versionWarnings(workspace.catalog, document.content, source));
+    auto flow = model::decodeFlow(workspace.catalog, document.content, source);
     if (!flow.has_value())
     {
         std::ranges::move(flow.error(), std::back_inserter(workspace.diagnostics));
@@ -351,62 +340,17 @@ void addFlowDocument(Workspace & workspace, const Document & document)
     return id.has_value() ? std::optional<std::string>{ *id } : std::nullopt;
 }
 
-/// @brief Lists the files that may hold the libraries of a flow: those in the flow's own folder, then those in
-/// the folder "libraries" next to it (flows/plan.json finds libraries/power.json). Sub-folders are left out.
-/// @param[in] flow     the path of the flow.
-/// @param[in] formats  the supported formats.
+/// @brief Lists the files that may hold the libraries a document needs: those in the document's own folder, then
+/// those in the folder "libraries" next to it (flows/plan.json finds libraries/power.json). Sub-folders are left out.
+/// @param[in] document  the path of the flow or library.
+/// @param[in] formats   the supported formats.
 /// @return the files, sorted within each folder.
-[[nodiscard]] std::vector<std::filesystem::path> libraryCandidates(const std::filesystem::path & flow, const data::FormatSet & formats)
+[[nodiscard]] std::vector<std::filesystem::path> libraryCandidates(const std::filesystem::path & document, const data::FormatSet & formats)
 {
-    const std::filesystem::path folder = flow.parent_path().empty() ? std::filesystem::path{ "." } : flow.parent_path();
+    const std::filesystem::path folder = document.parent_path().empty() ? std::filesystem::path{ "." } : document.parent_path();
     std::vector<std::filesystem::path> files = filesIn(folder, formats);
     files.append_range(filesIn((folder / ".." / "libraries").lexically_normal(), formats));
     return files;
-}
-
-/// @brief Loads the libraries a flow names but that are not loaded yet from the flow's surroundings (see
-/// libraryCandidates()), so that a flow opened on its own finds its libraries. Files that are loaded
-/// already are not read again; a library that is not found stays missing and decoding the flow reports it.
-/// @param[in,out] workspace  the workspace; receives the libraries and their errors.
-/// @param[in] flow           the flow document.
-/// @param[in] formats        the supported formats.
-/// @param[in,out] loaded     the files read so far (canonical); receives the files read here.
-void loadNeighbourLibraries(Workspace & workspace,
-                            const Document & flow,
-                            const data::FormatSet & formats,
-                            std::set<std::filesystem::path> & loaded)
-{
-    const auto missing = [&workspace](const std::string & id)
-    {
-        return !workspace.catalog.findLibrary(id).has_value();
-    };
-    std::vector<std::string> wanted = namedLibraries(flow) | std::views::filter(missing) | std::ranges::to<std::vector>();
-    if (wanted.empty())
-    {
-        return;
-    }
-    for (const std::filesystem::path & file : libraryCandidates(flow.path, formats))
-    {
-        if (wanted.empty() || !loaded.insert(fileIdentity(file)).second)
-        {
-            continue;
-        }
-        auto document = readDocument(file, formats);
-        if (!document.has_value() || document->kind() != DocumentKind::LIBRARY)
-        {
-            continue; // not a library: only the files the user named are reported
-        }
-        const std::optional<std::string> id = libraryId(*document);
-        if (!id.has_value())
-        {
-            continue;
-        }
-        if (const auto found = std::ranges::find(wanted, *id); found != wanted.end())
-        {
-            wanted.erase(found);
-            addLibraryDocument(workspace, *document);
-        }
-    }
 }
 
 /// @brief Builds the error for a document of unknown kind.
@@ -414,25 +358,239 @@ void loadNeighbourLibraries(Workspace & workspace,
 /// @return the diagnostic, located at its "format" member.
 [[nodiscard]] core::Diagnostic unknownKind(const Document & document)
 {
-    const core::Location location{ .source = document.path.string(), .pointer = "/format", .column = std::nullopt };
     std::string message = std::format("not a GFC document: 'format' must be '{}' or '{}'", model::LIBRARY_FORMAT, model::FLOW_FORMAT);
-    return core::error(location, std::move(message));
+    return core::error(wholeFile(document.path).child("format"), std::move(message));
 }
 
-/// @brief Loads libraries and flows from files and directories (CLI-002): all libraries first (in path
-/// order), then every flow against them. A library that a flow names but that none of the paths holds is
-/// looked for in the flow's folder and in the folder "libraries" next to that. Documents of unknown kind are reported.
+/// @brief The ids of the libraries a document needs.
+/// @param[in] document  a flow or a library.
+/// @return the ids in its "libraries" or "requires" member, as far as they can be read.
+[[nodiscard]] std::vector<std::string> neededLibraries(const Document & document)
+{
+    const auto references =
+        document.kind() == DocumentKind::LIBRARY ? model::requiredLibraries(document.content) : model::namedLibraries(document.content);
+    return references | std::views::transform(&model::LibraryReference::id) | std::ranges::to<std::vector>();
+}
+
+} // namespace gfc::app
+
+namespace gfc::app::detail {
+
+/// @brief Finds libraries in the surroundings of the documents that need them. It reads every file at most once and
+/// keeps the libraries nobody has asked for yet, because the next document may need them.
+class NearbyLibraries
+{
+public:
+    /// @brief Leaves a file out of the search, because it has been read already.
+    /// @param[in] file  the file.
+    void exclude(const std::filesystem::path & file)
+    {
+        _files.insert_or_assign(fileIdentity(file), std::nullopt);
+    }
+
+    /// @brief Takes libraries out of the files around a document (see libraryCandidates()).
+    /// @param[in] document  the path of the document that needs them.
+    /// @param[in] wanted    the ids of the libraries.
+    /// @param[in] formats   the supported formats.
+    /// @return the libraries that were found. Files that are no library are skipped silently: only the files the user
+    ///         named are reported.
+    [[nodiscard]] std::vector<Document>
+        take(const std::filesystem::path & document, std::set<std::string> wanted, const data::FormatSet & formats)
+    {
+        std::vector<Document> found;
+        for (const std::filesystem::path & file : libraryCandidates(document, formats))
+        {
+            if (wanted.empty())
+            {
+                break;
+            }
+            std::optional<Document> & library = libraryIn(file, formats);
+            const std::optional<std::string> id = library.and_then(libraryId);
+            if (id.has_value() && wanted.erase(*id) > 0)
+            {
+                found.push_back(std::move(*library));
+                library.reset();
+            }
+        }
+        return found;
+    }
+
+private:
+    /// @brief Reads a file, unless that happened before.
+    /// @param[in] file     the file.
+    /// @param[in] formats  the supported formats.
+    /// @return the library in it; std::nullopt if it holds none or if the library was taken.
+    [[nodiscard]] std::optional<Document> & libraryIn(const std::filesystem::path & file, const data::FormatSet & formats)
+    {
+        const auto [entry, is_new] = _files.try_emplace(fileIdentity(file));
+        if (is_new)
+        {
+            auto document = readDocument(file, formats);
+            if (document.has_value() && document->kind() == DocumentKind::LIBRARY)
+            {
+                entry->second = std::move(*document);
+            }
+        }
+        return entry->second;
+    }
+
+    std::map<std::filesystem::path, std::optional<Document>> _files; ///< The files read so far and the libraries not taken yet.
+};
+
+/// @brief Adds the libraries that flows and libraries need but that are not among the given ones, if they are found
+/// near the document that needs them. So a flow or library opened on its own finds its libraries, and these find
+/// theirs. A library that is not found stays missing; decoding the document reports it.
+/// @param[in,out] libraries  the library documents; receives the ones found.
+/// @param[in] flows          the flow documents.
+/// @param[in,out] nearby     the search, which knows the files read so far.
+/// @param[in] formats        the supported formats.
+void addNearbyLibraries(std::vector<Document> & libraries,
+                        std::span<const Document> flows,
+                        NearbyLibraries & nearby,
+                        const data::FormatSet & formats)
+{
+    std::set<std::string> known;
+    const auto find_needed = [&](const Document & document)
+    {
+        const auto missing = [&known](const std::string & id)
+        {
+            return !known.contains(id);
+        };
+        return nearby.take(document.path, neededLibraries(document) | std::views::filter(missing) | std::ranges::to<std::set>(), formats);
+    };
+    const auto add = [&](std::vector<Document> found)
+    {
+        known.insert_range(found | std::views::transform(libraryId) | std::views::join);
+        libraries.append_range(found | std::views::as_rvalue);
+    };
+    known.insert_range(libraries | std::views::transform(libraryId) | std::views::join);
+    for (const Document & flow : flows)
+    {
+        add(find_needed(flow));
+    }
+    std::size_t completed = 0;
+    while (completed < libraries.size()) // it grows: the libraries added here may need others in turn
+    {
+        add(find_needed(libraries.at(completed)));
+        ++completed;
+    }
+}
+
+/// @brief A library document that is not loaded yet.
+struct PendingLibrary
+{
+    Document document;                 ///< The document.
+    std::optional<std::string> id;     ///< Its id, if it has one.
+    std::vector<std::string> required; ///< The ids of the libraries it requires.
+};
+
+/// @brief Finds a library that has to be loaded before another one.
+/// @param[in] pending   the libraries that are not loaded yet.
+/// @param[in] position  the position of the other one.
+/// @return the position of the first required library that is not loaded yet, or std::nullopt if there is none.
+[[nodiscard]] std::optional<std::size_t> pendingRequirement(std::span<const PendingLibrary> pending, std::size_t position)
+{
+    for (const std::string & id : pending.at(position).required)
+    {
+        if (const auto found = std::ranges::find(pending, id, &PendingLibrary::id); found != pending.end())
+        {
+            return static_cast<std::size_t>(std::ranges::distance(pending.begin(), found));
+        }
+    }
+    return std::nullopt;
+}
+
+/// @brief Finds the library to load next: the first one, or what has to be loaded before it.
+/// @param[in] pending  the libraries that are not loaded yet, at least one.
+/// @return its position, or the positions of libraries that require each other in a circle, each one requiring the next.
+[[nodiscard]] std::expected<std::size_t, std::vector<std::size_t>> nextLibrary(std::span<const PendingLibrary> pending)
+{
+    std::vector<std::size_t> path{ 0 }; // each one requires the next
+    while (const auto required = pendingRequirement(pending, path.back()))
+    {
+        if (const auto start = std::ranges::find(path, *required); start != path.end())
+        {
+            return std::unexpected{ std::vector<std::size_t>(start, path.end()) };
+        }
+        path.push_back(*required);
+    }
+    return path.back();
+}
+
+/// @brief Reports libraries that require each other in a circle and removes them.
+/// @param[in,out] workspace  the workspace; receives the error, located in the first library of the circle.
+/// @param[in,out] pending    the libraries that are not loaded yet; loses those of the circle.
+/// @param[in] cycle          the positions of these libraries, each one requiring the next.
+void dropCycle(Workspace & workspace, std::vector<PendingLibrary> & pending, std::span<const std::size_t> cycle)
+{
+    const auto id_at = [&pending](std::size_t position)
+    {
+        return pending.at(position).id.value(); // each one is required by its id
+    };
+    const auto ids = cycle | std::views::transform(id_at) | std::ranges::to<std::vector>();
+    std::string message = "libraries require each other: ";
+    for (const std::string & id : ids)
+    {
+        message += std::format("{} -> ", id);
+    }
+    message += ids.front();
+    const core::Location location = wholeFile(pending.at(cycle.front()).document.path).child("requires");
+    workspace.diagnostics.push_back(core::error(location, std::move(message)));
+    std::erase_if(pending,
+                  [&ids](const PendingLibrary & library)
+                  {
+                      return std::ranges::contains(ids, library.id);
+                  });
+}
+
+/// @brief Loads library documents, each one after those it requires; apart from that, the order stays. Libraries that
+/// require each other are reported and left out.
+/// @param[in,out] workspace  the workspace; receives the libraries and their errors.
+/// @param[in] libraries      the library documents.
+void loadLibraries(Workspace & workspace, std::vector<Document> libraries)
+{
+    workspace.library_count = libraries.size();
+    std::vector<PendingLibrary> pending;
+    pending.reserve(libraries.size());
+    for (Document & document : libraries)
+    {
+        std::optional<std::string> id = libraryId(document);
+        std::vector<std::string> required = neededLibraries(document);
+        pending.push_back({ .document = std::move(document), .id = std::move(id), .required = std::move(required) });
+    }
+    while (!pending.empty())
+    {
+        const auto next = nextLibrary(pending);
+        if (!next.has_value())
+        {
+            dropCycle(workspace, pending, next.error());
+            continue;
+        }
+        addLibraryDocument(workspace, pending.at(*next).document);
+        pending.erase(std::next(pending.begin(), static_cast<std::ptrdiff_t>(*next)));
+    }
+}
+
+} // namespace gfc::app::detail
+
+export namespace gfc::app {
+
+/// @brief Loads libraries and flows from files and directories (CLI-002): all libraries first, each one after those it
+/// requires and otherwise in path order, then every flow against them. A library that a flow or another library needs
+/// but that none of the paths holds is looked for in the folder of that document and in the folder "libraries" next to
+/// it. Documents of unknown kind are reported.
 /// @param[in] paths    files and directories.
 /// @param[in] formats  the supported formats.
 /// @return the loaded catalog and flows with all diagnostics.
 [[nodiscard]] Workspace load(std::span<const std::filesystem::path> paths, const data::FormatSet & formats)
 {
     Workspace workspace;
+    std::vector<Document> libraries;
     std::vector<Document> flows;
-    std::set<std::filesystem::path> loaded;
+    detail::NearbyLibraries nearby;
     for (const std::filesystem::path & file : collectFiles(paths, formats, workspace.diagnostics))
     {
-        loaded.insert(fileIdentity(file));
+        nearby.exclude(file);
         auto document = readDocument(file, formats);
         if (!document.has_value())
         {
@@ -442,10 +600,9 @@ void loadNeighbourLibraries(Workspace & workspace,
         switch (document->kind()) // GCOVR_EXCL_BR_LINE: exhaustive switch over an enum class, out-of-range values cannot occur
         {
         case DocumentKind::LIBRARY:
-            addLibraryDocument(workspace, *document);
+            libraries.push_back(std::move(*document));
             break;
         case DocumentKind::FLOW:
-            ++workspace.flow_count;
             flows.push_back(std::move(*document));
             break;
         case DocumentKind::UNKNOWN:
@@ -453,10 +610,9 @@ void loadNeighbourLibraries(Workspace & workspace,
             break;
         }
     }
-    for (const Document & document : flows)
-    {
-        loadNeighbourLibraries(workspace, document, formats, loaded);
-    }
+    workspace.flow_count = flows.size();
+    detail::addNearbyLibraries(libraries, flows, nearby, formats);
+    detail::loadLibraries(workspace, std::move(libraries));
     for (const Document & document : flows)
     {
         addFlowDocument(workspace, document);

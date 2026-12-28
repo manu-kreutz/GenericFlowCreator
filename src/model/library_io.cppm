@@ -10,6 +10,7 @@ import gfc.data;
 import gfc.expr;
 import gfc.units;
 import :definitions;
+import :library_reference;
 import :reader;
 import :rules;
 
@@ -114,6 +115,7 @@ public:
         checkFormat(root);
         std::ignore = schemaAddress(root); // for editors; libraries are never written, so it need not be kept
         Library library = decodeHeader(root);
+        checkRequirements(root);
         if (const auto sets = root.object("index_sets", Presence::OPTIONAL))
         {
             decodeIndexSets(*sets, root.at("index_sets"));
@@ -193,7 +195,7 @@ private:
         }
         ObjectReader reader{ *header, root.at("library"), _diagnostics };
         library.id = reader.string("id", Presence::REQUIRED).value_or("");
-        library.version = reader.string("version", Presence::REQUIRED).value_or("");
+        library.version = readVersion(reader, Presence::REQUIRED).value_or("");
         library.description = reader.string("description", Presence::OPTIONAL).value_or("");
         reader.finish();
         if (_catalog.findLibrary(library.id).has_value())
@@ -201,6 +203,25 @@ private:
             root.report(root.at("library"), std::format("library '{}' is already loaded", library.id));
         }
         return library;
+    }
+
+    /// @brief Checks that every library in "requires" is loaded in a version that fits (GEN-007).
+    /// @param[in,out] root  the document object; receives the errors.
+    void checkRequirements(ObjectReader & root)
+    {
+        for (const auto & [wanted, location] : readLibraryReferences(root, "requires", Presence::OPTIONAL))
+        {
+            const auto library = _catalog.findLibrary(wanted.id);
+            if (!library.has_value())
+            {
+                report(location, std::format("library {} is required but not loaded", referenceText(wanted)));
+            }
+            else if (!versionFits(*library, wanted))
+            {
+                report(location.child("version"),
+                       std::format("library {} is required, but {} is loaded", referenceText(wanted), library->version));
+            }
+        }
     }
 
     /// @brief Decodes index sets such as "phases": ["L1", "L2", "L3"].
@@ -1133,7 +1154,17 @@ private:
 
 export namespace gfc::model {
 
-/// @brief Decodes a library document and adds it to a catalog (UNT-003). The catalog is taken by value and
+/// @brief Lists the libraries that a library document requires, without checking the document.
+/// @param[in] document  the library document.
+/// @return the libraries, as far as they can be read; addLibrary() reports what is wrong with the others.
+[[nodiscard]] std::vector<LibraryReference> requiredLibraries(const data::Value & document)
+{
+    return detail::peekLibraryReferences(document, "requires", "") | std::views::transform(&detail::LocatedReference::library)
+           | std::ranges::to<std::vector>();
+}
+
+/// @brief Decodes a library document and adds it to a catalog (UNT-003). The libraries it requires must be in the
+/// catalog already. The catalog is taken by value and
 /// only returned if the library is free of errors, so a failed load never leaves a half-loaded catalog.
 /// @param[in] catalog   the catalog to extend.
 /// @param[in] document  the library document (any format, see ARC-008).

@@ -26,6 +26,7 @@ target_sources(
            flow_checks.cppm
            flow_io.cppm
            library_io.cppm
+           library_reference.cppm
            reader.cppm
            rules.cppm
 )

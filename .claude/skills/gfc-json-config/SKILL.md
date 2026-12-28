@@ -76,8 +76,8 @@ Steps 1–7 describe creating a document. To change one, follow
    `lib.json:/node_types/0/outputs/out.P:3: error: cannot add power and voltage`.
    [reference/errors.md](reference/errors.md) maps every message to its fix.
    Pass the libraries a flow needs on the command line, or keep them in the flow's folder.
-   Libraries load in command-line order (alphabetically inside a folder) and may only use pin types,
-   index sets, kinds and units of libraries loaded before them — list dependencies first.
+   A library that uses pin types, index sets, kinds or units of another one lists it in `requires`; it is then loaded
+   after it.
 6. **For a flow, evaluate it** with `gfc-cli evaluate …` and show the user the computed values and any
    failed checks. Exit code 1 with failed error-severity checks is a valid file with a bad design:
    report it, do not "fix" it by loosening checks without asking.
