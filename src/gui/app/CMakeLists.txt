@@ -28,6 +28,7 @@ target_sources(
            dock.cppm
            error_dialog.cppm
            file_browser.cppm
+           file_dialogs.cppm
            frame_limit.cppm
            keys.cppm
            menus.cppm
@@ -38,6 +39,7 @@ target_sources(
            restore_dialog.cppm
            shortcuts_panel.cppm
            start_options.cppm
+           system_dialog.cppm
            title_bar.cppm
            unsaved_dialog.cppm
            widgets.cppm
