@@ -256,6 +256,7 @@ Every directory below has its own `README.md` with its purpose and Mermaid diagr
 
 | Directory | Contents |
 |-----------|----------|
+| [src](src)                 | the source code: overview of all components and how they fit together |
 | [src/core](src/core)       | `gfc.core`: diagnostics, lookups, number parsing, strong types, logger, environment, build info |
 | [src/units](src/units)     | `gfc.units`: physical quantities, compile-time catalogue verified by mp-units, runtime registry |
 | [src/data](src/data)       | `gfc.data`: format-neutral document tree and the file-format abstraction |
