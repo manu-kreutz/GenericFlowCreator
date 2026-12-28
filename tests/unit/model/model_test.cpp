@@ -18,7 +18,7 @@ using gfc::model::PinRef;
 
 constexpr std::string_view LIBRARY = R"~({
   "format": "gfc.library/1",
-  "library": { "id": "test", "version": "1", "description": "test library" },
+  "library": { "id": "test", "version": "1.0.0", "description": "test library" },
   "index_sets": { "phases": ["L1", "L2", "L3"] },
   "kinds": [ { "name": "resistance_per_length", "unit": "ohm/m" } ],
   "units": [ { "symbol": "ohm_per_km", "equals": "0.001 ohm/m", "kind": "resistance_per_length" },
@@ -143,8 +143,9 @@ TEST(Library, RejectsStructuralErrors)
     EXPECT_FALSE(gfc::model::addLibrary(Catalog{}, parse("[]"), "x").has_value());
     EXPECT_TRUE(hasError(R"("format": "gfc.library/1")", R"("format": "other")", "expected format 'gfc.library/1', got 'other'"));
     EXPECT_TRUE(hasError(R"("format": "gfc.library/1",)", R"("format": "gfc.library/1", "extra": 1,)", "unknown member 'extra'"));
-    EXPECT_TRUE(hasError(R"("version": "1", )", "", "missing member 'version'"));
-    EXPECT_TRUE(hasError(R"("version": "1")", R"("version": 1)", "expected a string, got number"));
+    EXPECT_TRUE(hasError(R"("version": "1.0.0", )", "", "missing member 'version'"));
+    EXPECT_TRUE(hasError(R"("version": "1.0.0")", R"("version": 1)", "expected a string, got number"));
+    EXPECT_TRUE(hasError(R"("version": "1.0.0")", R"("version": "1")", "expected a version MAJOR.MINOR.PATCH such as 1.2.0, got '1'"));
     EXPECT_TRUE(hasError(R"("pin_types": [)", R"("pin_types": 5, "x": [)", "expected an array, got number"));
     EXPECT_TRUE(hasError(R"("index_sets": { "phases")", R"("index_sets": [], "y": { "phases")", "expected an object, got array"));
     EXPECT_TRUE(hasError(R"("phases": ["L1", "L2", "L3"])", R"("phases": [])", "an index set needs a non-empty array of labels"));
@@ -609,12 +610,12 @@ TEST(Library, SharesIndexSetsBetweenLibraries)
 {
     const Catalog first = catalog();
     const auto same = gfc::model::addLibrary(first,
-                                             parse(R"({"format": "gfc.library/1", "library": {"id": "b", "version": "1"},
+                                             parse(R"({"format": "gfc.library/1", "library": {"id": "b", "version": "1.0.0"},
         "index_sets": {"phases": ["L1", "L2", "L3"]}})"),
                                              "b.json");
     EXPECT_TRUE(same.has_value());
     const auto other = gfc::model::addLibrary(first,
-                                              parse(R"({"format": "gfc.library/1", "library": {"id": "c", "version": "1"},
+                                              parse(R"({"format": "gfc.library/1", "library": {"id": "c", "version": "1.0.0"},
         "index_sets": {"phases": ["A", "B"]}})"),
                                               "c.json");
     ASSERT_FALSE(other.has_value());
@@ -624,7 +625,7 @@ TEST(Library, SharesIndexSetsBetweenLibraries)
 TEST(Edit, ListsTheLibraryOfAnAddedNodeOnce)
 {
     const auto second = gfc::model::addLibrary(catalog(),
-                                               parse(R"({"format": "gfc.library/1", "library": {"id": "second", "version": "1"},
+                                               parse(R"({"format": "gfc.library/1", "library": {"id": "second", "version": "1.0.0"},
         "node_types": [{"id": "extra"}]})"),
                                                "second.json");
     ASSERT_TRUE(second.has_value());

@@ -35,6 +35,7 @@ use it fail too), and a library with an error is not loaded at all, so every flo
 
 | Message | Fix |
 |---------|-----|
+| `expected a version MAJOR.MINOR.PATCH such as 1.2.0, got '1'` | write all three numbers, without `v` and leading zeros |
 | `library 'x' is already loaded` | another file has this id: rename, or load only one |
 | `pin type 'x' is already defined` / `node type …` / `link type …` | ids are global across all loaded libraries: rename, or reuse the existing one |
 | `index set 'x' is already defined with other labels` | use identical labels or another name |

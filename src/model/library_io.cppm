@@ -193,7 +193,7 @@ private:
         }
         ObjectReader reader{ *header, root.at("library"), _diagnostics };
         library.id = reader.string("id", Presence::REQUIRED).value_or("");
-        library.version = reader.string("version", Presence::REQUIRED).value_or("");
+        library.version = readVersion(reader, Presence::REQUIRED).value_or("");
         library.description = reader.string("description", Presence::OPTIONAL).value_or("");
         reader.finish();
         if (_catalog.findLibrary(library.id).has_value())

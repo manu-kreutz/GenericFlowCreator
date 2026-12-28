@@ -153,7 +153,7 @@ These rules keep files stable in version control. Every file GFC writes follows 
 | ID | Rule | Status |
 |----|------|--------|
 | JSN-090 | A change that existing readers cannot read (removed or renamed member, changed meaning) SHALL increase the major version in `format`: `gfc.library/2`. New optional members do not. | style (format design rule) |
-| JSN-091 | Library `version` SHALL follow Semantic Versioning 2.0. Removing or renaming a node type, pin, parameter or field is a major change. | planned |
+| JSN-091 | Library `version` SHALL follow Semantic Versioning 2.0. Removing or renaming a node type, pin, parameter or field is a major change. | enforced (format); style (which number is raised) |
 
 ## 10. Limits
 

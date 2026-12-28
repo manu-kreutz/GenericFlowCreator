@@ -2,7 +2,7 @@
 
 Foundation of all other modules. It contains what every layer needs and nothing domain specific:
 located diagnostics, lookups that return optional references instead of pointers (LNG-011), number
-parsing on string views, strong types, the logger, environment access, safe file replacement and build
+parsing on string views, versions, strong types, the logger, environment access, safe file replacement and build
 information.
 `gfc.core` depends on no other GFC module; spdlog is linked privately.
 
@@ -11,6 +11,7 @@ information.
 | `:diagnostics` | `Severity`, `Location` (file, JSON pointer, column), `Diagnostic`, `format` |
 | `:lookup` | `OptionalRef<T>`, `findFirst`, `findFirstIf`, `alternative`, `indexed`; `PositionIndex` for many lookups in one list |
 | `:text` | `parseNumber`, `parseWholeNumber`, `prefixLength`, `suffixLength` |
+| `:version` | `Version`, `parseVersion`, `isCompatible`: Semantic Versioning, e.g. for libraries |
 | `:strong_type` | `StrongType<T, Tag>` for type-safe ids |
 | `:logger` | `gfc::log::info/warn/error` with call-site capture (spdlog); see below for where the log is written |
 | `:environment` | reading and setting environment variables |
@@ -34,6 +35,8 @@ flowchart TB
         diagnostics[":diagnostics"]
         lookup[":lookup"]
         text[":text"]
+        version[":version"]
+        version --> text
         strong[":strong_type"]
         logger[":logger"]
         environment[":environment"]
