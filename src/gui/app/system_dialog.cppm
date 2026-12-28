@@ -38,13 +38,10 @@ public:
     /// @throws std::system_error if no thread can be started.
     RunningDialog(ShowFileDialog show, FileRequest request)
     {
-        std::packaged_task<std::vector<std::filesystem::path>()> task{ [show = std::move(show), request = std::move(request)]
-                                                                       {
-                                                                           return show(request);
-                                                                       } };
+        std::packaged_task<std::vector<std::filesystem::path>(const FileRequest &)> task{ std::move(show) };
         _answer = task.get_future();
         // Detached, as nobody can end it but the user: waiting for it would keep a failing program from ending.
-        std::thread{ std::move(task) }.detach();
+        std::thread{ std::move(task), std::move(request) }.detach();
     }
 
     /// @brief The answer, once the user closed the dialog or it failed.

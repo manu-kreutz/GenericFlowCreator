@@ -24,23 +24,36 @@ export namespace gfc::gui {
 /// Title and ImGui id of the notice that is shown while a dialog of the system is open.
 inline constexpr const char * SYSTEM_DIALOG_ID = "File dialog";
 
+/// @brief The name suggested for saving the active flow.
+/// @param[in] document  the open document.
+/// @pre a flow is active.
+/// @return the name of the flow's file, or a default name for a flow without one.
+[[nodiscard]] std::string suggestedName(const editor::Document & document) GFC_PRE(document.hasFlow())
+{
+    if (!document.hasFile())
+    {
+        return std::string{ FileChooser::DEFAULT_FILE_NAME };
+    }
+    return document.path().filename().string();
+}
+
 /// @brief What the dialog of the system is asked for.
 /// @param[in] dialog      which dialog.
 /// @param[in] document    the open document: the dialog starts where its files are.
 /// @param[in] extensions  the extensions of the supported files, with the dot.
 /// @return the request, without the window.
-[[nodiscard]] FileRequest fileRequest(FileDialog dialog, const editor::Document & document, std::vector<std::string> extensions)
+[[nodiscard]] FileRequest fileRequest(FileDialog dialog, const editor::Document & document, const std::vector<std::string> & extensions)
 {
-    const bool saving = dialog == FileDialog::SAVE_AS;
-    const std::filesystem::path name = saving ? document.path().filename() : std::filesystem::path{};
-    const std::string suggested = name.empty() ? std::string{ FileChooser::DEFAULT_FILE_NAME } : name.string();
-    return {
-        .dialog = dialog,
-        .folder = startFolder(document, saving),
-        .file_name = saving ? suggested : std::string{},
-        .extensions = std::move(extensions),
-        .window = 0,
-    };
+    const bool save_flow = dialog == FileDialog::SAVE_AS && document.hasFlow();
+    FileRequest request;
+    request.dialog = dialog;
+    request.folder = startFolder(document, save_flow);
+    request.extensions = extensions;
+    if (save_flow)
+    {
+        request.file_name = suggestedName(document);
+    }
+    return request;
 }
 
 /// The file dialogs of the editor.
@@ -74,7 +87,8 @@ public:
         }
         FileRequest request = fileRequest(dialog, session.document(), _extensions);
         request.window = std::bit_cast<std::uintptr_t>(ImGui::GetMainViewport()->PlatformHandleRaw);
-        _open.emplace(dialog, RunningDialog{ _show, std::move(request) });
+        _dialog = dialog;
+        _open.emplace(_show, std::move(request));
     }
 
     /// @brief Tells whether a dialog of the system is open. Until it is closed, nothing else may change the document.
@@ -97,21 +111,14 @@ public:
             {
                 return POLL_INTERVAL;
             }
-            const FileDialog dialog = std::exchange(_open, std::nullopt)->dialog;
-            carryOut(bench, dialog, *answer);
+            _open.reset();
+            carryOut(bench, *answer);
         }
         _own.draw(bench);
         return std::nullopt;
     }
 
 private:
-    /// A dialog of the system that is open.
-    struct OpenDialog
-    {
-        FileDialog dialog{};   ///< What is chosen.
-        RunningDialog running; ///< Gives the answer.
-    };
-
     /// How often an open dialog of the system is asked for its answer.
     static constexpr std::chrono::milliseconds POLL_INTERVAL{ 50 };
 
@@ -119,7 +126,7 @@ private:
     /// @return the answer of the dialog, which ends the notice; std::nullopt while it is open.
     [[nodiscard]] std::optional<FileAnswer> notice()
     {
-        std::optional<FileAnswer> answer = _open->running.take();
+        std::optional<FileAnswer> answer = _open->take();
         if (beginQuestion(SYSTEM_DIALOG_ID))
         {
             ImGui::TextUnformatted("Choose in the dialog of your system.");
@@ -134,21 +141,20 @@ private:
 
     /// @brief Opens or saves what was chosen. If the dialog could not be shown, GFC's own one opens.
     /// @param[in,out] bench   the workbench.
-    /// @param[in]     dialog  what was to be chosen.
     /// @param[in]     answer  the answer.
-    void carryOut(Workbench & bench, FileDialog dialog, const FileAnswer & answer)
+    void carryOut(Workbench & bench, const FileAnswer & answer)
     {
         if (!answer.has_value())
         {
             log::warn("the file dialog of the system cannot be shown: {}", answer.error());
-            _own.show(dialog, bench.session());
+            _own.show(_dialog, bench.session());
             return;
         }
         if (answer->empty()) // cancelled
         {
             return;
         }
-        if (dialog != FileDialog::SAVE_AS)
+        if (_dialog != FileDialog::SAVE_AS)
         {
             bench.open(*answer);
         }
@@ -161,7 +167,8 @@ private:
     std::vector<std::string> _extensions; ///< Extensions of the supported files.
     PathDialog _own;                      ///< The dialog that GFC draws.
     ShowFileDialog _show;                 ///< Shows the dialog of the system; empty: there is none.
-    std::optional<OpenDialog> _open;      ///< The open dialog of the system.
+    FileDialog _dialog{};                 ///< What the dialog of the system chooses.
+    std::optional<RunningDialog> _open;   ///< The open dialog of the system.
 };
 
 } // namespace gfc::gui
