@@ -1,7 +1,7 @@
 # Build and tests on every supported platform (Linux on x86_64 and ARM64, Windows on x86_64, macOS on ARM64), and
-# coverage (PLT-006, TST-*, DEV-012). Sanitizers, static analysis and fuzzing run in quality.yml. The aggregate job
-# `ci-ok` is the required status check of `main`; PRs that change only documentation skip the build jobs and still
-# pass it.
+# coverage (PLT-006, TST-*, DEV-012). The job for macOS also makes and tests the archives. Sanitizers, static
+# analysis and fuzzing run in quality.yml. The aggregate job `ci-ok` is the required status check of `main`; PRs that
+# change only documentation skip the build jobs and still pass it.
 name: CI
 
 on:
@@ -94,8 +94,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     uses: ./.github/workflows/macos.yml
-    with:
-      package: false
 
   coverage:
     needs: devcontainer

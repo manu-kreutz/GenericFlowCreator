@@ -30,9 +30,10 @@ jobs:
               return;
             }
             // Files that cannot change a build or test result. docs/requirements.txt is not one of
-            // them: it is part of the dev container image.
+            // them: it is part of the dev container image. Neither is THIRD_PARTY_LICENSES.md: the
+            // archives are checked against it.
             const docsOnly = [
-              /\.md$/,
+              /^(?!THIRD_PARTY_LICENSES\.md$).*\.md$/,
               /^docs\/(?!requirements\.txt$)/,
               /^LICENSE$/,
               /^\.github\/(ISSUE_TEMPLATE\/|PULL_REQUEST_TEMPLATE\.md$|release\.yml$|dependabot\.yml$)/,
