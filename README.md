@@ -271,7 +271,8 @@ Every directory below has its own `README.md` with its purpose and Mermaid diagr
 | [tests](tests)             | unit, system and fuzz tests |
 | [docker](docker)           | runtime container image of `gfc-cli` (published to GHCR) |
 | [cmake](cmake)             | CMake modules: global flags, warnings, dependencies, tool targets – and the layout every CMake file follows |
-| `tools`, `docs`, `.github` | helper scripts (clang-tidy, formatting, documentation check, fuzzing), documentation sources, CI workflows |
+| [tools](tools)             | scripts for formatting, documentation check, clang-tidy, licences, fuzzing, packaging and smoke tests |
+| `docs`, `.github`          | documentation sources, CI workflows |
 
 </details>
 
