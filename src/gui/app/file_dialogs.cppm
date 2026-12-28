@@ -5,7 +5,7 @@ module;
 #include <imgui.h>
 
 // File > Open, Open folder and Save as: the dialog of the system if the program has one, else the one GFC draws
-// itself (:path_dialog), which also steps in when the system's cannot be shown (GUI-011).
+// itself (:path_dialog), which also steps in when the system's cannot be shown (GUI-012).
 export module gfc.gui.app:file_dialogs;
 
 import std;

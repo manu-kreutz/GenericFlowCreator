@@ -8,7 +8,7 @@ A change has two risks: it breaks the file itself, or it breaks (or silently cha
 1. Read the whole file. Note its formatting (one-line items, member order) and keep it.
 2. Find what depends on it:
    - A library: `gfc_catalog.py flows` lists every flow, its libraries and its nodes and links by type; also
-     look for libraries loaded after it that use its pin types or index sets
+     look for libraries that name it in `requires`
      (`gfc_catalog.py libraries`). Remember the flows under `tests/` and `examples/`.
    - A flow: nothing depends on it; only the libraries it names matter.
 3. Validate the current state once (`gfc-cli validate <library> <dependents>`), so errors that were
@@ -25,7 +25,7 @@ A change has two risks: it breaks the file itself, or it breaks (or silently cha
   remove all its `parameters`.
 - Setting a flow parameter back to its default: remove the entry (JSN-064).
 - Adding a field to a pin type: every node type with an **output** pin of that type needs a new
-  `outputs` entry, in this library and in libraries loaded after it.
+  `outputs` entry, in this library and in libraries that require it.
 - Renaming a value or parameter inside a node type or link type: update every formula and `{…}` in its
   messages that reads it, and the `checks` of flows that name it; for a link type also the `caption` and the `defaults` of every variant.
 - Renaming a pin type or one of its fields: update the `carries` and the formulas of link types too. A new
@@ -51,6 +51,10 @@ A change has two risks: it breaks the file itself, or it breaks (or silently cha
 
 Raise `library.version` accordingly. For a major change, ask the user before going ahead, and offer to
 update the dependent flows in the same change (rename types, parameters and pins there).
+
+A flow names the version it was made with. A new major version (while it is 0: a new second number) gives a warning in
+every flow that names an older one. Compare the results of the flows in the repository, then write the new version into
+them.
 
 ## After the change
 

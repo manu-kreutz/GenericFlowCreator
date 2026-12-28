@@ -13,7 +13,7 @@ namespace {
 /// A library whose link type computes a current from what travels over the link and checks it.
 constexpr std::string_view LIBRARY = R"~({
   "format": "gfc.library/1",
-  "library": { "id": "test", "version": "1" },
+  "library": { "id": "test", "version": "1.0.0" },
   "pin_types": [ { "id": "dc", "fields": [ { "name": "P", "kind": "power" } ] } ],
   "node_types": [
     { "id": "load",

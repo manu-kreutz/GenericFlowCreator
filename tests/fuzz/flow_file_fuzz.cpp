@@ -2,7 +2,7 @@
 // library of the examples, evaluated, and saved and loaded again.
 // Invariants: a rejected flow reports an error located in the input; an accepted flow always evaluates
 // (loading uses the same rules as editing, so it has no cycles or dangling links); saving and loading
-// gives back an equal flow (GUI-005).
+// gives back an equal flow (GUI-005), whose libraries have the loaded versions (GEN-007).
 #include "fuzz_input.hpp"
 
 #include <cstdint>
@@ -67,6 +67,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t * data, std::size_t siz
     {
         return 0;
     }
+    const gfc::core::Diagnostics warnings = gfc::model::versionWarnings(catalog, *document, SOURCE);
+    if (gfc::core::hasErrors(warnings)) // another version alone does not keep a flow from being opened
+    {
+        std::abort();
+    }
     const auto flow = gfc::model::decodeFlow(catalog, *document, SOURCE);
     if (!flow.has_value())
     {
@@ -82,7 +87,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t * data, std::size_t siz
     }
 
     const auto saved = Json::parse(Json::write(gfc::model::encodeFlow(catalog, *flow)), SOURCE);
-    if (!saved.has_value())
+    if (!saved.has_value() || !gfc::model::versionWarnings(catalog, *saved, SOURCE).empty())
     {
         std::abort();
     }

@@ -18,7 +18,7 @@ using gfc::model::PinRef;
 
 constexpr std::string_view LIBRARY = R"~({
   "format": "gfc.library/1",
-  "library": { "id": "test", "version": "1", "description": "test library" },
+  "library": { "id": "test", "version": "1.0.0", "description": "test library" },
   "index_sets": { "phases": ["L1", "L2", "L3"] },
   "kinds": [ { "name": "resistance_per_length", "unit": "ohm/m" } ],
   "units": [ { "symbol": "ohm_per_km", "equals": "0.001 ohm/m", "kind": "resistance_per_length" },
@@ -138,13 +138,52 @@ TEST(Library, MayNameItsSchema)
     EXPECT_TRUE(hasError(R"("format")", R"("$schema": 1, "format")", "expected a string, got number"));
 }
 
+/// @brief Loads a library that requires others into a catalog with version 1.0.0 of the library "test".
+/// @param[in] required  the content of its "requires" array.
+/// @return the diagnostics as "pointer: message"; empty if the library was loaded.
+[[nodiscard]] std::vector<std::string> requirementErrors(std::string_view required)
+{
+    const auto document = parse(
+        std::format(R"({{ "format": "gfc.library/1", "library": {{ "id": "more", "version": "1.0.0" }}, "requires": [{}] }})", required));
+    const auto loaded = gfc::model::addLibrary(catalog(), document, "more.json");
+    const auto to_text = [](const gfc::core::Diagnostic & diagnostic)
+    {
+        return std::format("{}: {}", diagnostic.location.pointer, diagnostic.message);
+    };
+    return loaded.has_value() ? std::vector<std::string>{}
+                              : loaded.error() | std::views::transform(to_text) | std::ranges::to<std::vector<std::string>>();
+}
+
+TEST(Library, LoadsWithTheLibrariesItRequires)
+{
+    EXPECT_TRUE(requirementErrors("").empty());
+    EXPECT_TRUE(requirementErrors(R"("test")").empty());
+    EXPECT_TRUE(requirementErrors(R"({ "id": "test", "version": "1.0.0" })").empty());
+}
+
+TEST(Library, RejectsRequiredLibrariesThatDoNotFit)
+{
+    EXPECT_EQ(requirementErrors(R"("test", "other", { "id": "another", "version": "0.1.0" })"),
+              (std::vector<std::string>{
+                  "/requires/1: library 'other' is required but not loaded",
+                  "/requires/2: library 'another' 0.1.0 is required but not loaded",
+              }));
+    EXPECT_EQ(requirementErrors(R"({ "id": "test", "version": "1.2.0" })"),
+              std::vector<std::string>{ "/requires/0/version: library 'test' 1.2.0 is required, but 1.0.0 is loaded" });
+    EXPECT_EQ(requirementErrors(R"({ "id": "test", "version": "0.9.0" })"),
+              std::vector<std::string>{ "/requires/0/version: library 'test' 0.9.0 is required, but 1.0.0 is loaded" });
+    EXPECT_EQ(requirementErrors(R"({ "id": "test", "version": "one" })"),
+              std::vector<std::string>{ "/requires/0/version: expected a version MAJOR.MINOR.PATCH such as 1.2.0, got 'one'" });
+}
+
 TEST(Library, RejectsStructuralErrors)
 {
     EXPECT_FALSE(gfc::model::addLibrary(Catalog{}, parse("[]"), "x").has_value());
     EXPECT_TRUE(hasError(R"("format": "gfc.library/1")", R"("format": "other")", "expected format 'gfc.library/1', got 'other'"));
     EXPECT_TRUE(hasError(R"("format": "gfc.library/1",)", R"("format": "gfc.library/1", "extra": 1,)", "unknown member 'extra'"));
-    EXPECT_TRUE(hasError(R"("version": "1", )", "", "missing member 'version'"));
-    EXPECT_TRUE(hasError(R"("version": "1")", R"("version": 1)", "expected a string, got number"));
+    EXPECT_TRUE(hasError(R"("version": "1.0.0", )", "", "missing member 'version'"));
+    EXPECT_TRUE(hasError(R"("version": "1.0.0")", R"("version": 1)", "expected a string, got number"));
+    EXPECT_TRUE(hasError(R"("version": "1.0.0")", R"("version": "1")", "expected a version MAJOR.MINOR.PATCH such as 1.2.0, got '1'"));
     EXPECT_TRUE(hasError(R"("pin_types": [)", R"("pin_types": 5, "x": [)", "expected an array, got number"));
     EXPECT_TRUE(hasError(R"("index_sets": { "phases")", R"("index_sets": [], "y": { "phases")", "expected an object, got array"));
     EXPECT_TRUE(hasError(R"("phases": ["L1", "L2", "L3"])", R"("phases": [])", "an index set needs a non-empty array of labels"));
@@ -265,6 +304,59 @@ TEST(Flow, KeepsTheAddressOfItsSchema)
     EXPECT_EQ(gfc::model::decodeFlow(loaded, encoded, "again"), flow);
 }
 
+TEST(Flow, WritesTheVersionsOfItsLibraries)
+{
+    const Catalog loaded = catalog();
+    const auto flow = gfc::model::decodeFlow(loaded, parse(FLOW), "flow.json"); // names no version
+
+    const gfc::data::Value encoded = gfc::model::encodeFlow(loaded, flow.value());
+
+    EXPECT_EQ(encoded.find("libraries"), parse(R"([{ "id": "test", "version": "1.0.0" }])"));
+    EXPECT_EQ(gfc::model::decodeFlow(loaded, encoded, "again"), flow);
+    // A library that is not loaded keeps its place, but has no version.
+    EXPECT_EQ(gfc::model::encodeFlow(Catalog{}, flow.value()).find("libraries"), parse(R"(["test"])"));
+}
+
+/// @brief Lists the version warnings of a flow document that names libraries of its own.
+/// @param[in] libraries  the content of its "libraries" array.
+/// @return the messages; version 1.0.0 of the library "test" is loaded.
+[[nodiscard]] std::vector<std::string> versionWarnings(std::string_view libraries)
+{
+    const auto document = parse(std::format(R"({{ "format": "gfc.flow/1", "libraries": [{}], "nodes": [] }})", libraries));
+    return gfc::model::versionWarnings(catalog(), document, "flow.json") | std::views::transform(&gfc::core::Diagnostic::message)
+           | std::ranges::to<std::vector<std::string>>();
+}
+
+TEST(Flow, WarnsAboutAnotherVersionOfItsLibrary)
+{
+    EXPECT_EQ(versionWarnings(R"({ "id": "test", "version": "0.9.0" })"),
+              std::vector<std::string>{ "the flow was made with library 'test' 0.9.0, but 1.0.0 is loaded: check the results" });
+    EXPECT_EQ(versionWarnings(R"("other", { "id": "test", "version": "1.1.0" })"),
+              std::vector<std::string>{ "the flow was made with library 'test' 1.1.0, but 1.0.0 is loaded: check the results" });
+
+    const auto document = parse(R"({ "libraries": ["other", { "id": "test", "version": "2.0.0" }] })");
+    const gfc::core::Diagnostics warnings = gfc::model::versionWarnings(catalog(), document, "flow.json");
+    ASSERT_EQ(warnings.size(), 1U);
+    EXPECT_EQ(warnings.front().severity, gfc::core::Severity::WARNING);
+    EXPECT_EQ(warnings.front().location.source, "flow.json");
+    EXPECT_EQ(warnings.front().location.pointer, "/libraries/1/version");
+}
+
+TEST(Flow, DoesNotWarnWithoutAVersionToCompare)
+{
+    EXPECT_TRUE(versionWarnings(R"({ "id": "test", "version": "1.0.0" })").empty());
+    EXPECT_TRUE(versionWarnings(R"("test")").empty());
+    EXPECT_TRUE(versionWarnings(R"({ "id": "test" })").empty());
+    EXPECT_TRUE(versionWarnings(R"({ "id": "test", "version": "newest" })").empty()); // decoding reports it
+    EXPECT_TRUE(versionWarnings(R"({ "id": "other", "version": "7.0.0" })").empty()); // likewise: not loaded
+    EXPECT_TRUE(versionWarnings(R"(5, { "version": "7.0.0" })").empty());
+    EXPECT_TRUE(gfc::model::versionWarnings(catalog(), parse("5"), "flow.json").empty());
+
+    Catalog built = catalog(); // by a program, not from a file
+    built.libraries.front().version = "draft";
+    EXPECT_TRUE(gfc::model::versionWarnings(built, parse(R"({ "libraries": [{ "id": "test", "version": "2.0.0" }] })"), "x").empty());
+}
+
 TEST(Flow, WritesNoSchemaIfItHasNone)
 {
     const Catalog loaded = catalog();
@@ -292,7 +384,12 @@ TEST(Flow, RejectsInvalidDocuments)
     EXPECT_FALSE(gfc::model::decodeFlow(catalog(), parse("5"), "x").has_value());
     EXPECT_EQ(flowError(R"("gfc.flow/1")", R"("gfc.flow/2")"), "expected format 'gfc.flow/1', got 'gfc.flow/2'");
     EXPECT_EQ(flowError(R"(["test"])", R"(["other"])"), "library 'other' is not loaded");
-    EXPECT_EQ(flowError(R"(["test"])", R"([1])"), "expected a string, got number");
+    EXPECT_EQ(flowError(R"(["test"])", R"([1])"), "expected a string or an object, got number");
+    EXPECT_EQ(flowError(R"(["test"])", R"([{ "id": "other", "version": "1.2.0" }])"), "library 'other' 1.2.0 is not loaded");
+    EXPECT_EQ(flowError(R"(["test"])", R"([{ "version": "1.2.0" }])"), "missing member 'id'");
+    EXPECT_EQ(flowError(R"(["test"])", R"([{ "id": "test", "version": "1" }])"),
+              "expected a version MAJOR.MINOR.PATCH such as 1.2.0, got '1'");
+    EXPECT_EQ(flowError(R"(["test"])", R"([{ "id": "test", "versions": "1.0.0" }])"), "unknown member 'versions'");
     EXPECT_EQ(flowError(R"("type": "hub")", R"("type": "nope")"), "unknown node type 'nope'");
     EXPECT_EQ(flowError(R"({ "id": "b", )", R"({ "id": "a", )"), "node 'a' already exists");
     EXPECT_EQ(flowError(R"({ "id": "b", )", R"({ "id": "b.c", )"), "'b.c' is not a valid node id (non-empty, without '.', '[' and ']')");
@@ -609,12 +706,12 @@ TEST(Library, SharesIndexSetsBetweenLibraries)
 {
     const Catalog first = catalog();
     const auto same = gfc::model::addLibrary(first,
-                                             parse(R"({"format": "gfc.library/1", "library": {"id": "b", "version": "1"},
+                                             parse(R"({"format": "gfc.library/1", "library": {"id": "b", "version": "1.0.0"},
         "index_sets": {"phases": ["L1", "L2", "L3"]}})"),
                                              "b.json");
     EXPECT_TRUE(same.has_value());
     const auto other = gfc::model::addLibrary(first,
-                                              parse(R"({"format": "gfc.library/1", "library": {"id": "c", "version": "1"},
+                                              parse(R"({"format": "gfc.library/1", "library": {"id": "c", "version": "1.0.0"},
         "index_sets": {"phases": ["A", "B"]}})"),
                                               "c.json");
     ASSERT_FALSE(other.has_value());
@@ -624,7 +721,7 @@ TEST(Library, SharesIndexSetsBetweenLibraries)
 TEST(Edit, ListsTheLibraryOfAnAddedNodeOnce)
 {
     const auto second = gfc::model::addLibrary(catalog(),
-                                               parse(R"({"format": "gfc.library/1", "library": {"id": "second", "version": "1"},
+                                               parse(R"({"format": "gfc.library/1", "library": {"id": "second", "version": "1.0.0"},
         "node_types": [{"id": "extra"}]})"),
                                                "second.json");
     ASSERT_TRUE(second.has_value());

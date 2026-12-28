@@ -20,7 +20,7 @@ What a user can do today:
 
 - open, reload, create (File > New flow), save and save under another name (File > Save as). Open,
   Open folder and Save as show the file dialog of Windows; on Linux and macOS, and if that one fails, a file
-  browser of GFC with an address bar to type or paste a path into (GUI-011). Save as asks before it
+  browser of GFC with an address bar to type or paste a path into (GUI-012). Save as asks before it
   replaces an existing file, and a failed save keeps the old file;
 - get unsaved changes back after a crash: the next start offers to restore or discard them (GUI-010);
 - move around by dragging the empty canvas (left, middle or right button) or with the arrow keys, zoom

@@ -205,6 +205,22 @@ private:
     return root.string("$schema", Presence::OPTIONAL).value_or("");
 }
 
+/// @brief Reads the "version" member of an object; reports an error if it is no semantic version (JSN-091).
+/// @param[in,out] reader  the object; receives the error.
+/// @param[in] presence    whether a missing member is an error.
+/// @return the version as written, or std::nullopt if it is absent or invalid.
+[[nodiscard]] std::optional<std::string> readVersion(ObjectReader & reader, Presence presence)
+{
+    auto text = reader.string("version", presence);
+    const auto version = text.and_then(core::parseVersion);
+    if (text.has_value() && !version.has_value())
+    {
+        reader.report(reader.at("version"), std::format("expected a version MAJOR.MINOR.PATCH such as 1.2.0, got '{}'", *text));
+        return std::nullopt;
+    }
+    return text;
+}
+
 /// @brief Reads a string from a plain value; reports an error if it is not a string.
 /// @param[in] value        the value.
 /// @param[in] location     where the value is, for diagnostics.

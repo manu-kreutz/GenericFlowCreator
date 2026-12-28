@@ -33,12 +33,20 @@
         },
         "version": {
           "type": "string",
-          "description": "Version of the library, e.g. 1.2.0 (Semantic Versioning)."
+          "description": "Version of the library, e.g. 1.2.0 (Semantic Versioning).",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
         },
         "description": {
           "type": "string",
           "description": "What the library is for."
         }
+      }
+    },
+    "requires": {
+      "type": "array",
+      "description": "Other libraries whose index sets, kinds, units or pin types this library uses. They are loaded before it.",
+      "items": {
+        "$ref": "#/$defs/library_reference"
       }
     },
     "index_sets": {
@@ -92,6 +100,28 @@
     }
   },
   "$defs": {
+    "library_reference": {
+      "type": [
+        "string",
+        "object"
+      ],
+      "description": "A library: its id, e.g. \"power.events\", or an object with its id and the version this library needs.",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Library id, e.g. power.events."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version this library was written for, e.g. 0.2.0. The loaded one must have the same major number (while it is 0, also the same second number) and must not be older.",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+        }
+      }
+    },
     "kind": {
       "type": "object",
       "description": "A quantity kind.",

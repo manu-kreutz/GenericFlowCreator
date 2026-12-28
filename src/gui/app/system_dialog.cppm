@@ -1,5 +1,5 @@
 // The file dialog of the operating system, as the editor sees it: what to choose, and a dialog that runs in a
-// thread of its own while the editor goes on drawing and storing unsaved changes (GUI-011). Which system has
+// thread of its own while the editor goes on drawing and storing unsaved changes (GUI-012). Which system has
 // one is not known here: the program passes a function that shows it (gfc.gui.system_file_dialog), tests pass
 // their own.
 export module gfc.gui.app:system_dialog;
