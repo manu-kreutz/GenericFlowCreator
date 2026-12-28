@@ -293,6 +293,17 @@ def parameters_text(instance):
     return f' ({parameters})' if parameters else ''
 
 
+def library_text(reference):
+    """Names a library as a document refers to it.
+
+    :param reference: its id, or an object with "id" and an optional "version".
+    :returns: e.g. "power.events 0.2.0".
+    """
+    if isinstance(reference, str):
+        return reference
+    return ' '.join(filter(None, (reference.get('id'), reference.get('version'))))
+
+
 def print_flows(paths):
     """Prints every flow found below the given paths.
 
@@ -304,7 +315,7 @@ def print_flows(paths):
         return
     for path, document in flows:
         print(f'## Flow {path}\n')
-        print(f'- libraries: {", ".join(document.get("libraries", []))}')
+        print(f'- libraries: {", ".join(map(library_text, document.get("libraries", [])))}')
         for node in document.get('nodes', []):
             print(f'- node `{node.get("id")}`: `{node.get("type")}`{parameters_text(node)}')
         for link in document.get('links', []):

@@ -38,7 +38,8 @@ LIBRARY = 'gfc.library/1'
 FLOW = 'gfc.flow/1'
 UNKNOWN_MEMBER = 'no_such_member'
 NO_FORMAT = 'not a GFC document'  # what gfc-cli says if "format" is missing
-TEXTS = ['', 'x', 'X_1', '1x', 'two words', 'a.b', 'a.b[0]', 'a.b[x]', '.', 'ü', '%', '5 A', '-1', 'input', 'info', LIBRARY]
+TEXTS = ['', 'x', 'X_1', '1x', '1', '1.2', '01.2.3', '1.2.3-01', '1.2.3-a.', '1.0.0-rc.1+5', '3.0.0',
+         'two words', 'a.b', 'a.b[0]', 'a.b[x]', '.', 'ü', '%', '5 A', '-1', 'input', 'info', LIBRARY]
 NUMBERS = [0, 1, 1.0, 2.5, -1, 1024, 1025]
 
 
@@ -90,6 +91,15 @@ def resolve(schema, root):
     :returns: the schema that is meant.
     """
     return root['$defs'][schema['$ref'].rsplit('/', 1)[1]] if '$ref' in schema else schema
+
+
+def as_list(value):
+    """Gives the types a schema allows in one form.
+
+    :param value: the value of "type": a name, a list of names or None.
+    :returns: the list of names.
+    """
+    return value if isinstance(value, list) else [value]
 
 
 def schema_at(root, path):
@@ -196,10 +206,13 @@ class Comparison:
         for path, value in walk(self.document):
             if path[:1] == ('layout',):
                 continue  # belongs to the node editor; GFC accepts anything there
+            also_text = 'string' in as_list(schema_at(self.schema, path).get('type')) and not isinstance(value, str)
             for other in ('x', 1.5, True, None, [], {}):
+                if also_text and isinstance(other, str):
+                    continue  # no other type here, see the texts below
                 if type(other) is not type(value) and not (isinstance(value, int) and isinstance(other, float)):
                     yield f'{path} = {other!r}', replaced(self.document, path, other), 'type'
-            for other in TEXTS if isinstance(value, str) else NUMBERS if isinstance(value, int) else ():
+            for other in TEXTS if also_text or isinstance(value, str) else NUMBERS if isinstance(value, int) else ():
                 yield f'{path} = {other!r}', replaced(self.document, path, other), 'value'
             if isinstance(value, dict) and 'properties' not in schema_at(self.schema, path):
                 for name in TEXTS:

@@ -13,6 +13,9 @@ front-ends pass a `data::FormatSet`. Files larger than 16 MiB are rejected befor
 - **A library that a flow uses but does not list** is a warning: the flow loads, but only together with that
   library. The loaded flow lists it, so saving the flow repairs the file.
 
+- **Another version of a library than the one a flow was made with** (GEN-007) is a warning, if the loaded one is older
+  or has a breaking change since. It comes before the errors of the flow, because it explains them.
+
 ## Component diagram
 
 ```mermaid

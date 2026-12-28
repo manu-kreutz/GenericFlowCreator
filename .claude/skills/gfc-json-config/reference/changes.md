@@ -52,6 +52,10 @@ A change has two risks: it breaks the file itself, or it breaks (or silently cha
 Raise `library.version` accordingly. For a major change, ask the user before going ahead, and offer to
 update the dependent flows in the same change (rename types, parameters and pins there).
 
+A flow names the version it was made with. A new major version (while it is 0: a new second number) gives a warning in
+every flow that names an older one. Compare the results of the flows in the repository, then write the new version into
+them.
+
 ## After the change
 
 Validate the changed file **together with all dependents** and evaluate the affected flows. Compare

@@ -8,7 +8,7 @@ Sources: `src/model/flow_io.cppm`, `src/model/edit.cppm`. Flow files are named f
 |--------|---|------|-------|
 | `$schema` | opt | string | address of the JSON schema, for editors; before `format`; `https://manu-kreutz.github.io/GenericFlowCreator/schemas/gfc.flow-1.schema.json` or a relative path to `schemas/` |
 | `format` | req | string | exactly `"gfc.flow/1"`, first member after `$schema` |
-| `libraries` | req | array of strings | ids of all libraries whose node or link types the flow uses (`"power.events"`), all loaded; a used library that is missing here gives a warning; a library not given on the command line is looked for in the flow's own folder |
+| `libraries` | req | array | all libraries whose node or link types the flow uses, all loaded: `{ "id": "power.events", "version": "0.2.0" }` with the `version` of the library file the flow is written for, or only the id `"power.events"`; a loaded version that does not fit gives a warning (JSN-092); a used library that is missing here gives a warning; a library not given on the command line is looked for in the flow's own folder |
 | `nodes` | req | array | instances, see below |
 | `links` | opt | array | connections, see below |
 | `checks` | opt | array | rules for the whole flow, see below; between `links` and `layout` |
@@ -84,7 +84,7 @@ every node of a type belongs to the library.
 ```json
 {
   "format": "gfc.flow/1",
-  "libraries": ["<library id>"],
+  "libraries": [{ "id": "<library id>", "version": "<its version>" }],
   "nodes": [
     { "id": "<id>", "type": "<category.type>", "label": "<text>" },
     { "id": "<id>", "type": "<category.type>", "label": "<text>", "parameters": { "<name>": "<number> <unit>" } }

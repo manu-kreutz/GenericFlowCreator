@@ -87,7 +87,9 @@ use it fail too), and a library with an error is not loaded at all, so every flo
 
 | Message | Fix |
 |---------|-----|
-| `library 'x' is not loaded` | pass the library on the command line or put it next to the flow or into a folder `libraries` next to the flow's folder |
+| `library 'x' is not loaded` / `library 'x' 0.2.0 is not loaded` | pass the library on the command line or put it next to the flow or into a folder `libraries` next to the flow's folder |
+| `expected a string or an object, got …` | an entry of `libraries` is `"<id>"` or `{ "id": …, "version": … }` |
+| `the flow was made with library 'x' 0.2.0, but 0.3.0 is loaded: check the results` (warning) | compare the results, then write the loaded version into the flow's `libraries`, or load the library it was made with |
 | `unknown node type 'x'` | full id from `gfc_catalog.py libraries` |
 | `'x' is not a valid node id` / `node 'x' already exists` | unique id without `.`, `[`, `]` |
 | `node type 'x' has no parameter 'y'` | only declared parameter names |

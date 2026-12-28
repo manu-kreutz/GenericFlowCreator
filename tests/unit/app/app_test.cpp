@@ -197,7 +197,7 @@ TEST_F(AppTest, DoesNotLookForTheLibraryOfAFlowInOtherFolders)
     const std::vector<fs::path> flow_only{ directory / "festival.json" }; // the library is in nested/
     const gfc::app::Workspace workspace = gfc::app::load(flow_only, formats);
 
-    EXPECT_TRUE(std::ranges::contains(messages(workspace), std::string{ "library 'power.events' is not loaded" }));
+    EXPECT_TRUE(std::ranges::contains(messages(workspace), std::string{ "library 'power.events' 0.2.0 is not loaded" }));
     EXPECT_TRUE(workspace.flows.empty());
 }
 
@@ -313,6 +313,25 @@ TEST_F(AppTest, WarnsAboutALibraryThatAFlowUsesButDoesNotList)
     EXPECT_EQ(warning.location.pointer, "/libraries");
     ASSERT_EQ(workspace.flows.size(), 1U); // it still opens, and saving it lists the library
     EXPECT_EQ(workspace.flows.front().second.libraries, std::vector<std::string>{ "power.events" });
+}
+
+TEST_F(AppTest, WarnsAboutAFlowMadeWithAnotherVersionOfItsLibrary)
+{
+    write("old.json", R"({"format": "gfc.flow/1", "libraries": [{"id": "power.events", "version": "0.1.0"}], "nodes": []})");
+    // The library has changed so much that the flow does not load any more: the warning comes first and says why.
+    write("older.json",
+          R"({"format": "gfc.flow/1", "libraries": [{"id": "power.events", "version": "0.0.1"}], "nodes": [{"id": "x", "type": "gone"}]})");
+    const std::vector<fs::path> paths{ directory / "nested", directory / "old.json", directory / "older.json" };
+
+    const gfc::app::Workspace workspace = gfc::app::load(paths, formats);
+
+    EXPECT_EQ(messages(workspace),
+              (std::vector<std::string>{
+                  "the flow was made with library 'power.events' 0.1.0, but 0.2.0 is loaded: check the results",
+                  "the flow was made with library 'power.events' 0.0.1, but 0.2.0 is loaded: check the results",
+                  "unknown node type 'gone'",
+              }));
+    ASSERT_EQ(workspace.flows.size(), 1U);
 }
 
 TEST_F(AppTest, ReportsAFolderItCannotRead)

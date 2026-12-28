@@ -255,25 +255,6 @@ void addLibraryDocument(Workspace & workspace, const Document & document)
     workspace.catalog = std::move(*catalog);
 }
 
-/// @brief The ids of the libraries a flow document names in its "libraries" member.
-/// @param[in] document  the flow document.
-/// @return the ids; members that are no strings are left out (decoding the flow reports them).
-[[nodiscard]] std::vector<std::string> namedLibraries(const Document & document)
-{
-    std::vector<std::string> ids;
-    if (const auto libraries = document.content.find("libraries").and_then(&data::Value::asArray); libraries.has_value())
-    {
-        for (const data::Value & element : *libraries)
-        {
-            if (const auto id = element.asString(); id.has_value())
-            {
-                ids.push_back(*id);
-            }
-        }
-    }
-    return ids;
-}
-
 /// @brief Warns about libraries whose types a flow uses although its document does not name them: such a flow
 /// loads only together with these libraries, not on its own. The loaded flow names them, so saving it
 /// repairs the file.
@@ -284,10 +265,10 @@ void reportUnnamedLibraries(Workspace & workspace, const Document & document, co
 {
     const core::Location whole_document{ .source = document.path.string(), .pointer = {}, .column = std::nullopt };
     const core::Location location = whole_document.child("libraries");
-    const std::vector<std::string> named = namedLibraries(document);
+    const std::vector<model::LibraryReference> named = model::namedLibraries(document.content);
     for (const std::string & id : flow.libraries)
     {
-        if (!std::ranges::contains(named, id))
+        if (!std::ranges::contains(named, id, &model::LibraryReference::id))
         {
             std::string message = std::format("library '{}' is used but not listed", id);
             workspace.diagnostics.push_back(core::warning(location, std::move(message)));
@@ -295,12 +276,15 @@ void reportUnnamedLibraries(Workspace & workspace, const Document & document, co
     }
 }
 
-/// @brief Decodes a flow document against the workspace's catalog and adds the flow, or its errors.
+/// @brief Decodes a flow document against the workspace's catalog and adds the flow, or its errors. Libraries that
+/// do not fit the versions the flow was made with are reported in either case.
 /// @param[in,out] workspace  the workspace.
 /// @param[in] document       the flow document.
 void addFlowDocument(Workspace & workspace, const Document & document)
 {
-    auto flow = model::decodeFlow(workspace.catalog, document.content, document.path.string());
+    const std::string source = document.path.string();
+    workspace.diagnostics.append_range(model::versionWarnings(workspace.catalog, document.content, source));
+    auto flow = model::decodeFlow(workspace.catalog, document.content, source);
     if (!flow.has_value())
     {
         std::ranges::move(flow.error(), std::back_inserter(workspace.diagnostics));
@@ -380,7 +364,8 @@ void loadNeighbourLibraries(Workspace & workspace,
     {
         return !workspace.catalog.findLibrary(id).has_value();
     };
-    std::vector<std::string> wanted = namedLibraries(flow) | std::views::filter(missing) | std::ranges::to<std::vector>();
+    std::vector<std::string> wanted = model::namedLibraries(flow.content) | std::views::transform(&model::LibraryReference::id)
+                                      | std::views::filter(missing) | std::ranges::to<std::vector>();
     if (wanted.empty())
     {
         return;

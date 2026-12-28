@@ -1,7 +1,7 @@
 {
   "$schema": "../../../../schemas/gfc.flow-1.schema.json",
   "format": "gfc.flow/1",
-  "libraries": ["test.complete"],
+  "libraries": [{ "id": "test.complete", "version": "1.0.0" }],
   "nodes": [
     { "id": "main", "type": "hub", "label": "Main hub", "parameters": { "I_max": "63 A" } },
     { "id": "sub", "type": "hub" }

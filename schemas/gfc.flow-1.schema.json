@@ -21,10 +21,9 @@
     },
     "libraries": {
       "type": "array",
-      "description": "Ids of the libraries whose node types and link types the flow uses.",
+      "description": "The libraries whose node types and link types the flow uses.",
       "items": {
-        "type": "string",
-        "description": "Library id, e.g. power.events."
+        "$ref": "#/$defs/library_reference"
       }
     },
     "nodes": {
@@ -53,6 +52,28 @@
     }
   },
   "$defs": {
+    "library_reference": {
+      "type": [
+        "string",
+        "object"
+      ],
+      "description": "A library: its id, e.g. \"power.events\", or an object with its id and the version the flow was made with.",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Library id, e.g. power.events."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version the flow was made with, e.g. 0.2.0. GFC writes it and warns if the loaded library does not fit it.",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+        }
+      }
+    },
     "node": {
       "type": "object",
       "description": "A node.",

@@ -106,7 +106,7 @@ flowchart LR
 
 | ID | Rule | Status |
 |----|------|--------|
-| JSN-050 | A library is referenced by its id: `"libraries": ["power.events"]`. A flow SHALL list every library whose node or link types it uses. | enforced (loaded); warning (complete) |
+| JSN-050 | A library is referenced by its id and version: `"libraries": [{ "id": "power.events", "version": "0.2.0" }]`, or by its id alone: `"power.events"`. A flow SHALL list every library whose node or link types it uses. | enforced (loaded); warning (complete, version, see JSN-092) |
 | JSN-051 | A node type is referenced by its full id: `"type": "consumer.three_phase"`. | enforced |
 | JSN-052 | A pin of a flow node is referenced as `<instance id>.<pin>`, a member of a pin group as `<instance id>.<pin>[<position>]` with a zero-based position: `food.outlets[2]`. | enforced |
 | JSN-053 | A link SHALL go from an output pin to an input pin (`"from"`, `"to"`) of the same pin type. Connectors SHALL match where both pins name one; a link whose type names `connectors` SHALL fit them at both ends instead. Every pin takes at most one link, and links SHALL NOT form a cycle. | enforced |
@@ -154,6 +154,7 @@ These rules keep files stable in version control. Every file GFC writes follows 
 |----|------|--------|
 | JSN-090 | A change that existing readers cannot read (removed or renamed member, changed meaning) SHALL increase the major version in `format`: `gfc.library/2`. New optional members do not. | style (format design rule) |
 | JSN-091 | Library `version` SHALL follow Semantic Versioning 2.0. Removing or renaming a node type, pin, parameter or field is a major change. | enforced (format); style (which number is raised) |
+| JSN-092 | A loaded library fits the version named in a reference if both have the same major number and the loaded one is not older. While the major number is 0, the second number SHALL be the same, too: `0.2.5` fits `0.2.0`, `0.3.0` does not. GFC writes the version it used into every flow it saves. | warning (flows) |
 
 ## 10. Limits
 
