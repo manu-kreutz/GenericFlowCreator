@@ -22,6 +22,7 @@ import gfc.core;
 import gfc.data;
 import gfc.gui.app;
 import gfc.gui.settings;
+import gfc.gui.system_file_dialog;
 import gfc.ui;
 import gfc.ui.glfw;
 import gfc.ui.imgui;
@@ -95,8 +96,8 @@ void runEditor(OpenEditor start, data::FormatSet formats)
     SettingsStore store = readSettings(files, formats);
     // The custom title bar is as tall as the chrome metrics say, in pixels of the current display scale.
     const float caption_height = backend.chrome().caption_height * backend.scale();
-    const EditorLayer & editor =
-        application.emplaceLayer<EditorLayer>(std::move(formats), std::move(start.paths), caption_height, std::move(store));
+    auto & editor = application.emplaceLayer<EditorLayer>(std::move(formats), std::move(start.paths), caption_height, std::move(store));
+    editor.useSystemDialog(systemFileDialog());
     if (!start.frame_limit.has_value())
     {
         application.run(backend);
