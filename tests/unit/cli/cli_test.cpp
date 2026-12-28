@@ -122,7 +122,34 @@ TEST(CliRun, EvaluatesTheExamples)
     EXPECT_TRUE(result.out.contains("warning: phase imbalance of 4 kW exceeds 3 kW"));
     EXPECT_TRUE(result.out.contains("        via H07RN-F 5G4 · 75 m (food.supply -> main.outlets[1]: cable.h07rn_f.5g4)\n"));
     EXPECT_TRUE(result.out.contains("          warning: voltage drop of 7.831 % exceeds 3 %\n"));
-    EXPECT_TRUE(result.out.contains("10 node(s), 8 link(s) with a type, 0 error(s), 2 warning(s)"));
+    EXPECT_TRUE(result.out.contains("\nChecks of the flow: 2 of 2 passed\n"
+                                    "10 node(s), 8 link(s) with a type, 0 error(s), 2 warning(s)\n"));
+}
+
+TEST(CliRun, EvaluatesTheChecksOfAFlow)
+{
+    const auto result = run({ "evaluate", GFC_TEST_DATA_DIR "/report" });
+    EXPECT_EQ(result.exit_code, ExitCode::VALIDATION_FAILED);
+    EXPECT_TRUE(result.out.contains("\nChecks of the flow: 0 of 2 passed\n"
+                                    "  error: 66.67 W is more than 50 W\n"
+                                    "  error: check 'sum(b.broken) <= 1': node 'b' could not be evaluated\n"));
+    EXPECT_TRUE(result.err.empty()) << result.err;
+}
+
+TEST(CliRun, FailsIfOnlyACheckOfTheFlowFails)
+{
+    const auto result = run({ "evaluate", GFC_TEST_DATA_DIR "/report/library.json", GFC_TEST_DATA_DIR "/deleted_node.json" });
+    EXPECT_EQ(result.exit_code, ExitCode::VALIDATION_FAILED);
+    EXPECT_TRUE(result.out.contains("\nChecks of the flow: 0 of 1 passed\n")) << result.out;
+    EXPECT_TRUE(result.out.ends_with("\n1 node(s), 1 error(s), 0 warning(s)\n")) << result.out;
+}
+
+TEST(CliRun, ValidatesTheChecksOfAFlow)
+{
+    const auto result = run({ "validate", GFC_TEST_DATA_DIR "/report", GFC_TEST_DATA_DIR "/deleted_node.json" });
+    EXPECT_EQ(result.exit_code, ExitCode::VALIDATION_FAILED);
+    EXPECT_EQ(result.out, "1 library file(s), 2 flow file(s) checked, 1 error(s)\n");
+    EXPECT_TRUE(result.err.ends_with("deleted_node.json:/checks/0/condition:20: error: node 'c' does not exist\n")) << result.err;
 }
 
 TEST(CliRun, FailsWhenAnyFlowFails)
@@ -231,6 +258,30 @@ TEST(CliReport, ShowsTruthValuesLinksAndEvaluationErrors)
                   { .key = "severity", .value = { "warning" } },
                   { .key = "passed", .value = { false } },
                   { .key = "message", .value = { "50 m is long" } },
+              }));
+}
+
+TEST(CliReport, ShowsTheChecksOfAFlow)
+{
+    const auto report = reportOf({ "evaluate", "--format", "json", GFC_TEST_DATA_DIR "/report" });
+
+    const gfc::data::Value & flow = report.find("flows")->asArray()->front();
+    const gfc::data::Array checks = flow.find("checks")->asArray().value();
+    ASSERT_EQ(checks.size(), 1U);
+    EXPECT_EQ(checks.front(),
+              gfc::data::object({
+                  { .key = "severity", .value = { "error" } },
+                  { .key = "passed", .value = { false } },
+                  { .key = "message", .value = { "66.67 W is more than 50 W" } },
+              }));
+    const gfc::data::Array diagnostics = flow.find("diagnostics")->asArray().value();
+    ASSERT_EQ(diagnostics.size(), 1U);
+    EXPECT_EQ(diagnostics.front(),
+              gfc::data::object({
+                  { .key = "severity", .value = { "error" } },
+                  { .key = "message", .value = { "check 'sum(b.broken) <= 1': node 'b' could not be evaluated" } },
+                  { .key = "pointer", .value = { "/checks/1/condition" } },
+                  { .key = "column", .value = { 5.0 } },
               }));
 }
 

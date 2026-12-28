@@ -1,6 +1,4 @@
-# Trial of further platforms (issue #40). Runs only on the branch trial/platforms, which is not merged. The steps are
-# those of macos.yml; each publishes its result as an annotation (tools/platform_trial/step.sh).
-# Attempt 16:28
+# Trial of the file dialog of Windows (issue #51). Runs only on the branch trial/platforms, which is not merged.
 name: Platform trial
 
 on:
@@ -15,51 +13,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  macos:
-    name: macos (${{ matrix.preset }})
-    runs-on: macos-15
+  windows:
+    name: windows (file dialog)
+    runs-on: windows-2025
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        preset: [macos-release, macos-debug]
+    defaults:
+      run:
+        shell: msys2 {0}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install
+      - name: Install MSYS2 with GCC, the tools and a software driver for Vulkan
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-jsonschema
+            mingw-w64-ucrt-x86_64-vulkan-headers
+            mingw-w64-ucrt-x86_64-vulkan-loader
+            mingw-w64-ucrt-x86_64-mesa
+      - name: Show the versions and choose the folder for downloads
         run: |
-          brew update --quiet
-          tools/platform_trial/step.sh "Homebrew" brew install gcc@16 ninja
-          brew upgrade cmake || brew install cmake
-          python3 -m venv "${RUNNER_TEMP}/python"
-          tools/platform_trial/step.sh "pip" "${RUNNER_TEMP}/python/bin/pip" install --quiet jsonschema==4.26.0
-          echo "VIRTUAL_ENV=${RUNNER_TEMP}/python" >> "${GITHUB_ENV}"
-          echo "CPM_SOURCE_CACHE=${GITHUB_WORKSPACE}/.cache/cpm" >> "${GITHUB_ENV}"
-          tools/platform_trial/step.sh "Versions" bash -c 'g++-16 --version | head -1; cmake --version | head -1; sw_vers; env bash --version | head -1; which -a cmake python3 bash; ls /opt/homebrew/lib | grep -i vulkan' || true
+          g++ --version | head -n 1
+          cmake --version | head -n 1
+          echo "CPM_SOURCE_CACHE=$(cygpath --mixed "${GITHUB_WORKSPACE}")/.cache/cpm" >> "${GITHUB_ENV}"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/cpm
-          key: cpm-macos-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
-      - run: tools/platform_trial/step.sh "Configure" cmake --preset ${{ matrix.preset }}
-      - run: tools/platform_trial/step.sh "Build" cmake --build --preset ${{ matrix.preset }} -- -k 0
-      - run: tools/platform_trial/step.sh "Tests" ctest --preset ${{ matrix.preset }} -j4
+          key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
+      - run: tools/platform_trial/step.sh "Configure" cmake --preset gcc-release
+      - run: tools/platform_trial/step.sh "Build the program and the trial" cmake --build --preset gcc-release --target gfc_gui trial_dialog
+      - run: tools/platform_trial/step.sh "Dialogs" timeout 400 build/gcc-release/src/gui/app/trial_dialog.exe
+      - run: tools/platform_trial/step.sh "Libraries" bash -c 'objdump -p build/gcc-release/src/gui/app/GenericFlowCreator.exe | grep "DLL Name"'
         if: ${{ !cancelled() }}
-      - run: |
-          tools/platform_trial/step.sh "Failed assertions" bash -c 'grep -A8 -h ": Failure$" build/${{ matrix.preset }}/Testing/Temporary/LastTest.log | tail -80 || true'
-        if: ${{ failure() }}
-      - run: |
-          tools/platform_trial/step.sh "Skipped tests" bash -c 'grep -A1 -h ": Skipped$" build/${{ matrix.preset }}/Testing/Temporary/LastTest.log | grep -v "^--" | head -60 || true'
+      - run: tools/platform_trial/step.sh "Build the rest" cmake --build --preset gcc-release
         if: ${{ !cancelled() }}
-      - if: ${{ !cancelled() && matrix.preset == 'macos-release' }}
-        run: |
-          status=0
-          tools/platform_trial/step.sh "Package gfc-cli" tools/package.sh build/macos-release cli gfc-macos-arm64 dist || status=1
-          tools/platform_trial/step.sh "Package node editor" tools/package.sh build/macos-release gui gfc-gui-macos-arm64 dist || status=1
-          tools/platform_trial/step.sh "Archives" bash -c 'ls -l dist; cat dist/*.sha256; tar -tzvf dist/gfc-gui-macos-arm64.tar.gz | grep -v examples | cut -c1-150; otool -L dist/gfc-gui-macos-arm64/bin/GenericFlowCreator; ' || status=1
-          tools/platform_trial/step.sh "Program" bash -c 'P=dist/gfc-gui-macos-arm64/bin/GenericFlowCreator; otool -l $P | grep -A3 -E "LC_RPATH|LC_BUILD_VERSION" ; codesign -dv $P 2>&1; ls -l $P; osacompile -o /tmp/x.scpt -e "on run {heading, body}" -e "display alert heading message body as critical" -e "end run" && echo script compiles' || status=1
-          exit $status
+      - run: tools/platform_trial/step.sh "Tests" ctest --preset gcc-release -j4
+        if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.preset == 'macos-release'
+        if: ${{ !cancelled() }}
         with:
-          name: gfc-gui-macos-arm64
-          path: dist/gfc-gui-macos-arm64.tar.gz
+          name: GenericFlowCreator-trial
+          path: build/gcc-release/src/gui/app/GenericFlowCreator.exe
           retention-days: 7

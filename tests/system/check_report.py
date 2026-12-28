@@ -70,7 +70,7 @@ def text_of(report):
     errors = sum(diagnostic['severity'] == 'error' for diagnostic in report['diagnostics'])
     lines = [f'{report["library_files"]} library file(s), {report["flow_files"]} flow file(s) checked, {errors} error(s)']
     for flow in report['flows']:
-        results = flow['nodes'] + flow['links']
+        results = flow['nodes'] + flow['links'] + [flow]
         failed = [check for result in results for check in result['checks'] if not check['passed']]
         broken = [diagnostic for result in results for diagnostic in result['diagnostics']]
         lines += [f'{check["severity"]}: {check["message"]}' for check in failed]
@@ -135,7 +135,8 @@ def main():
         broken = pathlib.Path(folder) / ('broken ü.json' if os.name == 'nt' else 'broken "ü".json')
         broken.write_text('{ "format": ', encoding='utf-8')
         cases = [[examples], [examples, f'{data}/overloaded.json', f'{data}/undersized_cable.json'], [f'{data}/invalid'], [f'{data}/schema'],
-                 [f'{data}/report'], [broken, f'{folder}/missing.json', examples]]
+                 [f'{data}/report'], [f'{data}/report', f'{data}/deleted_node.json'],
+                 [broken, f'{folder}/missing.json', examples]]
         for command in ('validate', 'evaluate'):
             for paths in cases:
                 def run(output, command=command, paths=paths):

@@ -100,6 +100,9 @@ struct Definition
 /// A part of a check message: literal text or a formula in braces.
 using MessagePart = std::variant<std::string, expr::CheckedExpression>;
 
+/// The severity of a check that does not name one.
+inline constexpr core::Severity DEFAULT_CHECK_SEVERITY = core::Severity::ERROR;
+
 /// A rule evaluated on every node of the type, e.g. "phase current <= rating".
 struct Check
 {

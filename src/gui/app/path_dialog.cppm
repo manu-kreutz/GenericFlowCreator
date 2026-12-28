@@ -3,8 +3,8 @@ module;
 #include <imgui.h>
 #include <imgui_stdlib.h>
 
-// The file dialog of File > Open and File > Save as, drawn with Dear ImGui so that it works the same on
-// every platform and in the dev container (a native dialog would need another library): an address bar
+// GFC's own dialog of File > Open and File > Save as, drawn with Dear ImGui: it works the same on every platform
+// and in the dev container, and is used where GFC has no dialog of the system (:file_dialogs). It has an address bar
 // to type or paste a folder or file into, the listing of the folder to click through, and the path to
 // open or save, which can be edited and copied. What clicks and keys do is the FileChooser's (unit-tested);
 // this module only draws it. Paths are untrusted input (GUI-006): the session reports what fails.
@@ -43,7 +43,7 @@ export namespace gfc::gui {
     return std::filesystem::is_directory(source, error) ? source : folder_of(source);
 }
 
-/// The file dialog of File > Open and File > Save as.
+/// The dialog of File > Open, File > Open folder and File > Save as that GFC draws itself.
 class PathDialog
 {
 public:

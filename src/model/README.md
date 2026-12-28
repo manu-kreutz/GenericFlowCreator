@@ -1,7 +1,7 @@
 # gfc.model
 
 The domain model as plain values: libraries with pin types, node types and link types (`Catalog`),
-flows with nodes and links (`Flow`; a link may have a type with its own parameters, e.g. a cable), and the edit operations that turn one flow into the next. Decoders read
+flows with nodes, links and checks (`Flow`; a link may have a type with its own parameters, e.g. a cable), and the edit operations that turn one flow into the next. Decoders read
 `data::Value` trees, reject unknown members and collect every error with its location. Loading a
 flow and interactive editing add nodes and links with the same `FlowBuilder`, so a loaded flow obeys the same
 rules. The operations that add a node or give a link a type also add the library of the type to
@@ -10,9 +10,11 @@ rules. The operations that add a node or give a link a type also add the library
 | Partition | Purpose |
 |-----------|---------|
 | `:definitions` | `PinType`, `Parameter`, `PinDeclaration`, `NodeType`, `LinkType`, `Library`, `Catalog` |
-| `:flow` | `Node`, `PinRef`, `Link`, `Flow`; `IndexedNodes` for many lookups |
+| `:flow` | `Node`, `PinRef`, `Link`, `FlowCheck`, `Flow`; `IndexedNodes` for many lookups |
+| `:flow_checks` | `compileCheck`, `checkErrors`: the checks of a flow, compiled for the nodes it has now |
 | `:edit` | `FlowBuilder`, `addNode`, `removeNodes`, `setParameter`, `connect`, `disconnect`, `setLinkType`, `setLinkParameter`, `fittingLinkTypes`, `linkName`, `evaluationOrder`, `cycleClosingLinks` |
 | `:reader` | `ObjectReader`: typed member access with collected diagnostics |
+| `:rules` | what checks in libraries and flows have in common: their members, conditions and messages |
 | `:library_io` | `addLibrary`: decodes `gfc.library/1` and compiles every formula |
 | `:flow_io` | `decodeFlow`, `encodeFlow` for `gfc.flow/1` |
 
@@ -27,9 +29,13 @@ flowchart TB
         reader[":reader"]
         libio[":library_io"]
         flowio[":flow_io"]
+        rules[":rules"]
+        flowchecks[":flow_checks"]
         edit --> definitions & flow
-        libio --> reader & definitions
-        flowio --> reader & edit
+        libio --> rules
+        flowio --> rules & edit
+        flowchecks --> rules & flow
+        rules --> reader & definitions
     end
     model --> expr["gfc.expr"] & data["gfc.data"]
     engine["gfc.engine · gfc.app"] --> model

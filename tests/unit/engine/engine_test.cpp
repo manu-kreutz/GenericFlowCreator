@@ -44,7 +44,7 @@ TEST(Engine, EvaluatesTheFestival)
     EXPECT_TRUE(food.complete());
     EXPECT_EQ(value(food, "P").value.elements, (std::vector<double>{ 6000.0, 5000.0, 2000.0 }));
     EXPECT_NEAR(value(food, "I").value.elements.at(0), ((2000.0 / 0.95) + 2500.0 + (1500.0 / 0.8)) / 230.0, 1e-9);
-    ASSERT_EQ(food.checks.size(), 2U);
+    ASSERT_EQ(food.checks.size(), 3U);
     EXPECT_TRUE(food.checks.at(0).passed);
     EXPECT_FALSE(food.checks.at(1).passed);
     EXPECT_EQ(food.checks.at(1).severity, gfc::core::Severity::WARNING);
@@ -56,6 +56,49 @@ TEST(Engine, EvaluatesTheFestival)
                 1e-6);
     EXPECT_EQ(gfc::engine::formatValue(value(food, "P").type, value(food, "P").value, workspace.catalog), "[L1 6 kW, L2 5 kW, L3 2 kW]");
     EXPECT_FALSE((evaluation->find("nope")).has_value());
+}
+
+/// @brief Evaluates the festival after changing the simultaneity factor of its food court distributor.
+/// @param[in] factor  the factor, e.g. "0.5".
+/// @return the results of all nodes and links.
+[[nodiscard]] gfc::engine::Evaluation festivalWithFactor(std::string_view factor)
+{
+    const auto workspace = festival();
+    const gfc::model::ParameterInput simultaneity{ .name = "f_simultaneity", .text = std::string{ factor } };
+    const auto edited = gfc::model::setParameter(workspace.catalog, workspace.flows.front().second, "food", simultaneity);
+    return gfc::engine::evaluate(workspace.catalog, edited.value()).value();
+}
+
+TEST(Engine, SimultaneityFactorLowersTheDemandButNotBelowTheLargestLoad)
+{
+    const auto evaluation = festivalWithFactor("0.5");
+    const gfc::engine::NodeResult food = evaluation.find("food").value();
+    EXPECT_EQ(value(food, "P_connected").value.elements, (std::vector<double>{ 6000.0, 5000.0, 2000.0 }));
+    // L1: half of 6 kW. L2: food stand B alone draws 3 kW. L3: food stand A alone draws 2 kW.
+    EXPECT_EQ(value(food, "P").value.elements, (std::vector<double>{ 3000.0, 3000.0, 2000.0 }));
+    // The main distributor plans with the lowered demand; the stage adds 5 kW per phase.
+    EXPECT_EQ(value(evaluation.find("main").value(), "P").value.elements, (std::vector<double>{ 8000.0, 8000.0, 7000.0 }));
+    // The factor does not hide that the connected loads are spread unevenly.
+    EXPECT_EQ(food.checks.at(1).message, "phase imbalance of 4 kW exceeds 3 kW");
+}
+
+TEST(Engine, RejectsASimultaneityFactorOutOfRange)
+{
+    EXPECT_TRUE(festivalWithFactor("100 %").find("food")->checks.back().passed);
+    EXPECT_EQ(festivalWithFactor("0").find("food")->checks.back().message, "simultaneity factor 0 must be in (0, 1]");
+    EXPECT_FALSE(festivalWithFactor("1.1").find("food")->checks.back().passed);
+}
+
+TEST(Engine, EvaluatesADistributorWithoutLoads)
+{
+    const auto workspace = festival();
+    const std::string text = R"({"format": "gfc.flow/1", "libraries": ["power.events"], "nodes": [
+        {"id": "d", "type": "distributor.sub_32a"}], "links": []})";
+    const auto document = gfc::io::json::format().parse(text, "empty.json");
+    const auto flow = gfc::model::decodeFlow(workspace.catalog, document.value(), "empty.json");
+    const gfc::engine::NodeResult result = gfc::engine::evaluate(workspace.catalog, flow.value())->find("d").value();
+    EXPECT_TRUE(result.complete());
+    EXPECT_EQ(value(result, "P").value.elements, (std::vector<double>{ 0.0, 0.0, 0.0 }));
 }
 
 /// @brief Checks the phase current of a 32 A distributor with three consumers.
@@ -125,6 +168,81 @@ TEST(Engine, ReportsInputsOfNodesThatFailed)
               "input 'outlets[0]' is not available: node 'main' could not be evaluated");
     EXPECT_TRUE(evaluation->find("food").value().complete());
     EXPECT_TRUE(evaluation->find("light").value().complete());
+}
+
+/// @brief Evaluates the checks of the festival after changing it.
+/// @param[in] checks     the checks, instead of those of the example.
+/// @param[in] parameter  a parameter of the sound system.
+/// @return the results of the checks.
+[[nodiscard]] gfc::engine::FlowResult festivalChecks(std::vector<gfc::model::FlowCheck> checks,
+                                                     const gfc::model::ParameterInput & parameter)
+{
+    const auto workspace = festival();
+    gfc::model::Flow flow = gfc::model::setParameter(workspace.catalog, workspace.flows.front().second, "sound", parameter).value();
+    flow.checks = std::move(checks);
+    return gfc::engine::evaluate(workspace.catalog, flow).value().flow;
+}
+
+/// @brief A parameter of the sound system with its value in the example.
+/// @return the parameter.
+[[nodiscard]] gfc::model::ParameterInput unchanged()
+{
+    return { .name = "cos_phi", .text = "0.9" };
+}
+
+TEST(FlowChecks, PassInTheExample)
+{
+    const auto workspace = festival();
+    const auto evaluation = gfc::engine::evaluate(workspace.catalog, workspace.flows.front().second);
+    ASSERT_TRUE(evaluation.has_value());
+    ASSERT_EQ(evaluation->flow.checks.size(), 2U);
+    EXPECT_TRUE(std::ranges::all_of(evaluation->flow.checks, &gfc::engine::CheckOutcome::passed));
+    EXPECT_TRUE(evaluation->flow.diagnostics.empty());
+}
+
+TEST(FlowChecks, SeeParametersValuesAndOutputFieldsOfAllNodes)
+{
+    const std::string message = "{sum(food.P) + sum(stage.P)}, {main.I_rated}, {sound.supply.P[L2]}, {sound.cos_phi}";
+    const auto result = festivalChecks(
+        {
+            { .condition = "sum(main.P) != sum(food.P) + sum(stage.P)", .message = message },
+            { .condition = "food.supply.P[L2] == 5 kW and sum(positions(phases)) == 6", .message = "x" },
+        },
+        unchanged());
+    EXPECT_TRUE(result.diagnostics.empty());
+    ASSERT_EQ(result.checks.size(), 2U);
+    EXPECT_FALSE(result.checks.front().passed);
+    EXPECT_EQ(result.checks.front().message, "28 kW, 125 A, 3 kW, 0.9");
+    EXPECT_TRUE(result.checks.back().passed);
+}
+
+TEST(FlowChecks, ReportNodesThatCouldNotBeEvaluated)
+{
+    const auto result = festivalChecks(
+        {
+            { .condition = "sum(main.P) <= 40 kW", .message = "x" },
+            { .condition = "sound.cos_phi > 0", .message = "{sum(main.P)} is not known, {sum(food.P)} is" },
+        },
+        { .name = "cos_phi", .text = "0" });
+    ASSERT_EQ(result.diagnostics.size(), 1U);
+    EXPECT_EQ(gfc::core::format(result.diagnostics.front()),
+              "/checks/0/condition:5: error: check 'sum(main.P) <= 40 kW': node 'main' could not be evaluated");
+    ASSERT_EQ(result.checks.size(), 1U); // a parameter has a value also if the node could not be evaluated
+    EXPECT_EQ(result.checks.front().message, "? is not known, 13 kW is");
+}
+
+TEST(FlowChecks, ReportFormulasThatDoNotFitAndFailedArithmetic)
+{
+    const auto result = festivalChecks(
+        {
+            { .condition = "sum(bar.P) <= 1 kW", .message = "x" },
+            { .condition = "1 / (main.I_rated / 1 A - 125) > 0", .message = "x" },
+        },
+        unchanged());
+    EXPECT_TRUE(result.checks.empty());
+    ASSERT_EQ(result.diagnostics.size(), 2U);
+    EXPECT_EQ(result.diagnostics.front().message, "check 'sum(bar.P) <= 1 kW': node 'bar' does not exist");
+    EXPECT_EQ(result.diagnostics.back().message, "check '1 / (main.I_rated / 1 A - 125) > 0': division by zero");
 }
 
 constexpr std::string_view LIBRARY = R"({

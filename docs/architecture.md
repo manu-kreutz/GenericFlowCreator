@@ -32,6 +32,12 @@ generator add up what arrives at their outlets. `gfc-cli evaluate examples` prin
 phase, the current per phase, the generator load and every failed check. Here it reports the phase
 imbalance of the food court as a warning.
 
+Not all loads run at full power at the same time. Every node that adds up loads (distributors and the generator)
+therefore has a **simultaneity factor** `f_simultaneity`: demand = factor × connected load, but at least the largest
+load on one of its outlets, because that one can run on its own. The factors of several levels multiply. The
+default 1 plans with everything at once. Currents, ratings and the cable that feeds a distributor use the demand;
+the imbalance is judged on the connected load.
+
 Nothing in the C++ code knows about electricity. Phases, connectors, ratings and the rules all live in
 the library `power.events.json`. Other domains (water, data networks, …) get their own libraries.
 
@@ -198,7 +204,7 @@ flowchart TB
     value -- "format: gfc.flow/1" --> decodeFlow["model::decodeFlow(Catalog, doc) → Flow<br/>FlowBuilder: same rules as edits"]
     addLibrary --> decodeFlow
     decodeFlow --> edits["edits: addNode · connect · setParameter · removeNodes<br/>setLinkType · setLinkParameter<br/>(Flow → Flow)"]
-    edits --> evaluateFlow["engine::evaluate(Catalog, Flow) → Evaluation<br/>topological order · per node: values → outputs → checks<br/>then per typed link: values → caption → checks"]
+    edits --> evaluateFlow["engine::evaluate(Catalog, Flow) → Evaluation<br/>topological order · per node: values → outputs → checks<br/>then per typed link: values → caption → checks<br/>then the checks of the flow"]
     evaluateFlow --> show["front-end: print (CLI) · colour nodes (GUI)"]
     edits --> save["app::saveFlow"]
 ```
@@ -247,6 +253,7 @@ classDiagram
         vector~string~ libraries
         vector~Node~ nodes
         vector~Link~ links
+        vector~FlowCheck~ checks
         data::Value layout
         findNode(id) OptionalRef~Node~
     }
@@ -282,7 +289,7 @@ them, or evaluate in the background on a copy.
 |--------|-----------------|--------|
 | **Loading a library** | schema, unknown units/kinds, every formula's dimensions and kinds, every output field defined | library rejected with located errors (`file:/json/pointer:column`) |
 | **Connecting two pins** | output → input, equal pin types, matching connector tags (or the connectors of the link's type), a link type that carries the pins' type and accepts the link's parameters, each pin linked at most once, no cycle | link refused with the reason |
-| **Evaluating** | the `checks` of every node (overload, imbalance, …) and of every typed link (cable ampacity, voltage drop, …), division by zero, unconnected inputs | node or link marked with failed checks or errors; the rest of the flow is still evaluated |
+| **Evaluating** | the `checks` of every node (overload, imbalance, …) and of every typed link (cable ampacity, voltage drop, …), the `checks` of the flow itself (total ≤ grid connection), division by zero, unconnected inputs | node or link marked with failed checks or errors; the rest of the flow is still evaluated |
 
 A 32 A plug cannot be connected to a 16 A outlet: that is a type error. Five food stands on L1 is a
 rule violation that the user must be able to build and then see.
@@ -379,6 +386,8 @@ holds all diagnostics and results, with exact values in SI units; `src/cli/READM
   "links": [ { "from": "coffee.supply", "to": "food.outlets[2]" },
              { "from": "food.supply", "to": "main.outlets[1]", "type": "cable.h07rn_f.5g4",
                "label": "Food court feed", "parameters": { "length": "75 m" } } ],
+  "checks": [ { "condition": "sum(main.P) <= 40 kW", "severity": "error",
+                "message": "the plan needs {sum(main.P)}, but the grid connection allows only 40 kW" } ],
   "layout": { }
 }
 ```
@@ -387,11 +396,24 @@ A link without `type` is a plain connection. A typed link MAY have a `label` and
 type. Only parameters that differ from the defaults are stored, in the text the user typed. `layout` belongs
 to the front-end and is kept unchanged. Results are never stored.
 
+`checks` are rules for the whole flow (GEN-006). Their formulas name a node by its id, then
+
+- a parameter or a value of the node: `main.I_rated`, `main.P`, `main.P[L1]`,
+- or a field of an output pin: `sound.supply.P`.
+
+Several nodes are added with `+`: `sum(food.P) + sum(stage.P)`. An id is usable if it is a name in formulas:
+letters, digits and `_`, no digit first. The flow stores the text of its checks and compiles it for the nodes it has
+at each evaluation. A check that does not fit, e.g. because its node was deleted, is reported and kept; it does not
+keep the flow from being opened (D-34).
+
 ### 8.3 Formula language
 
 Literals with units (`2 kW`, `230 V`, `0.95`, `50 %`); names (`P_phase`, `supply.P`, `outlets[*].P`,
-`outlets[2].P`); element access `P[L1]`; `+ - * /`, integer powers `^`; comparisons; `and or not`;
+`outlets[2].P`; in the checks of a flow `main.P`, `sound.supply.P`); element access `P[L1]`; `+ - * /`, integer powers `^`; comparisons; `and or not`;
 functions `sum min max avg abs sqrt if positions`. Limits: 4096 characters, nesting depth 64.
+
+`min` and `max` have two forms. With one argument they reduce a vector or a pin group like `sum`. With two they give
+the smaller or larger one, element by element; if one is a pin group, all its connected pins take part.
 
 ## 9. Robustness limits
 
@@ -436,7 +458,7 @@ whole list each time, and cycles are found with one search over all links (`mode
 1. GUI node editor on top of `gfc.app`/`gfc.model`/`gfc.engine` (§7 of the requirements): editing,
    docking panels, commands and settings are in place; open are a native file dialog and recovery after a
    lost GPU device.
-2. Library features: voltage drop over cable length, simultaneity factors, energy per day.
+2. Library features: energy per day.
 3. Library dependencies (`requires`) and version ranges for flows.
 
 ## 12. Open points
@@ -447,4 +469,3 @@ whole list each time, and cycles are found with one search over all links (`mode
 | A-2 | Output pins that feed several inputs (fan-out) for domains like signals; today every pin has at most one link. |
 | A-3 | Behaviour of a flow when a referenced node type changes incompatibly (versioning). |
 | A-4 | Cyclic flows (feedback): iterative solver or forbidden (today: forbidden). |
-| A-5 | Checks defined on the flow itself (e.g. "total ≤ grid connection"). |

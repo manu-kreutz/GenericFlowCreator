@@ -1,0 +1,1 @@
+max(out[*].P, 0.5 * sum(out[*].P)) - min(in.P, 0 W)

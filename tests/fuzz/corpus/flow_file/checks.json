@@ -1,0 +1,14 @@
+{
+  "format": "gfc.flow/1",
+  "libraries": ["power.events"],
+  "nodes": [
+    { "id": "main", "type": "distributor.main_125a" },
+    { "id": "food court", "type": "consumer.three_phase" }
+  ],
+  "checks": [
+    { "condition": "sum(main.P) <= 40 kW and main.supply.P[L1] >= 0 W", "message": "{{}} {sum(main.P)} {main.I_rated}" },
+    { "condition": "sum(main.P) > 1 kW", "severity": "warning", "message": "{gone.P}" },
+    { "condition": "sum(main.S) > 1 kVA", "severity": "info", "message": "only {main.S}" },
+    { "condition": "food court.supply.P[L1] > 0 W", "message": "" }
+  ]
+}

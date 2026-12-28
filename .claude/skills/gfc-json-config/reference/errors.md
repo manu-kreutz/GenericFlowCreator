@@ -102,3 +102,9 @@ use it fail too), and a library with an error is not loaded at all, so every flo
 | `'x' is already connected` | one link per pin: use another group member or another distributor |
 | `pin index n is out of range, 'x.y' has n pin(s)` | zero-based index `< count` |
 | `linking 'a' to 'b' would create a cycle` | flows are acyclic |
+| `node 'x' does not exist` (`/checks/…`) | the node was renamed or removed: use its id, or remove the check if the user agrees |
+| `node 'x' (type) has no parameter, value or output field 'y'` | see `gfc_catalog.py libraries`; consumers often only have output fields: `x.supply.P` |
+| `unknown name 'P': a check of a flow names a node first` | `main.P` |
+| `'x' is a node, not a pin group` | write `x.P` without `[…]` |
+| `formulas cannot name the node 'food court'` | give the node an id such as `food_court`, also in its links |
+| `index label expected` (`main.outlets[0].P`) | input pins cannot be read: name the node that feeds the pin |

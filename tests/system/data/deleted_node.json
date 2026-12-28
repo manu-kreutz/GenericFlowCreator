@@ -1,0 +1,10 @@
+{
+  "$schema": "../../../schemas/gfc.flow-1.schema.json",
+  "format": "gfc.flow/1",
+  "libraries": ["report.test"],
+  "nodes": [ { "id": "a", "type": "source" } ],
+  "links": [],
+  "checks": [
+    { "condition": "sum(a.out.P) + sum(c.out.P) <= 1 kW", "message": "too much" }
+  ]
+}

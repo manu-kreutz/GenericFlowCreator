@@ -409,6 +409,10 @@ private:
         case Function::AVG:
             break;
         }
+        if (isReduction(*function))
+        {
+            return evaluateReduction(*function, call, site);
+        }
         const NodeResult & argument = _results.at(call.arguments.front());
         if (!argument.has_value())
         {
@@ -418,11 +422,31 @@ private:
         {
             return map(std::get<Value>(*argument), absolute);
         }
-        if (*function == Function::SQRT)
+        return squareRoot(std::get<Value>(*argument), site.column);
+    }
+
+    /// @brief Evaluates sum, min, max and avg. One argument is reduced; two arguments of min and max are
+    /// compared element by element.
+    /// @param[in] function  SUM, MIN, MAX or AVG.
+    /// @param[in] call      the call, with one or two arguments.
+    /// @param[in] site      the node's position and result size.
+    /// @return the result, or an argument's error, or that no pin is connected.
+    /// @pre `isReduction(function)`
+    [[nodiscard]] NodeResult evaluateReduction(Function function, const Call & call, const NodeSite & site) const
+        GFC_PRE(isReduction(function))
+    {
+        const bool single_argument = call.arguments.size() == 1;
+        std::vector<Value> items;
+        for (const NodeIndex index : call.arguments)
         {
-            return squareRoot(std::get<Value>(*argument), site.column);
+            const NodeResult & argument = _results.at(index);
+            if (!argument.has_value())
+            {
+                return argument;
+            }
+            items.append_range(single_argument ? reductionItems(*argument) : comparedItems(*argument));
         }
-        return reduce(*function, *argument, site);
+        return reduce(function, items, site);
     }
 
     /// @brief Computes the magnitude of an element.
@@ -505,25 +529,47 @@ private:
         return result;
     }
 
+    /// @brief Collects the values of the connected pins of a group.
+    /// @param[in] group  the pin group.
+    /// @return the values, without the unconnected pins.
+    [[nodiscard]] static std::vector<Value> connectedPins(const GroupValue & group)
+    {
+        const auto is_connected = [](const std::optional<Value> & pin)
+        {
+            return pin.has_value();
+        };
+        std::vector<Value> pins;
+        for (const std::optional<Value> & pin : group | std::views::filter(is_connected))
+        {
+            pins.push_back(*pin);
+        }
+        return pins;
+    }
+
+    /// @brief Collects what one of two arguments of min or max adds to the comparison: the connected pins of
+    /// a group, or the value as a whole.
+    /// @param[in] argument  the pin group or the value.
+    /// @return the items.
+    [[nodiscard]] static std::vector<Value> comparedItems(const NodeValue & argument)
+    {
+        if (const auto group = core::alternative<GroupValue>(argument))
+        {
+            return connectedPins(*group);
+        }
+        return { std::get<Value>(argument) };
+    }
+
     /// @brief Collects the items a reduction runs over: the connected pins of a group, or the elements of a
     /// vector as scalars.
     /// @param[in] argument  the pin group or the vector.
     /// @return the items.
     [[nodiscard]] static std::vector<Value> reductionItems(const NodeValue & argument)
     {
-        std::vector<Value> items;
         if (const auto group = core::alternative<GroupValue>(argument))
         {
-            const auto is_connected = [](const std::optional<Value> & pin)
-            {
-                return pin.has_value();
-            };
-            for (const std::optional<Value> & pin : *group | std::views::filter(is_connected))
-            {
-                items.push_back(*pin);
-            }
-            return items;
+            return connectedPins(*group);
         }
+        std::vector<Value> items;
         for (const double element : std::get<Value>(argument).elements)
         {
             items.push_back(Value{ { element } });
@@ -531,16 +577,15 @@ private:
         return items;
     }
 
-    /// @brief Computes sum, min, max or avg over the pins of a group (element-wise) or over the elements of a vector.
+    /// @brief Computes sum, min, max or avg over several items, element by element.
     /// @param[in] function  SUM, MIN, MAX or AVG.
-    /// @param[in] argument  the pin group or the vector.
-    /// @param[in] site      the node's position and result size (an empty sum has this many zeros).
-    /// @return the result, or an error if min, max or avg get no connected pins.
+    /// @param[in] items     the items, e.g. the values of the connected pins.
+    /// @param[in] site      the node's position and result size (a scalar result is repeated to this size).
+    /// @return the result, or an error if min, max or avg get no items.
     /// @pre `isReduction(function)`
-    [[nodiscard]] static NodeResult reduce(Function function, const NodeValue & argument, const NodeSite & site)
+    [[nodiscard]] static NodeResult reduce(Function function, const std::vector<Value> & items, const NodeSite & site)
         GFC_PRE(isReduction(function))
     {
-        const std::vector<Value> items = reductionItems(argument);
         if (items.empty())
         {
             if (function == Function::SUM)
@@ -568,6 +613,11 @@ private:
                 return value / count;
             };
             result = map(result, divide_by_count);
+        }
+        if (result.elements.size() < site.result_size)
+        {
+            // max(outlets[*].P, 0 W) without a connected pin: the scalar stands for every element.
+            result = Value{ std::vector<double>(site.result_size, result.elements.front()) };
         }
         return finite(std::move(result), site.column);
     }

@@ -130,6 +130,8 @@ TEST_F(ExprTest, ReportsSyntaxErrorsWithColumn)
     EXPECT_EQ(error("outlets[*]"), "'.field' expected after pin selector");
     EXPECT_EQ(error("outlets[1.5].P"), "pin index expected");
     EXPECT_EQ(error("feed."), "field name expected");
+    EXPECT_EQ(error("feed.P."), "field name expected");
+    EXPECT_EQ(error("outlets[0].P.x"), "unexpected '.'");
     EXPECT_EQ(error("sum(1,"), "unexpected end of formula");
     EXPECT_EQ(error("sum(1"), "unexpected end of formula");
     EXPECT_EQ(error("1..2"), "invalid number '1..2'");
@@ -194,6 +196,8 @@ TEST_F(ExprTest, ChecksPinGroupsAndElements)
     EXPECT_EQ(error("feed.P[L4]"), "'L4' is not a label of index set 'phases'");
     EXPECT_EQ(error("sum(1 < 2)"), "sum() needs a quantity, got boolean");
     EXPECT_EQ(error("sum(1, 2)"), "sum() takes 1 argument(s), got 2");
+    EXPECT_EQ(error("max()"), "max() takes 1 or 2 argument(s), got 0");
+    EXPECT_EQ(error("max(1, 2, 3)"), "max() takes 1 or 2 argument(s), got 3");
     EXPECT_EQ(error("abs(1 < 2)"), "abs() needs a quantity, got boolean");
     EXPECT_EQ(error("sqrt(U)"), "sqrt() of voltage has no valid dimension");
     EXPECT_EQ(error("sqrt()"), "sqrt() takes 1 argument(s), got 0");
@@ -224,6 +228,39 @@ TEST_F(ExprTest, EvaluatesVectorsAndReductions)
     EXPECT_EQ(run("sqrt(U * U)"), std::vector<double>{ 230.0 });
     EXPECT_EQ(run("positions(phases)"), (std::vector<double>{ 1.0, 2.0, 3.0 }));
     EXPECT_EQ(run("if(positions(phases) == phase, P_phase, 0 W)"), (std::vector<double>{ 0.0, 2000.0, 0.0 }));
+}
+
+TEST_F(ExprTest, ComparesTwoArgumentsOfMinAndMax)
+{
+    EXPECT_EQ(run("max(2, 3)"), std::vector<double>{ 3.0 });
+    EXPECT_EQ(run("min(2, 3)"), std::vector<double>{ 2.0 });
+    // Element by element, not over all elements; a scalar stands for every element.
+    EXPECT_EQ(run("max(feed.P, P_phase)"), (std::vector<double>{ 2000.0, 2000.0, 3000.0 }));
+    EXPECT_EQ(run("min(P_phase, feed.P)"), (std::vector<double>{ 1000.0, 2000.0, 2000.0 }));
+    // All connected pins of a group take part, wherever the group stands.
+    EXPECT_EQ(run("max(outlets[*].P, 15 W)"), (std::vector<double>{ 15.0, 20.0, 30.0 }));
+    EXPECT_EQ(run("min(2 W, outlets[*].P)"), (std::vector<double>{ 1.0, 2.0, 2.0 }));
+    EXPECT_EQ(run("max(outlets[*].P[L1], outlets[*].P[L2])"), std::vector<double>{ 20.0 });
+    EXPECT_EQ(run("max(outlets[*].P, 0.5 * sum(outlets[*].P))"), (std::vector<double>{ 10.0, 20.0, 30.0 }));
+    EXPECT_EQ(runError("max(1, 1 / 0)"), "division by zero");
+}
+
+TEST_F(ExprTest, ChecksTwoArgumentsOfMinAndMax)
+{
+    EXPECT_EQ(describe(compileFormula("max(outlets[*].P, 0 W)")->type(), registry), "power[phases]");
+    EXPECT_EQ(describe(compileFormula("max(P_phase, 0 W)")->type(), registry), "power");
+    EXPECT_EQ(error("max(P_phase, S_rated)"), "cannot compare power and apparent_power");
+    EXPECT_EQ(error("max(feed.P, x.Q)"), "cannot combine [phases] with [other]");
+    EXPECT_EQ(error("min(1 < 2, 1)"), "compare needs quantities, got boolean and unnamed 1");
+}
+
+TEST_F(ExprTest, ComparesAGroupWithoutConnectedPinsWithAValue)
+{
+    Environment unconnected;
+    unconnected.groups.emplace("outlets[*].P", GroupValue(3));
+    EXPECT_EQ(evaluate(*compileFormula("max(outlets[*].P, 4 W)"), unconnected)->elements, (std::vector<double>{ 4.0, 4.0, 4.0 }));
+    EXPECT_EQ(evaluate(*compileFormula("max(outlets[*].P, 4 W)[L3]"), unconnected)->elements, std::vector<double>{ 4.0 });
+    EXPECT_EQ(evaluate(*compileFormula("max(outlets[*].P, outlets[*].P)"), unconnected).error().message, "max() of no connected pins");
 }
 
 TEST_F(ExprTest, EvaluatesLogic)
@@ -297,6 +334,31 @@ TEST_F(ExprTest, AssignabilityFollowsKinds)
     EXPECT_FALSE(isAssignable(power, apparent));
     EXPECT_FALSE(isAssignable(booleanType(), power));
     EXPECT_EQ(keyOf(Reference{ .name = "a", .pin = PinSelector{ 2 }, .field = "b" }), "a[*].b");
+}
+
+TEST_F(ExprTest, ReadsNamesOfThreeParts)
+{
+    // The checks of a flow name an output field of a node: "node.pin.field".
+    const auto syntax = parse("sound.supply.P", registry);
+
+    ASSERT_TRUE(syntax.has_value());
+    const Reference reference = std::get<Reference>(syntax->nodes.at(syntax->root).content);
+    EXPECT_EQ(reference, (Reference{ .name = "sound", .pin = std::nullopt, .field = "supply.P" }));
+    EXPECT_EQ(keyOf(reference), "sound.supply.P");
+    EXPECT_EQ(error("sound.supply.P"), "unknown name 'sound.supply.P'");
+}
+
+TEST_F(ExprTest, TellsWhatCanBeAName)
+{
+    EXPECT_TRUE(isName("stand_a"));
+    EXPECT_TRUE(isName("_1"));
+    EXPECT_TRUE(isName("bühne"));
+    EXPECT_FALSE(isName(""));
+    EXPECT_FALSE(isName("1st"));
+    EXPECT_FALSE(isName("food court"));
+    EXPECT_FALSE(isName("three-phase"));
+    EXPECT_FALSE(isName("50%"));
+    EXPECT_FALSE(isName("not"));
 }
 
 TEST_F(ExprTest, CoversLexerCorners)

@@ -53,12 +53,13 @@ struct PinSelector
     [[nodiscard]] bool operator==(const PinSelector &) const = default;
 };
 
-/// A name: `P_phase`, `supply.P`, `outlets[*].P` or `outlets[2].P`.
+/// A name: `P_phase`, `supply.P`, `outlets[*].P` or `outlets[2].P`. In the checks of a flow, the name of a node
+/// comes first: `main.P` or `sound.supply.P`.
 struct Reference
 {
-    std::string name;                 ///< Parameter, value or pin name.
+    std::string name;                 ///< Parameter, value or pin name; in the checks of a flow, the node id.
     std::optional<PinSelector> pin;   ///< Pin selector, for pin groups.
-    std::optional<std::string> field; ///< Field of the pin, if `name` is a pin.
+    std::optional<std::string> field; ///< Field of the pin; of a node: a parameter, a value or "pin.field".
 
     /// @brief Compares all members.
     /// @return true if both objects are equal member by member.
@@ -796,7 +797,7 @@ private:
         return add({ .content = std::move(call), .column = name.column });
     }
 
-    /// @brief Parses a reference such as `P`, `supply.P`, `in[*].P` or `in[2].P`.
+    /// @brief Parses a reference such as `P`, `supply.P`, `in[*].P`, `in[2].P` or `sound.supply.P`.
     /// @param[in] name  the name token (already consumed).
     /// @return the index of the parsed node, or the first syntax error.
     [[nodiscard]] Result parseReference(const Token & name)
@@ -813,14 +814,36 @@ private:
         }
         if (isSymbol("."))
         {
-            advance();
-            if (peek().type != TokenType::IDENTIFIER)
+            auto field = parseField();
+            if (!field.has_value())
             {
-                return formulaError("field name expected", peek().column);
+                return std::unexpected{ std::move(field.error()) };
             }
-            reference.field = std::string{ advance().text };
+            reference.field = std::move(*field);
+        }
+        const bool names_output = isSymbol(".") && !reference.pin.has_value(); // "node.pin.field"
+        if (names_output)
+        {
+            auto field = parseField();
+            if (!field.has_value())
+            {
+                return std::unexpected{ std::move(field.error()) };
+            }
+            reference.field = std::format("{}.{}", *reference.field, *field);
         }
         return add({ .content = std::move(reference), .column = name.column });
+    }
+
+    /// @brief Parses the `.field` of a reference.
+    /// @return the name after the dot, or the syntax error if none follows.
+    [[nodiscard]] std::expected<std::string, FormulaError> parseField()
+    {
+        advance(); // .
+        if (peek().type != TokenType::IDENTIFIER)
+        {
+            return formulaError("field name expected", peek().column);
+        }
+        return advance().text;
     }
 
     /// @brief Tells whether a pin selector `[*]` or `[n]` follows; `[label]` is an element access handled by
@@ -894,6 +917,23 @@ export namespace gfc::expr {
         return std::unexpected{ std::move(tokens.error()) };
     }
     return detail::Parser{ std::move(*tokens), registry }.parse();
+}
+
+/// @brief Tells whether a character can be part of a name in a formula.
+/// @param[in] character  the character.
+/// @return true for letters, digits, '_' and bytes of UTF-8 sequences.
+[[nodiscard]] constexpr bool isNamePart(char character) noexcept
+{
+    return detail::isIdentifierPart(character);
+}
+
+/// @brief Tells whether a formula can refer to something by a text, e.g. by the id of a node.
+/// @param[in] text  the text.
+/// @return true if @p text consists of name characters, starts with no digit and is not an operator like "and".
+[[nodiscard]] constexpr bool isName(std::string_view text) noexcept
+{
+    return !text.empty() && !detail::isDigit(text.front()) && std::ranges::all_of(text, isNamePart)
+           && !std::ranges::contains(detail::KEYWORDS, text);
 }
 
 } // namespace gfc::expr

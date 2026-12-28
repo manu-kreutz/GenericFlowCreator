@@ -108,11 +108,9 @@ private:
     /// @param[in]     palette  the colours.
     static void row(editor::Session & session, const editor::Problem & problem, const ui::Palette & palette)
     {
-        const std::string label = std::format("{}: {}", problem.source, problem.message);
+        const std::string text = std::format("{}: {}", problem.source, problem.message);
         ImGui::PushStyleColor(ImGuiCol_Text, ui::imgui::toVec4(severityColor(problem.severity, palette)));
-        ImGui::PushTextWrapPos(0.0F); // wrap at the right edge of the panel
-        const bool chosen = ImGui::Selectable(label.c_str());
-        ImGui::PopTextWrapPos();
+        const bool chosen = wrappedSelectable("##problem", text);
         ImGui::PopStyleColor();
         if (chosen && problem.node.has_value())
         {
@@ -508,8 +506,8 @@ public:
         _fields.follow(bench.session(), item);
         if (!item.has_value())
         {
-            mutedText(document.state().selection.size() > 1 ? "Several nodes are selected"
-                                                            : "Select a node or a link to see its parameters and values");
+            wrappedMutedText(document.state().selection.size() > 1 ? "Several nodes are selected"
+                                                                   : "Select a node or a link to see its parameters and values");
             return;
         }
         // Another item gets other fields. With the same ones, ImGui would put a text that is still being typed into
