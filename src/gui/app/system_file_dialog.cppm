@@ -7,7 +7,7 @@ module;
 #    include <shobjidl.h>
 #endif
 
-// The file dialog of the operating system (GUI-011): that of Windows. GFC uses none of Linux and macOS yet; the editor
+// The file dialog of the operating system (GUI-012): that of Windows. GFC uses none of Linux and macOS yet; the editor
 // then draws its own. Part of the executable only: a dialog needs a desktop and a user, so it is not unit-tested and
 // not counted by the coverage gate; what the editor does with its answer is (gfc.gui.app:file_dialogs).
 export module gfc.gui.system_file_dialog;
