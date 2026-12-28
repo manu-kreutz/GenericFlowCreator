@@ -138,6 +138,44 @@ TEST(Library, MayNameItsSchema)
     EXPECT_TRUE(hasError(R"("format")", R"("$schema": 1, "format")", "expected a string, got number"));
 }
 
+/// @brief Loads a library that requires others into a catalog with version 1.0.0 of the library "test".
+/// @param[in] required  the content of its "requires" array.
+/// @return the diagnostics as "pointer: message"; empty if the library was loaded.
+[[nodiscard]] std::vector<std::string> requirementErrors(std::string_view required)
+{
+    const auto document = parse(
+        std::format(R"({{ "format": "gfc.library/1", "library": {{ "id": "more", "version": "1.0.0" }}, "requires": [{}] }})", required));
+    const auto loaded = gfc::model::addLibrary(catalog(), document, "more.json");
+    const auto to_text = [](const gfc::core::Diagnostic & diagnostic)
+    {
+        return std::format("{}: {}", diagnostic.location.pointer, diagnostic.message);
+    };
+    return loaded.has_value() ? std::vector<std::string>{}
+                              : loaded.error() | std::views::transform(to_text) | std::ranges::to<std::vector<std::string>>();
+}
+
+TEST(Library, LoadsWithTheLibrariesItRequires)
+{
+    EXPECT_TRUE(requirementErrors("").empty());
+    EXPECT_TRUE(requirementErrors(R"("test")").empty());
+    EXPECT_TRUE(requirementErrors(R"({ "id": "test", "version": "1.0.0" })").empty());
+}
+
+TEST(Library, RejectsRequiredLibrariesThatDoNotFit)
+{
+    EXPECT_EQ(requirementErrors(R"("test", "other", { "id": "another", "version": "0.1.0" })"),
+              (std::vector<std::string>{
+                  "/requires/1: library 'other' is required but not loaded",
+                  "/requires/2: library 'another' 0.1.0 is required but not loaded",
+              }));
+    EXPECT_EQ(requirementErrors(R"({ "id": "test", "version": "1.2.0" })"),
+              std::vector<std::string>{ "/requires/0/version: library 'test' 1.2.0 is required, but 1.0.0 is loaded" });
+    EXPECT_EQ(requirementErrors(R"({ "id": "test", "version": "0.9.0" })"),
+              std::vector<std::string>{ "/requires/0/version: library 'test' 0.9.0 is required, but 1.0.0 is loaded" });
+    EXPECT_EQ(requirementErrors(R"({ "id": "test", "version": "one" })"),
+              std::vector<std::string>{ "/requires/0/version: expected a version MAJOR.MINOR.PATCH such as 1.2.0, got 'one'" });
+}
+
 TEST(Library, RejectsStructuralErrors)
 {
     EXPECT_FALSE(gfc::model::addLibrary(Catalog{}, parse("[]"), "x").has_value());

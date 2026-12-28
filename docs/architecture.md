@@ -287,7 +287,7 @@ them, or evaluate in the background on a copy.
 
 | Moment | What is checked | Result |
 |--------|-----------------|--------|
-| **Loading a library** | schema, unknown units/kinds, every formula's dimensions and kinds, every output field defined | library rejected with located errors (`file:/json/pointer:column`) |
+| **Loading a library** | schema, required libraries and their versions, unknown units/kinds, every formula's dimensions and kinds, every output field defined | library rejected with located errors (`file:/json/pointer:column`) |
 | **Loading a flow** | libraries loaded and their versions, node and link types, parameters, links | flow rejected with located errors; another version of a library is only a warning (GEN-007) |
 | **Connecting two pins** | output → input, equal pin types, matching connector tags (or the connectors of the link's type), a link type that carries the pins' type and accepts the link's parameters, each pin linked at most once, no cycle | link refused with the reason |
 | **Evaluating** | the `checks` of every node (overload, imbalance, …) and of every typed link (cable ampacity, voltage drop, …), the `checks` of the flow itself (total ≤ grid connection), division by zero, unconnected inputs | node or link marked with failed checks or errors; the rest of the flow is still evaluated |
@@ -361,6 +361,10 @@ holds all diagnostics and results, with exact values in SI units; `src/cli/READM
 }
 ```
 
+- `requires` lists other libraries whose index sets, kinds, units or pin types the library uses (GEN-007), e.g.
+  `"requires": [{ "id": "power.events", "version": "0.2.0" }]`. GFC loads them first, whatever their files are called,
+  and looks for them like for the libraries of a flow. A missing library, a version that does not fit and libraries that
+  require each other are errors.
 - Pin `direction` is the direction of the **data**. Each library chooses its convention; for power
   plans the demand flows from consumers to the supply.
 - `values` are evaluated in order and may use parameters, input pin fields and earlier values.
@@ -463,7 +467,6 @@ whole list each time, and cycles are found with one search over all links (`mode
    docking panels, commands and settings are in place; open are a native file dialog and recovery after a
    lost GPU device.
 2. Library features: energy per day.
-3. Library dependencies (`requires`) and version ranges for flows.
 
 ## 12. Open points
 
@@ -471,5 +474,4 @@ whole list each time, and cycles are found with one search over all links (`mode
 |---|-------|
 | A-1 | Offset units (°C): affine quantities or out of scope? |
 | A-2 | Output pins that feed several inputs (fan-out) for domains like signals; today every pin has at most one link. |
-| A-3 | Behaviour of a flow when a referenced node type changes incompatibly (versioning). |
 | A-4 | Cyclic flows (feedback): iterative solver or forbidden (today: forbidden). |

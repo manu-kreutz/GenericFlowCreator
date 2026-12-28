@@ -1,0 +1,5 @@
+{
+  "format": "gfc.library/1",
+  "library": { "id": "mini", "version": "1.0.0-beta.2+7" },
+  "requires": ["power.events", { "id": "water", "version": "0.2.0" }]
+}

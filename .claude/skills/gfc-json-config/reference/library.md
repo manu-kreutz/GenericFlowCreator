@@ -10,6 +10,7 @@ not listed here (`unknown member 'x'`).
 | `$schema` | opt | string | address of the JSON schema, for editors; before `format`; `https://manu-kreutz.github.io/GenericFlowCreator/schemas/gfc.library-1.schema.json` or a relative path to `schemas/` |
 | `format` | req | string | exactly `"gfc.library/1"`, first member after `$schema` |
 | `library` | req | object | header, see below |
+| `requires` | opt | array | libraries this one builds on, see below |
 | `index_sets` | opt | object | `{ "<name>": ["<label>", …] }` |
 | `kinds` | opt | array | extra quantity kinds |
 | `units` | opt | array | extra units |
@@ -18,19 +19,20 @@ not listed here (`unknown member 'x'`).
 | `link_types` | opt | array | what a link can be, e.g. a cable: parameters, values and checks of a connection |
 
 Members are decoded in this order, so later sections may use what earlier sections define (and what
-libraries loaded before this one define).
+the required libraries define).
 
 ## Load order between libraries
 
-There is no `requires` member yet. Libraries are loaded in command-line order, and files inside a
-folder alphabetically; a library may only use index sets, kinds, units and pin types of libraries
-loaded **before** it. Prefer self-contained libraries:
+A library may use index sets, kinds, units and pin types of another library if it lists that one:
+`"requires": [{ "id": "power.events", "version": "0.2.0" }]`. Take the `version` from the library's file; the loaded
+one must have the same major number (while it is 0, also the same second number) and must not be older (JSN-092).
+Required libraries are loaded first, whatever the files are called, and are found in the library's own folder or in a
+folder `libraries` next to it. Two libraries never require each other. Prefer self-contained libraries:
 
 - Repeat an index set you need: the same name with identical labels is allowed in several libraries.
 - Kinds may be repeated with the identical dimension, units with the identical definition.
-- Pin types, node types and link types can **not** be repeated (`… is already defined`). A library that reuses
-  another's pin type depends on load order: name it so it sorts after its dependency, and tell the
-  user.
+- Pin types, node types and link types can **not** be repeated (`… is already defined`). A library that uses another's
+  pin type must require it.
 
 ## `library`
 

@@ -51,6 +51,27 @@ protected:
         std::ofstream{ directory / name } << content;
     }
 
+    /// @brief Writes a library with one pin type, which is called like the library.
+    /// @param[in] name      the file name, relative to the temporary directory.
+    /// @param[in] id        the id of the library.
+    /// @param[in] needed    further members, e.g. "requires", with a comma at the end.
+    void writeLibrary(const fs::path & name, std::string_view id, std::string_view needed = "") const
+    {
+        write(name,
+              std::format(R"({{"format": "gfc.library/1", "library": {{"id": "{0}", "version": "1.0.0"}}, {1}
+                              "pin_types": [{{"id": "{0}", "fields": [{{"name": "P", "kind": "power"}}]}}]}})",
+                          id,
+                          needed));
+    }
+
+    /// @brief The ids of the loaded libraries.
+    /// @param[in] workspace  the loaded workspace.
+    /// @return the ids, in the order in which they were loaded.
+    [[nodiscard]] static std::vector<std::string> libraryIds(const gfc::app::Workspace & workspace)
+    {
+        return workspace.catalog.libraries | std::views::transform(&gfc::model::Library::id) | std::ranges::to<std::vector<std::string>>();
+    }
+
     /// @brief Collects the diagnostic messages of a workspace.
     /// @param[in] workspace  the loaded workspace.
     /// @return the messages, in order.
@@ -190,6 +211,95 @@ TEST_F(AppTest, PrefersTheLibraryInTheFlowsOwnFolder)
 
     EXPECT_TRUE(workspace.diagnostics.empty()) << messages(workspace).front();
     EXPECT_EQ(workspace.library_count, 1U);
+}
+
+TEST_F(AppTest, FindsTheLibrariesOfSeveralFlowsInOneFolder)
+{
+    fs::create_directories(directory / "plans");
+    writeLibrary("plans/a.json", "a"); // looked at for the first flow already, but only needed by the second one
+    writeLibrary("plans/z.json", "z");
+    write("plans/first.json", R"({"format": "gfc.flow/1", "libraries": ["z"], "nodes": []})");
+    write("plans/second.json", R"({"format": "gfc.flow/1", "libraries": ["a"], "nodes": []})");
+
+    const std::vector<fs::path> flows{ directory / "plans" / "first.json", directory / "plans" / "second.json" };
+    const gfc::app::Workspace workspace = gfc::app::load(flows, formats);
+
+    EXPECT_EQ(messages(workspace), std::vector<std::string>{});
+    EXPECT_EQ(workspace.flows.size(), 2U);
+}
+
+TEST_F(AppTest, LoadsLibrariesAfterThoseTheyRequire)
+{
+    fs::create_directories(directory / "set");
+    writeLibrary("set/1.json", "plugs", R"("requires": ["cables", {"id": "phases", "version": "1.0.0"}],)");
+    writeLibrary("set/2.json", "alone");
+    writeLibrary("set/3.json", "phases");
+    writeLibrary("set/4.json", "cables", R"("requires": ["phases"],)");
+
+    const std::vector<fs::path> paths{ directory / "set" };
+    const gfc::app::Workspace workspace = gfc::app::load(paths, formats);
+
+    EXPECT_EQ(messages(workspace), std::vector<std::string>{});
+    EXPECT_EQ(libraryIds(workspace), (std::vector<std::string>{ "phases", "cables", "plugs", "alone" }));
+    EXPECT_EQ(workspace.library_count, 4U);
+}
+
+TEST_F(AppTest, FindsTheLibrariesThatALibraryRequires)
+{
+    fs::create_directories(directory / "flows");
+    fs::create_directories(directory / "libraries");
+    writeLibrary("libraries/a.json", "plugs", R"("requires": ["cables"],)");
+    writeLibrary("libraries/b.json", "cables", R"("requires": ["phases"],)");
+    writeLibrary("libraries/c.json", "phases");
+    writeLibrary("libraries/d.json", "unused");
+    write("flows/plan.json", R"({"format": "gfc.flow/1", "libraries": ["plugs"], "nodes": []})");
+
+    for (const fs::path & opened : { fs::path{ "flows/plan.json" }, fs::path{ "libraries/a.json" } })
+    {
+        const std::vector<fs::path> paths{ directory / opened };
+        const gfc::app::Workspace workspace = gfc::app::load(paths, formats);
+
+        EXPECT_EQ(messages(workspace), std::vector<std::string>{}) << opened;
+        EXPECT_EQ(libraryIds(workspace), (std::vector<std::string>{ "phases", "cables", "plugs" })) << opened;
+    }
+}
+
+TEST_F(AppTest, ReportsARequiredLibraryThatIsMissing)
+{
+    fs::create_directories(directory / "set");
+    writeLibrary("set/a.json", "plugs", R"("requires": [{"id": "cables", "version": "1.2.0"}],)");
+    writeLibrary("set/b.json", "phases");
+
+    const std::vector<fs::path> paths{ directory / "set" };
+    const gfc::app::Workspace workspace = gfc::app::load(paths, formats);
+
+    EXPECT_EQ(messages(workspace), std::vector<std::string>{ "library 'cables' 1.2.0 is required but not loaded" });
+    EXPECT_EQ(libraryIds(workspace), std::vector<std::string>{ "phases" });
+}
+
+TEST_F(AppTest, ReportsLibrariesThatRequireEachOther)
+{
+    fs::create_directories(directory / "set");
+    writeLibrary("set/1.json", "outside", R"("requires": ["a"],)"); // needs the circle, but is not part of it
+    writeLibrary("set/2.json", "a", R"("requires": ["free", "b"],)");
+    writeLibrary("set/3.json", "b", R"("requires": ["c"],)");
+    writeLibrary("set/4.json", "c", R"("requires": ["a"],)");
+    writeLibrary("set/5.json", "itself", R"("requires": ["itself"],)");
+    writeLibrary("set/6.json", "free");
+
+    const std::vector<fs::path> paths{ directory / "set" };
+    const gfc::app::Workspace workspace = gfc::app::load(paths, formats);
+
+    EXPECT_EQ(messages(workspace),
+              (std::vector<std::string>{
+                  "libraries require each other: a -> b -> c -> a",
+                  "library 'a' is required but not loaded",
+                  "libraries require each other: itself -> itself",
+              }));
+    EXPECT_EQ(workspace.diagnostics.front().location.source, (directory / "set" / "2.json").string());
+    EXPECT_EQ(workspace.diagnostics.front().location.pointer, "/requires");
+    EXPECT_EQ(libraryIds(workspace), std::vector<std::string>{ "free" });
+    EXPECT_EQ(workspace.library_count, 6U);
 }
 
 TEST_F(AppTest, DoesNotLookForTheLibraryOfAFlowInOtherFolders)

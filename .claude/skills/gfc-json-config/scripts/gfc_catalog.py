@@ -262,6 +262,8 @@ def print_libraries(paths):
     for path, document in libraries:
         header = document.get('library', {})
         print(f'## Library `{header.get("id")}` {header.get("version", "")} — {path}\n')
+        for reference in document.get('requires', []):
+            print(f'- requires `{library_text(reference)}`')
         for name, labels in document.get('index_sets', {}).items():
             print(f'- index set `{name}`: {", ".join(labels)}')
         for kind in document.get('kinds', []):

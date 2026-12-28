@@ -2,6 +2,7 @@
   "$schema": "../../../../schemas/gfc.library-1.schema.json",
   "format": "gfc.library/1",
   "library": { "id": "test.complete", "version": "1.0.0", "description": "Uses every member of the format" },
+  "requires": [{ "id": "test.base", "version": "0.3.1" }],
   "index_sets": { "phases": ["L1", "L2"] },
   "kinds": [{ "name": "resistance_per_length", "unit": "ohm/m" }],
   "units": [{ "symbol": "ohm_per_hm", "equals": "0.01 ohm/m", "kind": "resistance_per_length" }],

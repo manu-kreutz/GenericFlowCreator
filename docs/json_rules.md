@@ -144,7 +144,7 @@ These rules keep files stable in version control. Every file GFC writes follows 
 | ID | Rule | Status |
 |----|------|--------|
 | JSN-080 | Indentation is 2 spaces. Line endings are LF. The file ends with a newline. | style |
-| JSN-081 | Members appear in the order of the format definition (architecture §8): `$schema` and `format` first, then identification (`library`, `libraries`), then definitions, then content. Within an item: `id`/`name` first, then `type`/`kind`, then the remaining members. | style |
+| JSN-081 | Members appear in the order of the format definition (architecture §8): `$schema` and `format` first, then identification (`library`, `libraries`, `requires`), then definitions, then content. Within an item: `id`/`name` first, then `type`/`kind`, then the remaining members. | style |
 | JSN-082 | Short items (one node, one link, one field) MAY stay on one line. | style |
 | JSN-083 | Arrays keep the order the author gave. GFC never sorts them, because the order of `values` and of nodes carries meaning. | enforced |
 
@@ -154,7 +154,8 @@ These rules keep files stable in version control. Every file GFC writes follows 
 |----|------|--------|
 | JSN-090 | A change that existing readers cannot read (removed or renamed member, changed meaning) SHALL increase the major version in `format`: `gfc.library/2`. New optional members do not. | style (format design rule) |
 | JSN-091 | Library `version` SHALL follow Semantic Versioning 2.0. Removing or renaming a node type, pin, parameter or field is a major change. | enforced (format); style (which number is raised) |
-| JSN-092 | A loaded library fits the version named in a reference if both have the same major number and the loaded one is not older. While the major number is 0, the second number SHALL be the same, too: `0.2.5` fits `0.2.0`, `0.3.0` does not. GFC writes the version it used into every flow it saves. | warning (flows) |
+| JSN-092 | A loaded library fits the version named in a reference if both have the same major number and the loaded one is not older. While the major number is 0, the second number SHALL be the same, too: `0.2.5` fits `0.2.0`, `0.3.0` does not. GFC writes the version it used into every flow it saves. | warning (flows); error (`requires`) |
+| JSN-093 | A library that uses index sets, kinds, units or pin types of another library SHALL list it: `"requires": [{ "id": "power.events", "version": "0.2.0" }]`, written like the references of a flow (JSN-050). Required libraries are loaded first. Libraries SHALL NOT require each other in a circle. | enforced (loaded, version, circle); style (complete) |
 
 ## 10. Limits
 
