@@ -15,8 +15,9 @@ rules. The operations that add a node or give a link a type also add the library
 | `:edit` | `FlowBuilder`, `addNode`, `removeNodes`, `setParameter`, `connect`, `disconnect`, `setLinkType`, `setLinkParameter`, `fittingLinkTypes`, `linkName`, `evaluationOrder`, `cycleClosingLinks` |
 | `:reader` | `ObjectReader`: typed member access with collected diagnostics |
 | `:rules` | what checks in libraries and flows have in common: their members, conditions and messages |
-| `:library_io` | `addLibrary`: decodes `gfc.library/1` and compiles every formula |
-| `:flow_io` | `decodeFlow`, `encodeFlow` for `gfc.flow/1` |
+| `:library_reference` | `LibraryReference`: a library named by a document, by id or by id and version |
+| `:library_io` | `addLibrary`: decodes `gfc.library/1`, checks what it requires and compiles every formula; `requiredLibraries` |
+| `:flow_io` | `decodeFlow`, `encodeFlow`, `versionWarnings`, `namedLibraries` for `gfc.flow/1` |
 
 ## Component diagram
 
@@ -28,12 +29,14 @@ flowchart TB
         edit[":edit"]
         reader[":reader"]
         libio[":library_io"]
+        reference[":library_reference"]
         flowio[":flow_io"]
         rules[":rules"]
         flowchecks[":flow_checks"]
         edit --> definitions & flow
-        libio --> rules
-        flowio --> rules & edit
+        libio --> rules & reference
+        flowio --> rules & edit & reference
+        reference --> reader & definitions
         flowchecks --> rules & flow
         rules --> reader & definitions
     end

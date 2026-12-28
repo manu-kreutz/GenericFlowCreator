@@ -6,6 +6,7 @@ import gfc.data;
 import :definitions;
 import :edit;
 import :flow;
+import :library_reference;
 import :reader;
 import :rules;
 
@@ -35,25 +36,36 @@ void checkFormat(ObjectReader & root)
 /// @param[in,out] flow     receives the library ids.
 void decodeLibraries(ObjectReader & root, const Catalog & catalog, Flow & flow)
 {
-    const auto libraries = root.array("libraries", Presence::REQUIRED);
-    if (!libraries.has_value())
+    for (LocatedReference & reference : readLibraryReferences(root, "libraries", Presence::REQUIRED))
     {
-        return;
+        if (!catalog.findLibrary(reference.library.id).has_value())
+        {
+            root.report(std::move(reference.location), std::format("library {} is not loaded", referenceText(reference.library)));
+        }
+        flow.libraries.push_back(std::move(reference.library.id));
     }
-    for (const auto [index, element] : core::indexed(*libraries))
+}
+
+/// @brief Encodes the libraries of a flow with the versions that are loaded, because these gave its results.
+/// @param[in] catalog  the loaded libraries.
+/// @param[in] flow     the flow.
+/// @return per library an object with id and version; only the id for one that is not loaded.
+[[nodiscard]] data::Array encodeLibraries(const Catalog & catalog, const Flow & flow)
+{
+    const auto encode_library = [&catalog](const std::string & id)
     {
-        const core::Location location = root.at("libraries").child(index);
-        const auto id = stringValue(element, location, root.diagnostics());
-        if (!id.has_value())
+        const auto library = catalog.findLibrary(id);
+        if (!library.has_value())
         {
-            continue;
+            return data::Value{ id };
         }
-        if (!catalog.findLibrary(*id).has_value())
-        {
-            root.report(location, std::format("library '{}' is not loaded", *id));
-        }
-        flow.libraries.push_back(*id);
-    }
+        data::Object reference{
+            { .key = "id", .value = data::Value{ id } },
+            { .key = "version", .value = data::Value{ library->version } },
+        };
+        return data::Value{ std::move(reference) };
+    };
+    return flow.libraries | std::views::transform(encode_library) | std::ranges::to<data::Array>();
 }
 
 /// @brief Reads the optional "parameters" member of a node or a link ("name": "value text").
@@ -330,17 +342,44 @@ export namespace gfc::model {
     return flow;
 }
 
+/// @brief Lists the libraries that a flow document names, without checking the document.
+/// @param[in] document  the flow document.
+/// @return the libraries, as far as they can be read; decodeFlow() reports what is wrong with the others.
+[[nodiscard]] std::vector<LibraryReference> namedLibraries(const data::Value & document)
+{
+    return detail::peekLibraryReferences(document, "libraries", "") | std::views::transform(&detail::LocatedReference::library)
+           | std::ranges::to<std::vector>();
+}
+
+/// @brief Warns about loaded libraries that do not fit the versions a flow was made with (GEN-007). The flow can
+/// still be opened, but it may give other results, or errors that these warnings explain.
+/// @param[in] catalog   the loaded libraries.
+/// @param[in] document  the flow document.
+/// @param[in] source    file path or name used in the warnings.
+/// @return one warning per library whose loaded version does not fit.
+[[nodiscard]] core::Diagnostics versionWarnings(const Catalog & catalog, const data::Value & document, std::string_view source)
+{
+    core::Diagnostics warnings;
+    for (const auto & [wanted, location] : detail::peekLibraryReferences(document, "libraries", source))
+    {
+        const auto library = catalog.findLibrary(wanted.id);
+        if (library.has_value() && !detail::versionFits(*library, wanted))
+        {
+            constexpr std::string_view MESSAGE = "the flow was made with library {}, but {} is loaded: check the results";
+            std::string message = std::format(MESSAGE, detail::referenceText(wanted), library->version);
+            warnings.push_back(core::warning(location.child("version"), std::move(message)));
+        }
+    }
+    return warnings;
+}
+
 /// @brief Encodes a flow as a document tree (GUI-005); `decodeFlow` reads it back to an equal flow.
-/// @param[in] catalog  the loaded libraries (to know which pins are groups).
+/// @param[in] catalog  the loaded libraries (for their versions, and to know which pins are groups).
 /// @param[in] flow     the flow.
 /// @return the document tree.
 [[nodiscard]] data::Value encodeFlow(const Catalog & catalog, const Flow & flow)
 {
-    const auto to_value = [](const std::string & id)
-    {
-        return data::Value{ id };
-    };
-    auto libraries = flow.libraries | std::views::transform(to_value) | std::ranges::to<data::Array>();
+    auto libraries = detail::encodeLibraries(catalog, flow);
     auto nodes = flow.nodes | std::views::transform(detail::encodeNode) | std::ranges::to<data::Array>();
     auto links = detail::encodeLinks(catalog, flow);
 

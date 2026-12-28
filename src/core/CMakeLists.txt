@@ -36,6 +36,7 @@ target_sources(
            strong_type.cppm
            text.cppm
            timestamp.cppm
+           version.cppm
            "${CMAKE_CURRENT_BINARY_DIR}/build_info.cppm"
     # The contract macros (GFC_PRE, GFC_POST, GFC_ASSERT) and windows.h are the only headers.
     PUBLIC FILE_SET

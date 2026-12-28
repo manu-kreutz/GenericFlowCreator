@@ -10,3 +10,4 @@ export import :lookup;
 export import :strong_type;
 export import :text;
 export import :timestamp;
+export import :version;

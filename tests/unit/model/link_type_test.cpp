@@ -16,7 +16,7 @@ using gfc::model::PinRef;
 /// A library with a link type that has two variants: a generic cable and two sizes with connectors.
 constexpr std::string_view LIBRARY = R"~({
   "format": "gfc.library/1",
-  "library": { "id": "test", "version": "1" },
+  "library": { "id": "test", "version": "1.0.0" },
   "index_sets": { "phases": ["L1", "L2", "L3"] },
   "pin_types": [
     { "id": "ac3", "fields": [ { "name": "S", "kind": "apparent_power", "over": "phases" } ] },
@@ -156,7 +156,7 @@ TEST(LinkTypes, AreUniqueAcrossLibraries)
     const auto twice = gfc::model::addLibrary(catalog(),
                                               parse(R"({
       "format": "gfc.library/1",
-      "library": { "id": "other", "version": "1" },
+      "library": { "id": "other", "version": "1.0.0" },
       "link_types": [ { "id": "wire", "carries": "dc" } ]
     })"),
                                               "other.json");
@@ -248,7 +248,7 @@ TEST(LinkTypes, AreCheckedWhenAFlowIsDecoded)
 TEST(LinkTypes, AddTheirLibraryToTheFlow)
 {
     const auto both = gfc::model::addLibrary(catalog(),
-                                             parse(R"({"format": "gfc.library/1", "library": {"id": "cables", "version": "1"},
+                                             parse(R"({"format": "gfc.library/1", "library": {"id": "cables", "version": "1.0.0"},
         "link_types": [{"id": "other_cable", "carries": "ac3"}]})"),
                                              "cables.json");
     ASSERT_TRUE(both.has_value());

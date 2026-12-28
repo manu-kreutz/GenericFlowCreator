@@ -247,7 +247,7 @@ TEST(FlowChecks, ReportFormulasThatDoNotFitAndFailedArithmetic)
 
 constexpr std::string_view LIBRARY = R"({
   "format": "gfc.library/1",
-  "library": { "id": "t", "version": "1" },
+  "library": { "id": "t", "version": "1.0.0" },
   "pin_types": [ { "id": "num", "fields": [ { "name": "v", "kind": "power" } ] } ],
   "node_types": [
     { "id": "src", "parameters": [ { "name": "P", "kind": "power", "default": "1 W" } ],

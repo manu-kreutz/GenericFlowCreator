@@ -35,18 +35,22 @@ use it fail too), and a library with an error is not loaded at all, so every flo
 
 | Message | Fix |
 |---------|-----|
+| `expected a version MAJOR.MINOR.PATCH such as 1.2.0, got '1'` | write all three numbers, without `v` and leading zeros |
+| `library 'x' is required but not loaded` | put it next to the library or into a folder `libraries` next to that folder, or pass it; if it is there, fix its own errors first |
+| `library 'x' 0.2.0 is required, but 0.3.0 is loaded` | adapt the library to the loaded version and raise the number in `requires`, or load a version that fits (JSN-092) |
+| `libraries require each other: a -> b -> a` | move what both need into a third library |
 | `library 'x' is already loaded` | another file has this id: rename, or load only one |
 | `pin type 'x' is already defined` / `node type …` / `link type …` | ids are global across all loaded libraries: rename, or reuse the existing one |
 | `index set 'x' is already defined with other labels` | use identical labels or another name |
 | `an index set needs a non-empty array of labels` | `"phases": ["L1", "L2", "L3"]` |
 | `'x' is not a valid, unique label` / `… field name` | identifier, unique in its list |
-| `unknown index set 'x'` | define it in `index_sets` of this library or one loaded earlier |
+| `unknown index set 'x'` | define it in `index_sets` of this library, or list the library that has it in `requires` |
 | `'x' is not a valid name` | binding: `[A-Za-z_][A-Za-z0-9_]*` |
 | `name 'x' is used twice` | parameters, pins and values share one namespace per node type; in a link type parameters, values and the fields of the carried pin type do |
 | `direction must be 'input' or 'output'` | lowercase `input` / `output` |
 | `count must be an integer between 1 and 1024` | JSON integer, within the limit |
 | `output pins cannot be groups` | remove `count` from the output pin, or make it an input |
-| `unknown pin type 'x'` | define it in `pin_types` (this library or one loaded earlier) |
+| `unknown pin type 'x'` | define it in `pin_types` of this library, or list the library that has it in `requires` |
 | `missing member 'carries'` | every link type names the pin type it carries |
 | `unknown member 'outputs'` / `'pins'` (link type) | a link type only checks: remove it |
 | `unknown member 'checks'` (variant; also `values`, `parameters`) | variants only have `id`, `title`, `description`, `connectors`, `defaults` |
@@ -86,7 +90,9 @@ use it fail too), and a library with an error is not loaded at all, so every flo
 
 | Message | Fix |
 |---------|-----|
-| `library 'x' is not loaded` | pass the library on the command line or put it next to the flow or into a folder `libraries` next to the flow's folder |
+| `library 'x' is not loaded` / `library 'x' 0.2.0 is not loaded` | pass the library on the command line or put it next to the flow or into a folder `libraries` next to the flow's folder |
+| `expected a string or an object, got …` | an entry of `libraries` is `"<id>"` or `{ "id": …, "version": … }` |
+| `the flow was made with library 'x' 0.2.0, but 0.3.0 is loaded: check the results` (warning) | compare the results, then write the loaded version into the flow's `libraries`, or load the library it was made with |
 | `unknown node type 'x'` | full id from `gfc_catalog.py libraries` |
 | `'x' is not a valid node id` / `node 'x' already exists` | unique id without `.`, `[`, `]` |
 | `node type 'x' has no parameter 'y'` | only declared parameter names |

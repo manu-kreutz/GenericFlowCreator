@@ -1,7 +1,7 @@
 {
   "$schema": "../../schemas/gfc.flow-1.schema.json",
   "format": "gfc.flow/1",
-  "libraries": ["power.events"],
+  "libraries": [{ "id": "power.events", "version": "0.2.0" }],
   "nodes": [
     { "id": "gen", "type": "supply.generator", "label": "Generator 100 kVA" },
     { "id": "main", "type": "distributor.main_125a", "label": "Main distributor" },
