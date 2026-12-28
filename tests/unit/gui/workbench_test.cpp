@@ -98,7 +98,11 @@ TEST(Workbench, RegistersTheEditorAndApplicationCommandsInMenus)
     const Workbench bench{ formats() };
 
     EXPECT_EQ(bench.commands().menus(), (std::vector<std::string>{ "File", "Edit", "View" }));
-    const std::vector<std::vector<std::string>> file{ { "New flow", "Open...", "Reload" }, { "Save", "Save as..." }, { "Quit" } };
+    const std::vector<std::vector<std::string>> file{
+        { "New flow", "Open...", "Open folder...", "Reload" },
+        { "Save", "Save as..." },
+        { "Quit" },
+    };
     EXPECT_EQ(menuLabels(bench, "File"), file);
     EXPECT_EQ(bench.commands().shortcut(command(ids::QUIT)), keys(Key::Q, true));
 }
@@ -282,10 +286,8 @@ TEST(Workbench, OffersOnlyOpeningQuittingAndTheLookWithoutALibrary)
 {
     const Workbench bench{ formats() };
     const std::vector<std::string> expected{
-        std::string{ ids::OPEN },
-        std::string{ ids::QUIT },
-        std::string{ ids::DARK_THEME },
-        std::string{ ids::RESET_LAYOUT },
+        std::string{ ids::OPEN },       std::string{ ids::OPEN_FOLDER },  std::string{ ids::QUIT },
+        std::string{ ids::DARK_THEME }, std::string{ ids::RESET_LAYOUT },
     };
     std::vector<std::string> enabled;
     for (const gfc::ui::Command<Workbench> & command : bench.commands().commands())
@@ -337,6 +339,8 @@ TEST(Workbench, AsksForFileDialogs)
     EXPECT_TRUE(empty.run(ids::OPEN));
     EXPECT_EQ(empty.takeDialog(), gfc::gui::FileDialog::OPEN);
     EXPECT_EQ(empty.takeDialog(), std::nullopt);
+    EXPECT_TRUE(empty.run(ids::OPEN_FOLDER));
+    EXPECT_EQ(empty.takeDialog(), gfc::gui::FileDialog::OPEN_FOLDER);
 
     Workbench bench = openExample();
     EXPECT_TRUE(bench.run(ids::NEW_FLOW));

@@ -58,8 +58,9 @@ struct PanelInfo
 /// The file dialogs of the front-end.
 enum class FileDialog : std::uint8_t
 {
-    OPEN,    ///< Open a library or flow file, or a folder.
-    SAVE_AS, ///< Save the active flow to another file.
+    OPEN,        ///< Open library and flow files; the dialog of GFC also takes a folder.
+    OPEN_FOLDER, ///< Open a folder; the dialog of GFC also takes a file.
+    SAVE_AS,     ///< Save the active flow to another file.
 };
 
 /// Close the application (all questions about unsaved changes are answered).
@@ -95,7 +96,8 @@ using AppRequest = std::variant<CloseApplication, ChangeTheme, ResetLayout>;
 /// The stable ids of the application's own commands (the editor's are in editor::command_id).
 namespace app_command_id {
 inline constexpr std::string_view NEW_FLOW = "file.new";              ///< Start a new flow.
-inline constexpr std::string_view OPEN = "file.open";                 ///< Open files or a folder.
+inline constexpr std::string_view OPEN = "file.open";                 ///< Open files.
+inline constexpr std::string_view OPEN_FOLDER = "file.open_folder";   ///< Open a folder.
 inline constexpr std::string_view SAVE_AS = "file.save_as";           ///< Save the active flow to another file.
 inline constexpr std::string_view QUIT = "file.quit";                 ///< Quit (asks about unsaved changes).
 inline constexpr std::string_view RENAME = "edit.rename";             ///< Change the name of the selected node.
@@ -553,11 +555,18 @@ private:
         {
             bench.showDialog(FileDialog::OPEN);
         };
+        const auto open_folder = [](Workbench & bench)
+        {
+            bench.showDialog(FileDialog::OPEN_FOLDER);
+        };
+        const ui::Shortcut open_folder_keys{ .key = ui::Key::O, .modifiers = { .ctrl = true, .shift = true, .alt = false } };
         using editor::commandInfo;
         using editor::ctrl;
         addNew({ commandInfo(app_command_id::NEW_FLOW, "New flow", { editor::menu::FILE, "load" }, ctrl(ui::Key::N)),
                  action(has_libraries, new_flow) });
         addNew({ commandInfo(app_command_id::OPEN, "Open...", { editor::menu::FILE, "load" }, ctrl(ui::Key::O)), action(always, open) });
+        addNew({ commandInfo(app_command_id::OPEN_FOLDER, "Open folder...", { editor::menu::FILE, "load" }, open_folder_keys),
+                 action(always, open_folder) });
     }
 
     /// @brief Adds Save As and Quit, after the editor's Save and Reload.
