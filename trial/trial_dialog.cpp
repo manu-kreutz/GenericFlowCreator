@@ -203,7 +203,11 @@ void type(HWND dialog, const std::wstring & text)
         ::EnumChildWindows(dialog, describe, 0);
         return;
     }
-    ::SendMessageW(edit, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text.c_str()));
+    ::SendMessageW(edit, EM_SETSEL, 0, -1); // replaces the whole name, key by key
+    for (const wchar_t character : text)
+    {
+        ::SendMessageW(edit, WM_CHAR, static_cast<WPARAM>(character), 1);
+    }
 }
 
 std::string text(const Outcome & outcome)
@@ -293,6 +297,19 @@ int main()
                      press(dialog, IDOK);
                  });
     check(is(result, { folder / "without.json" }), "save adds the extension" + text(result));
+
+    save.file_name = "suggested";
+    result = run(save, owner, ok);
+    check(is(result, { folder / "suggested.json" }), "a suggested name without extension gets it" + text(result));
+
+    save.file_name = std::string{ reinterpret_cast<const char *>(u8"b\u00fchne") };
+    result = run(save,
+                 owner,
+                 [&](HWND dialog, int step, Outcome &)
+                 {
+                     replace(dialog, step, L"&Yes");
+                 });
+    check(result.most_dialogs == 2 && is(result, { one }), "asks when the name with the extension exists" + text(result));
 
     save.file_name = one.filename().string();
     result = run(save,

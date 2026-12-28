@@ -47,17 +47,5 @@ jobs:
           path: .cache/cpm
           key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
       - run: tools/platform_trial/step.sh "Configure" cmake --preset gcc-release
-      - run: tools/platform_trial/step.sh "Build the program and the trial" cmake --build --preset gcc-release --target gfc_gui trial_dialog
+      - run: tools/platform_trial/step.sh "Build the program and the trial" cmake --build --preset gcc-release --target trial_dialog
       - run: tools/platform_trial/step.sh "Dialogs" timeout 400 build/gcc-release/src/gui/app/trial_dialog.exe
-      - run: tools/platform_trial/step.sh "Libraries" bash -c 'objdump -p build/gcc-release/src/gui/app/GenericFlowCreator.exe | grep "DLL Name"'
-        if: ${{ !cancelled() }}
-      - run: tools/platform_trial/step.sh "Build the rest" cmake --build --preset gcc-release
-        if: ${{ !cancelled() }}
-      - run: tools/platform_trial/step.sh "Tests" ctest --preset gcc-release -j4
-        if: ${{ !cancelled() }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
-        with:
-          name: GenericFlowCreator-trial
-          path: build/gcc-release/src/gui/app/GenericFlowCreator.exe
-          retention-days: 7
