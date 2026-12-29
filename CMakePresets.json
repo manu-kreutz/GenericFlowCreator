@@ -75,6 +75,15 @@
             }
         },
         {
+            "name": "windows-arm64-release",
+            "displayName": "Windows ARM64 Release: cross compiler from MSYS2",
+            "inherits": "gcc-release",
+            "toolchainFile": "${sourceDir}/cmake/windows/arm64.cmake",
+            "cacheVariables": {
+                "CMAKE_CXX_COMPILER": null
+            }
+        },
+        {
             "name": "macos",
             "hidden": true,
             "condition": {
@@ -133,6 +142,10 @@
             "targets": [
                 "fuzz_targets"
             ]
+        },
+        {
+            "name": "windows-arm64-release",
+            "configurePreset": "windows-arm64-release"
         },
         {
             "name": "macos-debug",
@@ -200,6 +213,11 @@
             "environment": {
                 "TSAN_OPTIONS": "halt_on_error=1"
             }
+        },
+        {
+            "name": "windows-arm64-release",
+            "inherits": "base",
+            "configurePreset": "windows-arm64-release"
         },
         {
             "name": "macos-debug",
@@ -312,6 +330,23 @@
                 {
                     "type": "build",
                     "name": "gcc-fuzz"
+                }
+            ]
+        },
+        {
+            "name": "windows-arm64-release",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "windows-arm64-release"
+                },
+                {
+                    "type": "build",
+                    "name": "windows-arm64-release"
+                },
+                {
+                    "type": "test",
+                    "name": "windows-arm64-release"
                 }
             ]
         },

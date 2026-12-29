@@ -102,12 +102,3 @@ gfc_install_licenses(
 if (APPLE)
     gfc_install_licenses(gui MoltenVK)
 endif ()
-
-# Trial only: operates the file dialogs of Windows.
-if (WIN32)
-    add_executable(trial_dialog "${PROJECT_SOURCE_DIR}/trial/trial_dialog.cpp")
-    target_sources(trial_dialog PRIVATE FILE_SET CXX_MODULES FILES system_file_dialog.cppm)
-    target_link_libraries(trial_dialog PRIVATE gfc::gui_app gfc::core ole32 uuid shell32)
-    gfc_use_utf8(trial_dialog)
-    gfc_make_self_contained(trial_dialog)
-endif ()

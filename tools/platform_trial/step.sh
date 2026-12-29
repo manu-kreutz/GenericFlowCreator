@@ -14,7 +14,7 @@ readonly STATUS="${PIPESTATUS[0]}"
 
 if [[ "${STATUS}" -eq 0 ]]; then
     level="notice"
-    lines="$(tail -n 20 "${LOG}")"
+    lines="$(tail -n 45 "${LOG}")"
 else
     level="error"
     # The files that could not be built, then the first error messages.

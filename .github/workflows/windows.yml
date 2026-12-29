@@ -1,6 +1,10 @@
-# Builds and tests everything on Windows x86_64 with the GCC of MSYS2 (PLT-005, PLT-006), and packages gfc-cli and
-# the node editor as zip archives that need no MSYS2 (DEV-010). Reused by CI (every pull request, without the
-# archives), Packages and Release. The artifacts are named like the archives: gfc-<suffix>, gfc-gui-<suffix>.
+# Builds and tests everything on Windows with the GCC of MSYS2 (PLT-005, PLT-006), on a computer with the processor
+# it is for, and packages gfc-cli and the node editor as zip archives that need no MSYS2 (DEV-010). Reused by CI
+# (every pull request, without the archives), Packages and Release. The artifacts are named like the archives:
+# gfc-<suffix>, gfc-gui-<suffix>.
+#
+# No GCC runs on ARM64: there, a cross compiler for x86_64 builds, which Windows runs through emulation (D-38). It
+# needs the CMake and Ninja of MSYS2 itself; everything else is for ARM64.
 #
 # MSYS2 offers only the newest version of each package, so the versions of the tools change over time; the first
 # step prints them.
@@ -13,9 +17,13 @@ on:
         description: Whether to make and test the archives, too
         required: true
         type: boolean
+      arch:
+        description: Processor to build for and on, x86_64 or arm64
+        required: true
+        type: string
       suffix:
         description: End of the archive names, e.g. v0.1.0-windows-x86_64 for gfc-v0.1.0-windows-x86_64
-        default: windows-x86_64
+        required: true
         type: string
 
 permissions:
@@ -23,9 +31,11 @@ permissions:
 
 jobs:
   build-and-test:
-    name: build + test (gcc-release, x86_64)
-    runs-on: windows-2025
+    name: build + test (${{ inputs.arch }})
+    runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
     timeout-minutes: 60
+    env:
+      PRESET: ${{ inputs.arch == 'arm64' && 'windows-arm64-release' || 'gcc-release' }}
     defaults:
       run:
         shell: msys2 {0}
@@ -34,50 +44,54 @@ jobs:
       - name: Install MSYS2 with GCC, the tools and a software driver for Vulkan
         uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         with:
-          msystem: UCRT64
+          msystem: ${{ inputs.arch == 'arm64' && 'CLANGARM64' || 'UCRT64' }}
           update: true
           install: >-
             git
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-python
-            mingw-w64-ucrt-x86_64-python-jsonschema
-            mingw-w64-ucrt-x86_64-vulkan-headers
-            mingw-w64-ucrt-x86_64-vulkan-loader
-            mingw-w64-ucrt-x86_64-mesa
+            ${{ inputs.arch == 'arm64' && 'mingw-w64-cross-mingwarm64-gcc cmake ninja' || '' }}
+          # ":p" stands for the packages of the shell, e.g. mingw-w64-ucrt-x86_64-python. crt and winpthreads have the
+          # licence texts for the archives; the packages of the cross compiler have none.
+          pacboy: >-
+            ${{ inputs.arch == 'arm64' && 'crt:p winpthreads:p' || 'gcc:p cmake:p ninja:p' }}
+            python:p
+            python-jsonschema:p
+            vulkan-headers:p
+            vulkan-loader:p
+            mesa:p
       - name: Show the versions and choose the folder for downloads
         run: |
-          g++ --version | head -n 1
+          "${{ inputs.arch == 'arm64' && '/opt/bin/aarch64-w64-mingw32-g++' || 'g++' }}" --version | head -n 1
           cmake --version | head -n 1
-          echo "CPM_SOURCE_CACHE=$(cygpath --mixed "${GITHUB_WORKSPACE}")/.cache/cpm" >> "${GITHUB_ENV}"
+          # The CMake of MSYS2 itself knows only paths like /d/gfc, that of UCRT64 only paths like D:/gfc.
+          workspace="$(cygpath ${{ inputs.arch == 'arm64' && '--unix' || '--mixed' }} "${GITHUB_WORKSPACE}")"
+          echo "CPM_SOURCE_CACHE=${workspace}/.cache/cpm" >> "${GITHUB_ENV}"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/cpm
           key: cpm-${{ hashFiles('cmake/Dependencies.cmake', 'cmake/CPM.cmake') }}
-      - name: Build and test (gcc-release)
-        run: cmake --workflow --preset gcc-release
+      - name: Build and test
+        run: tools/platform_trial/step.sh "Build and test" cmake --workflow --preset "${PRESET}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: test-log-gcc-release-windows-x86_64
-          path: build/gcc-release/Testing/Temporary/
+          name: test-log-windows-${{ inputs.arch }}
+          path: build/${{ env.PRESET }}/Testing/Temporary/
           retention-days: 7
 
       - name: Package and smoke test gfc-cli
         if: inputs.package
-        run: tools/package.sh build/gcc-release cli "gfc-${{ inputs.suffix }}" dist
+        run: tools/platform_trial/step.sh "Package gfc-cli" tools/package.sh "build/${PRESET}" cli "gfc-${{ inputs.suffix }}" dist
       # The Vulkan loader ignores the variable VK_DRIVER_FILES for an administrator, which this job is.
       - name: Register the software driver for Vulkan
         if: inputs.package
         env:
           MSYS2_ARG_CONV_EXCL: "*" # the options of reg start with a slash and are no paths
         run: |
-          driver="$(cygpath --windows /ucrt64/share/vulkan/icd.d/lvp_icd.x86_64.json)"
+          driver="$(cygpath --windows "${MINGW_PREFIX}"/share/vulkan/icd.d/lvp_icd.*.json)"
           reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' /v "${driver}" /t REG_DWORD /d 0 /f
       - name: Package and smoke test the node editor
         if: inputs.package
-        run: tools/package.sh build/gcc-release gui "gfc-gui-${{ inputs.suffix }}" dist
+        run: tools/platform_trial/step.sh "Package the node editor" tools/package.sh "build/${PRESET}" gui "gfc-gui-${{ inputs.suffix }}" dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.package
         with:

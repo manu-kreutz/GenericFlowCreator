@@ -10,6 +10,18 @@
 
 include(GoogleTest)
 
+# --- Paths in the test programs -------------------------------------------------------------------
+# Where the test programs find the examples and the test data. The CMake of the MSYS2 shell, which builds for
+# Windows on ARM64, has paths like /d/gfc, which programs of Windows cannot open: they need D:/gfc.
+set(GFC_TEST_ROOT "${PROJECT_SOURCE_DIR}")
+if (WIN32 AND PROJECT_SOURCE_DIR MATCHES "^/")
+    execute_process(
+        COMMAND cygpath --mixed "${PROJECT_SOURCE_DIR}"
+        OUTPUT_VARIABLE GFC_TEST_ROOT
+        OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY
+    )
+endif ()
+
 # --- Coverage fixture -----------------------------------------------------------------------------
 # With coverage enabled, every test requires the fixture `coverage`: its setup test deletes the old
 # gcov counters first (ResetCoverage.cmake), so a report only contains the current run.
@@ -77,8 +89,7 @@ gfc_add_test(
 )
 # The fuzzing dictionaries must list every unit and kind of the registry (TST-004).
 target_compile_definitions(
-    gfc_units_unit_tests
-    PRIVATE GFC_FUZZ_DICTIONARY_DIR="${PROJECT_SOURCE_DIR}/tests/fuzz/dictionaries"
+    gfc_units_unit_tests PRIVATE GFC_FUZZ_DICTIONARY_DIR="${GFC_TEST_ROOT}/tests/fuzz/dictionaries"
 )
 gfc_add_test(
     gfc_data_unit_tests
@@ -102,7 +113,7 @@ gfc_add_test(
 )
 # The engine and app tests load the shipped examples.
 target_compile_definitions(
-    gfc_engine_unit_tests PRIVATE GFC_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples"
+    gfc_engine_unit_tests PRIVATE GFC_EXAMPLES_DIR="${GFC_TEST_ROOT}/examples"
 )
 
 # The GUI framework has no third-party dependency, so it is tested in every configuration (TST-002).
@@ -120,8 +131,8 @@ gfc_add_test(
     LIBRARIES gfc::editor gfc::io_json
 )
 target_compile_definitions(
-    gfc_editor_unit_tests PRIVATE GFC_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples"
-                                  GFC_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/system/data"
+    gfc_editor_unit_tests PRIVATE GFC_EXAMPLES_DIR="${GFC_TEST_ROOT}/examples"
+                                  GFC_TEST_DATA_DIR="${GFC_TEST_ROOT}/tests/system/data"
 )
 
 # The GUI settings use no GUI library; they are read from and written to temporary folders.
@@ -140,7 +151,7 @@ if (GFC_BUILD_GUI)
         LIBRARIES gfc::gui_app gfc::io_json
     )
     target_compile_definitions(
-        gfc_gui_unit_tests PRIVATE GFC_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples"
+        gfc_gui_unit_tests PRIVATE GFC_EXAMPLES_DIR="${GFC_TEST_ROOT}/examples"
     )
 endif ()
 
@@ -152,8 +163,8 @@ if (GFC_BUILD_CLI)
         LIBRARIES gfc::cli_lib gfc::io_json
     )
     target_compile_definitions(
-        gfc_cli_unit_tests PRIVATE GFC_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples"
-                                   GFC_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/system/data"
+        gfc_cli_unit_tests PRIVATE GFC_EXAMPLES_DIR="${GFC_TEST_ROOT}/examples"
+                                   GFC_TEST_DATA_DIR="${GFC_TEST_ROOT}/tests/system/data"
     )
     add_subdirectory(system)
 endif ()

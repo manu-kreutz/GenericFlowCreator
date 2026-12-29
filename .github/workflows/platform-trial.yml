@@ -1,6 +1,4 @@
-# Trial of the node editor on Windows ARM64 (issue #41). Runs only on the branch trial/platforms, which is not merged.
-# The cross compiler of MSYS2 is an x86_64 program; Windows on ARM64 runs it through emulation. So one computer can
-# build and test. The Vulkan loader and Mesa's software driver come from the Clang environment of MSYS2.
+# Trial of the Windows builds (issue #41). Runs only on the branch trial/platforms, which is not merged.
 name: Platform trial
 
 on:
@@ -15,70 +13,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  windows-arm64:
-    name: windows-arm64 (node editor)
-    runs-on: windows-11-arm
-    timeout-minutes: 120
-    env:
-      MSYSTEM: MSYS
-      CHERE_INVOKING: 1 # the shell stays in the folder of the repository
-      CROSS: /opt/bin/aarch64-w64-mingw32
-      GUI: build/trial/src/gui/app
-    defaults:
-      run:
-        shell: C:\msys64\usr\bin\bash.exe -leo pipefail {0}
-    steps:
-      - name: Keep the line ends of the repository
-        shell: pwsh
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The tests contain Unix-style paths of the repository (/d/a/...), which Windows looks for in D:\d\a.
-      - name: Make the Unix-style paths valid for Windows programs
-        shell: pwsh
-        run: |
-          $drive = (Get-Location).Drive.Name
-          New-Item -ItemType Junction -Path "${drive}:\$($drive.ToLower())" -Target "${drive}:\"
-      - name: Install the cross compiler, the tools and Vulkan
-        run: |
-          pacman -Sy > /dev/null
-          tools/platform_trial/step.sh "Packages" pacman --noconfirm -S --needed git cmake ninja python \
-            mingw-w64-cross-mingwarm64-gcc mingw-w64-clang-aarch64-vulkan-headers \
-            mingw-w64-clang-aarch64-vulkan-loader mingw-w64-clang-aarch64-mesa
-          "${CROSS}-g++" -std=c++26 -fcontracts -c tools/platform_trial/handler.cpp -o /tmp/handler.o
-          "${CROSS}-ar" rcs /tmp/libhandler.a /tmp/handler.o
-          # Only the headers of Vulkan: the folder also holds those of another C library.
-          mkdir -p /tmp/vulkan && cp -r /clangarm64/include/vulkan /clangarm64/include/vk_video /tmp/vulkan/
-      - name: Configure
-        run: |
-          tools/platform_trial/step.sh "Configure" cmake -B build/trial -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DGFC_BUILD_GUI=ON -DGFC_STATIC_RUNTIME=ON -DGFC_WARNINGS_AS_ERRORS=OFF \
-            -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64 \
-            "-DCMAKE_C_COMPILER=${CROSS}-gcc" "-DCMAKE_CXX_COMPILER=${CROSS}-g++" \
-            "-DCMAKE_RC_COMPILER=${CROSS}-windres" "-DGFC_WINDRES=${CROSS}-windres" \
-            -DCMAKE_EXE_LINKER_FLAGS=-static \
-            "-DCMAKE_CXX_STANDARD_LIBRARIES=/tmp/libhandler.a -lkernel32 -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -luuid -lcomdlg32 -ladvapi32" \
-            -DVulkan_INCLUDE_DIR=/tmp/vulkan -DVulkan_LIBRARY=/clangarm64/lib/libvulkan-1.dll.a
-      - name: Build the node editor
-        run: tools/platform_trial/step.sh "Build the node editor" cmake --build build/trial --target gfc_gui
-      - name: Look at the program
-        run: |
-          tools/platform_trial/step.sh "Kind and libraries" bash -c "file ${GUI}/GenericFlowCreator.exe; ${CROSS}-objdump -p ${GUI}/GenericFlowCreator.exe | grep 'DLL Name'"
-          tools/platform_trial/step.sh "Version" "${GUI}/GenericFlowCreator.exe" --version
-      # The Vulkan loader ignores the variable VK_DRIVER_FILES for an administrator, which this job is.
-      - name: Register the software driver for Vulkan
-        run: |
-          driver="$(cygpath --windows /clangarm64/share/vulkan/icd.d/lvp_icd.aarch64.json)"
-          MSYS2_ARG_CONV_EXCL='*' reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' /v "${driver}" /t REG_DWORD /d 0 /f
-      - name: Start the node editor
-        run: |
-          export PATH="/clangarm64/bin:${PATH}"
-          tools/platform_trial/step.sh "Start the node editor" tools/smoke_test_gui_windows.sh "${GUI}/GenericFlowCreator.exe" examples
-      - name: Build everything else
-        if: ${{ !cancelled() }}
-        run: tools/platform_trial/step.sh "Build everything else" cmake --build build/trial -- -k 0
-      - name: File dialog
-        if: ${{ !cancelled() }}
-        run: tools/platform_trial/step.sh "File dialog" timeout 400 "${GUI}/trial_dialog.exe"
-      - name: Tests
-        if: ${{ !cancelled() }}
-        run: tools/platform_trial/step.sh "Tests" env -u CI ctest --test-dir build/trial -j4 --output-on-failure
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, arm64]
+    uses: ./.github/workflows/windows.yml
+    with:
+      package: true
+      suffix: windows-${{ matrix.arch }}
+      arch: ${{ matrix.arch }}

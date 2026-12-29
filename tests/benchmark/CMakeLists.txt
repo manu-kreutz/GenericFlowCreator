@@ -14,7 +14,7 @@ add_executable(gfc_benchmark benchmark.cpp)
 target_link_libraries(
     gfc_benchmark PRIVATE gfc::editor gfc::app gfc::engine gfc::io_json gfc::project_warnings
 )
-target_compile_definitions(gfc_benchmark PRIVATE GFC_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples")
+target_compile_definitions(gfc_benchmark PRIVATE GFC_EXAMPLES_DIR="${GFC_TEST_ROOT}/examples")
 
 gfc_use_utf8(gfc_benchmark)
 
