@@ -29,7 +29,8 @@ extensions = [
 
 source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
 root_doc = "index"
-exclude_patterns = ["_build", "Thumbs.db", ".DS_Store", "requirements.txt"]
+# README.md is for people who change the documentation and is read on GitHub.
+exclude_patterns = ["_build", "Thumbs.db", ".DS_Store", "requirements.txt", "README.md"]
 myst_enable_extensions = ["colon_fence", "deflist"]
 myst_heading_anchors = 3
 # Mermaid is the default for all diagrams (DOC-007): ```mermaid fences render on GitHub and in Sphinx.
