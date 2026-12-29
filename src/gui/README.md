@@ -23,6 +23,7 @@ What a user can do today:
   browser of GFC with an address bar to type or paste a path into (GUI-012). Save as asks before it
   replaces an existing file, and a failed save keeps the old file;
 - get unsaved changes back after a crash: the next start offers to restore or discard them (GUI-010);
+- go on working after the graphics driver was updated or crashed: the picture comes back by itself (GUI-013);
 - move around by dragging the empty canvas (left, middle or right button) or with the arrow keys, zoom
   with the wheel, select a box with a Ctrl- or Shift-drag;
 - place nodes from the Library panel (click or drag onto the canvas) or the canvas context menu;
@@ -146,6 +147,19 @@ flowchart LR
     ask -- "Restore" --> restore["Session::restore<br/>open the paths, apply the changes"]
     ask -- "Discard" --> gone(["removed"])
     restore -- "something does not fit" --> kept[("recovery/kept-….json")]
+```
+
+A lost graphics device is replaced while the editor runs (GUI-013). `ui::Application` leads the way, `ui::GraphicsRecovery`
+decides when to try and when to give up, and the backend does the work. Nothing is drawn meanwhile:
+
+```mermaid
+flowchart LR
+    draw["draw a frame"] -- "error of the driver" --> tell["GraphicsLost to every layer<br/>EditorLayer stores unsaved changes"]
+    tell -- "third loss within a minute" --> stop
+    tell --> attempt["restoreGraphics<br/>new instance · device · swapchain"]
+    attempt -- "failed: again in 1 s" --> attempt
+    attempt -- "failed for 30 s" --> stop(["end with a message"])
+    attempt -- "done" --> back["GraphicsRestored to every layer<br/>EditorLayer shows a notice"] --> draw
 ```
 
 ## Extending the GUI

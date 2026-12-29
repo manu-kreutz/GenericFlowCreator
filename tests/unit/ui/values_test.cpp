@@ -236,6 +236,8 @@ TEST(Event, NamesEveryEvent)
 {
     EXPECT_EQ(gfc::ui::eventName(gfc::ui::FilesDropped{}), "FilesDropped");
     EXPECT_EQ(gfc::ui::eventName(gfc::ui::WindowCloseRequested{}), "WindowCloseRequested");
+    EXPECT_EQ(gfc::ui::eventName(gfc::ui::GraphicsLost{}), "GraphicsLost");
+    EXPECT_EQ(gfc::ui::eventName(gfc::ui::GraphicsRestored{}), "GraphicsRestored");
 }
 
 } // namespace

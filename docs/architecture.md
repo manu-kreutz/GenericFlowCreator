@@ -456,6 +456,7 @@ whole list each time, and cycles are found with one search over all links (`mode
 | Unit | `tests/unit/<module>` | every module, including all error messages of the decoders and the checker |
 | Integration | `tests/unit/engine`, `tests/unit/app` | the festival example end to end, file handling |
 | System | `tests/system` | the real `gfc-cli` on the examples and on invalid files |
+| System | `tests/vulkan_layer` | the real node editor on a virtual display, with a graphics device that fails (GUI-013; Linux) |
 | GUI | `tests/unit/ui`, `tests/unit/editor`, `tests/unit/gui` | the ImGui-free GUI logic directly; panels, menus, dialogs and docking headless: real ImGui frames without a renderer, driven by mouse and keyboard events |
 | Performance | `tests/benchmark` | how the times grow with the size of a flow; run by hand in a release build |
 | Fuzz | `tests/fuzz` | command line, JSON, quantity strings, formulas, GUI settings and recovery files (AFL++, corpus replayed in every build) |
@@ -465,7 +466,7 @@ whole list each time, and cycles are found with one search over all links (`mode
 
 1. GUI node editor on top of `gfc.app`/`gfc.model`/`gfc.engine` (§7 of the requirements): editing,
    docking panels, commands and settings are in place; open are the file dialogs of Linux and macOS (Windows has its
-   own already, D-35) and recovery after a lost GPU device.
+   own already, D-35).
 2. Library features: energy per day.
 
 ## 12. Open points

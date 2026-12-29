@@ -130,7 +130,7 @@ Each one starts the node editor with the given files, lets it draw 10 frames and
 
 | System | Needs | Also checks |
 |--------|-------|-------------|
-| Linux | `Xvfb` (a virtual display) and Mesa's software driver; no screen or graphics card | the messages for a missing display and a missing Vulkan driver |
+| Linux | `Xvfb` (a virtual display) and Mesa's software driver; no screen or graphics card | the messages for a missing display and a missing Vulkan driver; with `--lost-device`, also a graphics device that fails (see [tests/vulkan_layer](../tests/vulkan_layer)) |
 | Windows | a driver with Vulkan 1.3; Mesa's software driver works, too | that the program starts without the folders of MSYS2 |
 | macOS | a packaged program, with the folder `lib` next to `bin` | the message for a missing Vulkan library |
 

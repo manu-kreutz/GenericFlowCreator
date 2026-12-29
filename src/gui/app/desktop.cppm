@@ -71,6 +71,23 @@ struct ConfigFiles
     return { .settings = std::move(loaded.settings), .file = files.settings, .recovery = files.recovery };
 }
 
+/// @brief Runs the main loop until the window closes.
+/// @param[in,out] application  the application with the editor layer.
+/// @param[in,out] backend      the backend.
+/// @param[in,out] editor       the editor layer, whose unsaved changes are stored if an error ends the loop.
+/// @throws std::runtime_error if an error ends the loop; its message tells what became of the unsaved changes.
+void runMainLoop(ui::Application & application, ui::imgui::GlfwVulkanBackend & backend, EditorLayer & editor)
+{
+    try
+    {
+        application.run(backend);
+    }
+    catch (const std::exception & error)
+    {
+        throw std::runtime_error{ unexpectedEndMessage(error.what(), editor.storeChanges()) };
+    }
+}
+
 /// @brief Builds the backends, pushes the editor layer and runs the main loop until the window closes.
 /// @param[in] start    files and folders to open, untrusted input (GUI-006), and when to quit.
 /// @param[in] formats  the supported file formats.
@@ -81,7 +98,7 @@ void runEditor(OpenEditor start, data::FormatSet formats)
     const ui::glfw::Library library;
     ui::glfw::Platform platform{ ui::glfw::WindowSpec{} };
     const std::vector<const char *> extensions = ui::glfw::Platform::vulkanExtensions();
-    const auto create_surface = [&platform](auto instance)
+    const auto create_surface = [&platform](auto instance) // the renderer keeps it, but not longer than the platform lives
     {
         return platform.createSurface(instance);
     };
@@ -100,11 +117,11 @@ void runEditor(OpenEditor start, data::FormatSet formats)
     editor.useSystemDialog(systemFileDialog());
     if (!start.frame_limit.has_value())
     {
-        application.run(backend);
+        runMainLoop(application, backend, editor);
         return;
     }
     application.emplaceOverlay<FrameLimit>(*start.frame_limit);
-    application.run(backend);
+    runMainLoop(application, backend, editor);
     if (const auto result = checkOpened(editor.session().document()); !result.has_value())
     {
         throw std::runtime_error{ result.error() };

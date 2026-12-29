@@ -472,8 +472,8 @@ public:
         _spec(std::move(spec)),
         _font_data{ copy(fonts::interRegular()), copy(fonts::interSemiBold()), copy(fonts::jetBrainsMono()) },
         _context(_spec, _font_data, _platform.contentScale()),
-        _glfw(_platform.nativeWindow()),
-        _vulkan(_renderer.handles())
+        _glfw(std::in_place, _platform.nativeWindow()),
+        _vulkan(std::in_place, _renderer.handles())
     {}
 
     GlfwVulkanBackend(const GlfwVulkanBackend &) = delete ("the backend owns the ImGui context");
@@ -617,6 +617,43 @@ public:
     [[nodiscard]] static std::chrono::steady_clock::time_point clock() noexcept
     {
         return std::chrono::steady_clock::now();
+    }
+
+    /// @brief Tells whether nothing can be drawn because the graphics device was lost.
+    /// @return true until restoreGraphics() succeeds.
+    [[nodiscard]] bool graphicsLost() const noexcept
+    {
+        return _renderer.lost() || !_vulkan.has_value();
+    }
+
+    /// @brief Replaces the lost graphics device and connects ImGui to the new one. Windows, layout and focus belong
+    /// to the ImGui context and stay; ImGui uploads its fonts again with the next frame.
+    /// @return an empty value, or why there is no graphics device now.
+    [[nodiscard]] std::expected<void, std::string> restoreGraphics()
+    {
+        _renderer.waitIdle(); // if only the surface was lost, the device still draws
+        _vulkan.reset();      // before the renderer: it holds objects of the device
+        _glfw.reset();        // ImGui forgets its window when the connection to Vulkan ends
+        if (auto restored = _renderer.restore(_platform.framebufferSize()); !restored.has_value())
+        {
+            return restored;
+        }
+        try
+        {
+            _glfw.emplace(_platform.nativeWindow());
+            _vulkan.emplace(_renderer.handles());
+        }
+        catch (const std::runtime_error & error)
+        {
+            return std::unexpected{ std::string{ error.what() } };
+        }
+        // Keys and buttons that were held may have been released meanwhile, and what was pressed since the last
+        // frame would act on something the user could not see.
+        ImGuiIO & io = ImGui::GetIO();
+        io.ClearEventsQueue();
+        io.ClearInputKeys();
+        io.ClearInputMouse();
+        return {};
     }
 
     // --- For ImGui layers ---------------------------------------------------------------------
@@ -801,8 +838,8 @@ private:
     BackendSpec _spec;                                              ///< Options.
     std::array<std::vector<std::byte>, FONT_ROLE_COUNT> _font_data; ///< Font files; must outlive the ImGui context.
     Context _context;                                               ///< The ImGui context.
-    GlfwBinding _glfw;                                              ///< ImGui ↔ GLFW.
-    VulkanBinding _vulkan;                                          ///< ImGui ↔ Vulkan.
+    std::optional<GlfwBinding> _glfw;                               ///< ImGui ↔ GLFW; empty without a graphics device.
+    std::optional<VulkanBinding> _vulkan;                           ///< ImGui ↔ Vulkan; empty without a graphics device.
     ThemeKind _theme{ ThemeKind::DARK };                            ///< The active theme.
     FrameClock::time_point _last_input{ clock() };                  ///< When input last arrived (hover delays).
 };

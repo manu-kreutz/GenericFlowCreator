@@ -154,6 +154,33 @@ enum class Ending : std::uint8_t
     UNEXPECTED, ///< Something else ended it, e.g. an error of the graphics driver.
 };
 
+/// What became of the unsaved changes when they were to be stored.
+enum class StoreResult : std::uint8_t
+{
+    NOTHING_UNSAVED, ///< There are none.
+    STORED,          ///< They are in the recovery file.
+    FAILED,          ///< They could not be stored: there is no recovery file, or it cannot be written.
+};
+
+/// @brief Completes the reason for an unexpected end by what the user wants to know next: what became of the
+/// unsaved changes.
+/// @param[in] reason   why the application ends.
+/// @param[in] changes  what became of the unsaved changes.
+/// @return the message as plain text.
+[[nodiscard]] std::string unexpectedEndMessage(std::string_view reason, StoreResult changes)
+{
+    switch (changes)
+    {
+    case StoreResult::STORED:
+        return std::format("{}\n\nYour unsaved changes are stored. The next start offers to restore them.", reason);
+    case StoreResult::FAILED:
+        return std::format("{}\n\nYour unsaved changes could not be stored.", reason);
+    case StoreResult::NOTHING_UNSAVED:
+        break;
+    }
+    return std::string{ reason };
+}
+
 /// Stores the unsaved changes of a session from time to time and offers the ones a crash left behind.
 class Autosave
 {
@@ -237,8 +264,22 @@ public:
         {
             return *_due - now;
         }
-        store(document);
+        static_cast<void>(store(document));
         return std::nullopt;
+    }
+
+    /// @brief Stores the unsaved changes at once, because the application may end soon.
+    /// @param[in] session  the session.
+    /// @return what became of them.
+    [[nodiscard]] StoreResult storeNow(const editor::Session & session)
+    {
+        const editor::Document & document = session.document();
+        if (!document.hasUnsavedChanges())
+        {
+            return StoreResult::NOTHING_UNSAVED;
+        }
+        const bool usable = _file.has_value() && !_found.has_value(); // found changes are never overwritten
+        return usable && store(document) ? StoreResult::STORED : StoreResult::FAILED;
     }
 
     /// @brief Ends the session: removes the stored changes, or stores the latest ones if the application did not
@@ -251,9 +292,8 @@ public:
         {
             return;
         }
-        if (ending == Ending::UNEXPECTED && session.document().hasUnsavedChanges())
+        if (ending == Ending::UNEXPECTED && storeNow(session) != StoreResult::NOTHING_UNSAVED)
         {
-            store(session.document());
             return;
         }
         _file->remove();
@@ -273,14 +313,17 @@ private:
 
     /// @brief Stores the unsaved changes. If that fails, it is tried again after the next change.
     /// @param[in] document  the document.
-    void store(const editor::Document & document)
+    /// @return true if they were stored.
+    [[nodiscard]] bool store(const editor::Document & document)
     {
         _due.reset();
         _stored = document.revision();
-        if (!_file->write(document.unsavedChanges()))
+        const bool written = _file->write(document.unsavedChanges());
+        if (!written)
         {
             log::warn("recovery: cannot write {}", _file->path().string());
         }
+        return written;
     }
 
     std::optional<RecoveryFile> _file;              ///< Where the changes are stored.

@@ -31,6 +31,7 @@ target_sources(
            event.cppm
            frames.cppm
            geometry.cppm
+           graphics_recovery.cppm
            layer.cppm
            layer_stack.cppm
            theme.cppm
