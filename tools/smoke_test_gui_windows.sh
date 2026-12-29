@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Smoke test of the node editor on Windows (DEV-010), in the UCRT64 shell of MSYS2: starts it, opens the given
+# Smoke test of the node editor on Windows (DEV-010), in a shell of MSYS2: starts it, opens the given
 # files, waits until some frames are drawn and expects a clean end. tools/smoke_test_gui.sh does the same on Linux.
 #
 # Usage: tools/smoke_test_gui_windows.sh <program> <path>...
-# Needs a graphics driver with Vulkan 1.3. Without a graphics card, Mesa's software driver works (package
-# mingw-w64-ucrt-x86_64-mesa); it has to be registered, see .github/workflows/windows.yml.
+# Needs a graphics driver with Vulkan 1.3. Without a graphics card, Mesa's software driver works (e.g.
+# package mingw-w64-ucrt-x86_64-mesa); it has to be registered, see .github/workflows/windows.yml.
 set -euo pipefail
 
 if [[ $# -lt 2 ]]; then

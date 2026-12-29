@@ -105,7 +105,7 @@ the result.
 ### package.sh
 
 ```bash
-cmake --workflow --preset gcc-release                                  # build first (macOS: macos-release)
+cmake --workflow --preset gcc-release                                  # build first (other systems: see CONTRIBUTING.md)
 tools/package.sh build/gcc-release cli gfc-linux-x86_64                # gfc-cli
 tools/package.sh build/gcc-release gui gfc-gui-linux-x86_64            # the node editor
 ```
@@ -118,7 +118,7 @@ the schemas and the licence texts. Before it is written, the script checks that
 - the program does not need the libraries of the compiler, which other computers do not have;
 - the program runs: `gfc-cli` validates the examples, and the node editor passes its smoke test.
 
-On Windows, use the UCRT64 shell of MSYS2.
+On Windows, use a shell of MSYS2: *UCRT64*, or *CLANGARM64* on ARM64. The preset for ARM64 is `windows-arm64-release`.
 
 ### smoke_test_gui.sh, smoke_test_gui_windows.sh, smoke_test_gui_macos.sh
 
