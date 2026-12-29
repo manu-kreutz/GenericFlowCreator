@@ -21,6 +21,7 @@ using gfc::editor::Session;
 using gfc::gui::Autosave;
 using gfc::gui::Ending;
 using gfc::gui::RecoveryFile;
+using gfc::gui::StoreResult;
 using gfc::ui::FrameClock;
 
 namespace fs = std::filesystem;
@@ -265,6 +266,38 @@ TEST_F(AutosaveTest, NamesTheFileItselfIfItCannotBeSetAside)
     const auto file = claim();
     ASSERT_TRUE(file.has_value());
     EXPECT_EQ(file->setAside(), file->path()); // there is nothing to move
+}
+
+TEST_F(AutosaveTest, StoresAtOnceWhenAsked)
+{
+    Autosave autosave{ claim() };
+    EXPECT_EQ(autosave.storeNow(session), StoreResult::NOTHING_UNSAVED);
+    EXPECT_FALSE(fs::exists(folder / "recovery-1.json"));
+
+    edit();
+    EXPECT_EQ(autosave.storeNow(session), StoreResult::STORED);
+    EXPECT_TRUE(fs::exists(folder / "recovery-1.json"));
+    EXPECT_EQ(autosave.update(session, now), std::nullopt); // the changes are stored already
+}
+
+TEST_F(AutosaveTest, ReportsChangesThatCannotBeStored)
+{
+    edit();
+    EXPECT_EQ(Autosave{ std::nullopt }.storeNow(session), StoreResult::FAILED);
+
+    Autosave{ claim() }.end(session, Ending::UNEXPECTED);
+    Autosave autosave{ claim() };
+    ASSERT_TRUE(autosave.found().has_value());
+    EXPECT_EQ(autosave.storeNow(session), StoreResult::FAILED); // the lost changes are not overwritten
+}
+
+TEST(UnexpectedEndMessage, TellsWhatBecameOfTheChanges)
+{
+    using gfc::gui::unexpectedEndMessage;
+    EXPECT_EQ(unexpectedEndMessage("reason", StoreResult::NOTHING_UNSAVED), "reason");
+    EXPECT_EQ(unexpectedEndMessage("reason", StoreResult::STORED),
+              "reason\n\nYour unsaved changes are stored. The next start offers to restore them.");
+    EXPECT_EQ(unexpectedEndMessage("reason", StoreResult::FAILED), "reason\n\nYour unsaved changes could not be stored.");
 }
 
 TEST_F(AutosaveTest, WorksWithoutARecoveryFile)

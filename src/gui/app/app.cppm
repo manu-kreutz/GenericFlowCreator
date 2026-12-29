@@ -170,6 +170,13 @@ public:
         }
     }
 
+    /// @brief Stores the unsaved changes at once (GUI-010), because the application may end soon.
+    /// @return what became of them.
+    [[nodiscard]] StoreResult storeChanges()
+    {
+        return _autosave.storeNow(_bench.session());
+    }
+
     /// @brief Opens dropped files and folders, and keeps the window open while closing would lose unsaved
     /// changes (the user is asked first). While a file dialog of the system is open, both are ignored: its answer
     /// is meant for the document it was opened for.

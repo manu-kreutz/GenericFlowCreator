@@ -186,10 +186,11 @@ public:
         }
     }
 
-    /// @brief Waits until the GPU has finished all submitted work.
-    void waitIdle()
+    /// @brief Waits until the GPU has finished all submitted work. Destructors call it, so it reports no error: a
+    /// lost device finishes nothing any more, and its objects may be destroyed at once.
+    void waitIdle() noexcept
     {
-        _device.waitIdle();
+        static_cast<void>(_device.getDispatcher()->vkDeviceWaitIdle(*_device)); // vk::raii would throw
     }
 
     // --- For the UI backend -------------------------------------------------------------------
