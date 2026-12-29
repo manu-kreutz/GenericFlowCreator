@@ -28,6 +28,7 @@ target_sources(
            dock.cppm
            error_dialog.cppm
            file_browser.cppm
+           file_dialogs.cppm
            frame_limit.cppm
            keys.cppm
            menus.cppm
@@ -38,6 +39,7 @@ target_sources(
            restore_dialog.cppm
            shortcuts_panel.cppm
            start_options.cppm
+           system_dialog.cppm
            title_bar.cppm
            unsaved_dialog.cppm
            widgets.cppm
@@ -51,11 +53,17 @@ target_link_libraries(
 )
 
 # --- Executable -----------------------------------------------------------------------------------
-# main.cpp only chooses the file formats; desktop.cppm (module gfc.gui.desktop) wires the backends.
+# main.cpp only chooses the file formats; desktop.cppm (module gfc.gui.desktop) wires the backends, and
+# system_file_dialog.cppm (module gfc.gui.system_file_dialog) shows the file dialog of the system.
 add_executable(gfc_gui main.cpp)
-target_sources(gfc_gui PRIVATE FILE_SET CXX_MODULES FILES desktop.cppm)
+target_sources(gfc_gui PRIVATE FILE_SET CXX_MODULES FILES desktop.cppm system_file_dialog.cppm)
 set_target_properties(gfc_gui PROPERTIES OUTPUT_NAME GenericFlowCreator)
 target_link_libraries(gfc_gui PRIVATE gfc::gui_app gfc::io_json gfc::core gfc::project_warnings)
+if (WIN32)
+    # Parts of Windows: ole32 creates its file dialog, uuid has the names of the interfaces, and shell32 finds
+    # the folder to start in.
+    target_link_libraries(gfc_gui PRIVATE ole32 uuid shell32)
+endif ()
 gfc_use_utf8(gfc_gui)
 gfc_bring_vulkan(gfc_gui gui)
 # Graphics drivers may load a shared libstdc++ into the same process; the two do not meet, because Vulkan is

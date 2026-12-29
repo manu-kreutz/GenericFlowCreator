@@ -21,6 +21,7 @@ export import :canvas_view;
 export import :dock;
 export import :error_dialog;
 export import :file_browser;
+export import :file_dialogs;
 export import :frame_limit;
 export import :keys;
 export import :menus;
@@ -31,6 +32,7 @@ export import :replace_dialog;
 export import :restore_dialog;
 export import :shortcuts_panel;
 export import :start_options;
+export import :system_dialog;
 export import :title_bar;
 export import :unsaved_dialog;
 export import :widgets;
@@ -130,6 +132,13 @@ public:
         _panels.push_back(std::move(panel));
     }
 
+    /// @brief Uses the file dialog of the system instead of the one that GFC draws.
+    /// @param[in] show  shows the dialog; empty: the system has none that GFC can use.
+    void useSystemDialog(ShowFileDialog show)
+    {
+        _file_dialogs.useSystem(std::move(show));
+    }
+
     /// @brief Applies the theme of the settings, opens the paths given at construction and looks for unsaved
     /// changes that a crash left behind.
     /// @param[in,out] context  the application services.
@@ -162,19 +171,25 @@ public:
     }
 
     /// @brief Opens dropped files and folders, and keeps the window open while closing would lose unsaved
-    /// changes (the user is asked first).
+    /// changes (the user is asked first). While a file dialog of the system is open, both are ignored: its answer
+    /// is meant for the document it was opened for.
     /// @param[in]     event    the event.
     /// @param[in,out] context  the application services (unused).
-    /// @return true for dropped files and for a close request that waits for the user's answer.
+    /// @return true for dropped files and for a close request that is ignored or waits for the user's answer.
     bool onEvent(const ui::Event & event, [[maybe_unused]] ui::AppContext & context)
     {
-        if (std::holds_alternative<ui::WindowCloseRequested>(event))
+        const bool closing = std::holds_alternative<ui::WindowCloseRequested>(event);
+        const auto * dropped = std::get_if<ui::FilesDropped>(&event);
+        if (_file_dialogs.waiting() && (closing || dropped != nullptr))
+        {
+            return true;
+        }
+        if (closing)
         {
             const bool may_quit = _bench.session().requestQuit();
             _ending = may_quit ? Ending::CONFIRMED : Ending::UNEXPECTED;
             return !may_quit; // handled (the window stays open) while the user is asked
         }
-        const auto * dropped = std::get_if<ui::FilesDropped>(&event);
         if (dropped == nullptr)
         {
             return false;
@@ -201,9 +216,12 @@ public:
         statusBar(_bench.session(), layout.status_bar, context, colors);
         if (const std::optional<FileDialog> dialog = _bench.takeDialog(); dialog.has_value())
         {
-            _path_dialog.show(*dialog, _bench.session());
+            _file_dialogs.show(*dialog, _bench.session());
         }
-        _path_dialog.draw(_bench);
+        if (const ui::FrameWait wait = _file_dialogs.draw(_bench); wait.has_value())
+        {
+            context.requestRedrawIn(*wait);
+        }
         replaceDialog(_bench.session());
         unsavedDialog(_bench);
         restoreDialog(_autosave, _bench.session());
@@ -333,7 +351,7 @@ private:
     float _caption_height;                                 ///< Height of a custom title bar.
     std::string _shown_title;                              ///< The title last sent to the window.
     Dockspace _dock;                                       ///< The dockspace.
-    PathDialog _path_dialog{ extensionsOf(_formats) };     ///< The Open and Save as dialog.
+    FileDialogs _file_dialogs{ extensionsOf(_formats) };   ///< The Open and Save as dialogs.
 };
 
 } // namespace gfc::gui

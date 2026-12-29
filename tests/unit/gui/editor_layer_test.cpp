@@ -1374,6 +1374,233 @@ TEST_F(ExampleLayer, SavesUnderAnotherNameAndCancelsDialogs)
     return window != nullptr && window->Active;
 }
 
+/// A file dialog of the system whose user answers when the test says so.
+class SimulatedDialog
+{
+public:
+    /// What the user chooses; the type of the answers of a ShowFileDialog.
+    using Paths = std::vector<std::filesystem::path>;
+
+    /// @brief The dialog as the editor gets it. It may be shown once.
+    /// @return shows the dialog.
+    [[nodiscard]] gfc::gui::ShowFileDialog show() const
+    {
+        return [state = _state](const gfc::gui::FileRequest & request)
+        {
+            state->request.set_value(request);
+            return state->answer.get_future().get();
+        };
+    }
+
+    /// @brief Waits until the dialog is shown.
+    /// @return what it was asked for.
+    [[nodiscard]] gfc::gui::FileRequest request() const
+    {
+        return _state->request.get_future().get();
+    }
+
+    /// @brief Closes the dialog.
+    /// @param[in] paths  what the user chose; none: cancelled.
+    void answer(Paths paths) const
+    {
+        _state->answer.set_value(std::move(paths));
+    }
+
+    /// @brief Lets the dialog fail.
+    /// @param[in] reason  the reason.
+    void fail(const std::string & reason) const
+    {
+        _state->answer.set_exception(std::make_exception_ptr(std::runtime_error{ reason }));
+    }
+
+private:
+    /// What the test and the dialog's thread share.
+    struct State
+    {
+        std::promise<gfc::gui::FileRequest> request; ///< Set when the dialog is shown.
+        std::promise<Paths> answer;                  ///< Set when the user answers.
+    };
+
+    std::shared_ptr<State> _state = std::make_shared<State>(); ///< Shared with the dialog's thread.
+};
+
+/// @brief Draws frames until the editor has got the answer of the dialog of the system.
+/// @param[in,out] layer    the editor layer.
+/// @param[in,out] context  the application services.
+void awaitAnswer(EditorLayer & layer, AppContext & context)
+{
+    constexpr int MAX_FRAMES = 5000; // far more than needed: the answer comes from another thread
+    for (int frame = 0; frame < MAX_FRAMES && dialogDrawn(gfc::gui::SYSTEM_DIALOG_ID); ++frame)
+    {
+        HeadlessImGui::frame(layer, context);
+        std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
+    }
+    settle(layer, context);
+    ASSERT_FALSE(dialogDrawn(gfc::gui::SYSTEM_DIALOG_ID));
+}
+
+TEST_F(ExampleLayer, OpensWhatIsChosenInTheDialogOfTheSystem)
+{
+    const SimulatedDialog dialog;
+    layer.useSystemDialog(dialog.show());
+
+    openPathDialog(layer, context, false);
+    const gfc::gui::FileRequest request = dialog.request();
+    EXPECT_EQ(request.dialog, gfc::gui::FileDialog::OPEN);
+    EXPECT_EQ(request.folder, folder.path());
+    EXPECT_EQ(request.file_name, "");
+    EXPECT_EQ(request.extensions, std::vector<std::string>{ ".json" });
+    EXPECT_TRUE(dialogDrawn(gfc::gui::SYSTEM_DIALOG_ID));
+    EXPECT_FALSE(dialogDrawn("Path"));
+
+    const SimulatedDialog::Paths chosen{ folder.path() / "power.events.json", folder.path() / "festival.json" };
+    dialog.answer(chosen);
+    awaitAnswer(layer, context);
+
+    EXPECT_TRUE(std::ranges::equal(layer.session().document().sources(), chosen));
+    EXPECT_TRUE(layer.session().document().hasFlow());
+    EXPECT_EQ(bench().recent().front(), chosen.front());
+}
+
+TEST_F(ExampleLayer, OpensAFolderChosenInTheDialogOfTheSystem)
+{
+    const SimulatedDialog dialog;
+    layer.useSystemDialog(dialog.show());
+
+    ASSERT_TRUE(bench().run(gfc::gui::app_command_id::OPEN_FOLDER));
+    settle(layer, context);
+    EXPECT_EQ(dialog.request().dialog, gfc::gui::FileDialog::OPEN_FOLDER);
+    std::filesystem::create_directory(folder.path() / "empty");
+    dialog.answer({ folder.path() / "empty" });
+    awaitAnswer(layer, context);
+
+    EXPECT_EQ(layer.session().document().sources().front(), folder.path() / "empty");
+}
+
+TEST_F(ExampleLayer, SavesUnderTheNameChosenInTheDialogOfTheSystem)
+{
+    const std::filesystem::path existing = folder.path() / "existing.json";
+    std::ofstream{ existing } << "old";
+    const SimulatedDialog dialog;
+    layer.useSystemDialog(dialog.show());
+
+    openPathDialog(layer, context, true);
+    const gfc::gui::FileRequest request = dialog.request();
+    EXPECT_EQ(request.dialog, gfc::gui::FileDialog::SAVE_AS);
+    EXPECT_EQ(request.folder, folder.path());
+    EXPECT_EQ(request.file_name, "festival.json");
+    dialog.answer({ existing });
+    awaitAnswer(layer, context);
+
+    EXPECT_FALSE(dialogOpen()); // the dialog of the system has asked whether to replace the file
+    EXPECT_EQ(layer.session().document().path(), existing);
+    EXPECT_GT(std::filesystem::file_size(existing), 3U);
+}
+
+TEST_F(ExampleLayer, SuggestsANameForANewFlow)
+{
+    ASSERT_TRUE(bench().run(gfc::gui::app_command_id::NEW_FLOW));
+
+    const gfc::gui::FileRequest request = gfc::gui::fileRequest(gfc::gui::FileDialog::SAVE_AS, layer.session().document(), { ".json" });
+
+    EXPECT_EQ(request.file_name, gfc::gui::FileChooser::DEFAULT_FILE_NAME);
+    EXPECT_EQ(request.folder, folder.path());
+}
+
+TEST_F(ExampleLayer, IsLockedButStoresChangesWhileTheDialogOfTheSystemIsOpen)
+{
+    ASSERT_TRUE(bench().session().placeNode("consumer.three_phase", {}));
+    const SimulatedDialog dialog;
+    layer.useSystemDialog(dialog.show());
+    openPathDialog(layer, context, true);
+    EXPECT_EQ(dialog.request().dialog, gfc::gui::FileDialog::SAVE_AS);
+
+    // Neither a shortcut, dropped files nor closing the window gets through.
+    pressKey(layer, context, ImGuiKey_Z, true);
+    EXPECT_TRUE(layer.onEvent(gfc::ui::FilesDropped{ .paths = { folder.path() / "missing.json" } }, context));
+    EXPECT_TRUE(layer.onEvent(gfc::ui::WindowCloseRequested{}, context));
+    EXPECT_FALSE(layer.onEvent(gfc::ui::WindowFocusChanged{}, context)); // of no interest to the editor
+    settle(layer, context);
+    EXPECT_TRUE(flow().findNode("three_phase_1").has_value());
+    EXPECT_EQ(layer.session().pending(), std::nullopt);
+    EXPECT_EQ(layer.session().document().sources().front(), folder.path());
+    EXPECT_TRUE(dialogDrawn(gfc::gui::SYSTEM_DIALOG_ID)); // it is still drawn
+
+    // The main loop comes back by itself, so unsaved changes are stored meanwhile.
+    const auto now = gfc::ui::FrameClock::now();
+    context.frames().frameDrawn(now);
+    for (int frame = 0; frame < gfc::ui::FrameScheduler::SETTLE_FRAMES; ++frame)
+    {
+        context.frames().frameDrawn(now);
+    }
+    ASSERT_TRUE(context.frames().wait(now).has_value());
+    EXPECT_LT(*context.frames().wait(now), std::chrono::seconds{ 1 });
+
+    dialog.answer({}); // cancelled: nothing changes
+    awaitAnswer(layer, context);
+    EXPECT_TRUE(flow().findNode("three_phase_1").has_value());
+    EXPECT_EQ(layer.session().document().path(), folder.path() / "festival.json");
+    EXPECT_TRUE(layer.session().document().hasUnsavedChanges());
+}
+
+TEST_F(ExampleLayer, ShowsItsOwnDialogIfTheOneOfTheSystemFails)
+{
+    const SimulatedDialog dialog;
+    layer.useSystemDialog(dialog.show());
+    openPathDialog(layer, context, true);
+    dialog.fail("no desktop");
+    awaitAnswer(layer, context);
+    ASSERT_TRUE(dialogDrawn("Path"));
+
+    pressKeys(layer, context, { ImGuiKey_End });
+    ImGui::GetIO().AddInputCharactersUTF8(".copy.json");
+    HeadlessImGui::frame(layer, context);
+    pressKeys(layer, context, { ImGuiKey_Enter });
+
+    EXPECT_EQ(layer.session().document().path(), folder.path() / "festival.json.copy.json");
+}
+
+TEST(EditorLayer, SavesNothingWithoutAFlow)
+{
+    const HeadlessImGui imgui;
+    const TemporaryFolder folder;
+    AppContext context = customChromeContext();
+    EditorLayer layer{ formats(), {}, CAPTION_HEIGHT };
+    const SimulatedDialog dialog;
+    layer.useSystemDialog(dialog.show());
+
+    layer.workbench().showDialog(gfc::gui::FileDialog::SAVE_AS);
+    settle(layer, context);
+    dialog.answer({ folder.path() / "nothing.json" });
+    awaitAnswer(layer, context);
+
+    EXPECT_FALSE(std::filesystem::exists(folder.path() / "nothing.json"));
+}
+
+TEST(RunningDialog, GivesItsAnswerOnceAndDropsItWhenNobodyWaits)
+{
+    const SimulatedDialog dialog;
+    gfc::gui::RunningDialog running{ dialog.show(), {} };
+    EXPECT_EQ(running.take(), std::nullopt);
+    dialog.answer({ "chosen.json" });
+    std::optional<gfc::gui::FileAnswer> answer;
+    while (!answer.has_value())
+    {
+        answer = running.take();
+        std::this_thread::yield();
+    }
+    ASSERT_TRUE(answer->has_value());
+    EXPECT_EQ(**answer, SimulatedDialog::Paths{ "chosen.json" });
+    EXPECT_EQ(running.take(), std::nullopt);
+
+    const SimulatedDialog abandoned;
+    {
+        const gfc::gui::RunningDialog dropped{ abandoned.show(), {} };
+        EXPECT_EQ(abandoned.request().file_name, "");
+    }
+    abandoned.answer({}); // must not touch the destroyed object
+}
+
 /// @brief A point inside a button of the "Replace file" dialog, whose last row is "Replace" and "Cancel".
 /// @param[in] cancel  whether Cancel is meant.
 /// @return the screen point.

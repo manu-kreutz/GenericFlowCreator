@@ -126,8 +126,9 @@ On a Mac, use Cmd instead of Ctrl. Start it with the files or folders to open, o
   an empty name shows its id again), delete nodes and links, undo and redo everything (Ctrl+Z / Ctrl+Y).
   Values and failed checks update as you edit; the *Problems* panel lists them, also those of the whole flow
   (written in the flow file, [example](examples/README.md)).
-- **Open** (Ctrl+O) shows a file browser: double-click folders and files, or type or paste a path into
-  the address bar. **Save** (Ctrl+S), **Save as** (Ctrl+Shift+S), **New flow** (Ctrl+N), **Open recent** in the File menu.
+- **Open** (Ctrl+O) takes library and flow files, **Open folder** (Ctrl+Shift+O) a folder with both. On Windows, they
+  show the dialog of the system; elsewhere a file browser of GFC, which takes files and folders alike: double-click
+  them, or type or paste a path into the address bar. **Save** (Ctrl+S), **Save as** (Ctrl+Shift+S), **New flow** (Ctrl+N), **Open recent** in the File menu.
 - **Arrange** the panels by dragging their tabs; hide and show them in the View menu; **View > Reset layout** restores the default.
 - **Change any shortcut** in the *Shortcuts* panel (View menu).
 

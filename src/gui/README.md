@@ -18,8 +18,9 @@ menus show them that way; the settings file says `Ctrl` on every system.
 
 What a user can do today:
 
-- open, reload, create (File > New flow), save and save under another name (File > Save as); Open and
-  Save as show a file browser with an address bar to type or paste a path into. Save as asks before it
+- open, reload, create (File > New flow), save and save under another name (File > Save as). Open,
+  Open folder and Save as show the file dialog of Windows; on Linux and macOS, and if that one fails, a file
+  browser of GFC with an address bar to type or paste a path into (GUI-012). Save as asks before it
   replaces an existing file, and a failed save keeps the old file;
 - get unsaved changes back after a crash: the next start offers to restore or discard them (GUI-010);
 - move around by dragging the empty canvas (left, middle or right button) or with the arrow keys, zoom
@@ -47,7 +48,7 @@ What a user can do today:
 | `ui/` | `gfc.ui` | Platform-neutral GUI values: geometry, colours, themes, draw lists, events, window chrome, layers and their stack, the command registry (`:command`) | no |
 | `editor/` | `gfc.editor` | The node editor: document (flows, undo history, evaluation), edits (`:edits`), interaction (gestures), hit testing, layout, painting, session, editor commands (`:commands`) | no |
 | `settings/` | `gfc.gui.settings` | User settings: what they hold, how they are read and written, where they live | no |
-| `app/` | `gfc.gui.app`, `gfc.gui.desktop` | The application: workbench, panels, docking, menus, dialogs, title bar. The executable's entry point `main.cpp` only chooses the file formats and calls `gui::runMain` (ARC-009); `desktop.cppm` carries out the command line and wires the backends and the configuration folder | yes |
+| `app/` | `gfc.gui.app`, `gfc.gui.desktop`, `gfc.gui.system_file_dialog` | The application: workbench, panels, docking, menus, dialogs, title bar. The executable's entry point `main.cpp` only chooses the file formats and calls `gui::runMain` (ARC-009); `desktop.cppm` carries out the command line and wires the backends and the configuration folder; `system_file_dialog.cppm` shows the file dialog of Windows | yes |
 | `backend/` | `gfc.ui.glfw`, `gfc.ui.vulkan`, `gfc.ui.imgui` | Window, renderer and ImGui backends (ARC-005); not measured by coverage, as they need a window and a GPU | yes |
 
 Everything outside `app/` and `backend/` is free of ImGui, so the editor's logic is unit-tested
@@ -67,7 +68,9 @@ flowchart TB
         panels[":panels · :canvas_view · :shortcuts_panel<br/>Flows · Problems · Library · Inspector · Canvas · Shortcuts"]
         dock[":dock<br/>Dockspace · default arrangement"]
         menus[":menus · :keys<br/>menus and shortcuts from the registry"]
-        dialogs[":path_dialog · :replace_dialog · :unsaved_dialog · :restore_dialog · :title_bar"]
+        filedialogs[":file_dialogs · :system_dialog · :path_dialog<br/>dialog of the system, else GFC's own"]
+        systemdialog["gfc.gui.system_file_dialog<br/>file dialog of Windows"]
+        dialogs[":replace_dialog · :unsaved_dialog · :restore_dialog · :title_bar"]
         autosave[":autosave<br/>Autosave · RecoveryFile"]
         start[":start_options · :frame_limit · :error_dialog<br/>command line · quit after N frames · start-up errors"]
     end
@@ -89,8 +92,9 @@ flowchart TB
     gfcapp["gfc.app"]
 
     main --> desktop
-    desktop --> start & layer & settings & backends
-    layer --> workbench & panels & dock & menus & dialogs & autosave
+    desktop --> start & layer & settings & backends & systemdialog
+    layer --> workbench & panels & dock & menus & filedialogs & dialogs & autosave
+    systemdialog -. "ShowFileDialog" .-> filedialogs
     autosave --> session & gfcapp
     panels --> panel
     workbench --> session & commands & command & settings
@@ -151,6 +155,7 @@ flowchart LR
 | A command (menu item and shortcut) | Add a `ui::Command` to the registry: a `CommandInfo` (id, label, menu, group = section of the menu, default shortcut) and an action with `enabled` and `run` (optionally `checked`) | Menus, shortcut handling, the Shortcuts panel and the settings pick it up |
 | A panel | Write a movable type with `PanelInfo info() const` and `void draw(Workbench &, const ui::Palette &)` (concept `Panel`) and pass it to `EditorLayer::addPanel` | It gets a dock place, a View menu toggle and a saved visibility |
 | A kind of flow edit | Write a type with `model::EditResult apply(const model::Catalog &, model::Flow) const` (concept `FlowEdit`), usually built from the `gfc.model` edit operations | `Session::apply` refuses it with its reason or records it, re-evaluates and redraws; `Document::check` tries it without recording (used for the link preview) |
+| The file dialog of another system | Return a function of type `ShowFileDialog` for it in `systemFileDialog()` (`system_file_dialog.cppm`). It runs in a thread of its own, blocks until the user has answered, and has asked before a file is replaced | The notice, the lock of the editor, opening, saving and GFC's own dialog as a fallback are shared (`:file_dialogs`) |
 | A setting | Add a member to `Settings`, read it leniently in `decodeSettings` and write it in `encodeSettings`; extend the fuzz round trip | – |
 
 ## Where the settings live

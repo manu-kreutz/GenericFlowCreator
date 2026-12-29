@@ -282,6 +282,7 @@
 "edit.undo"
 "file.new"
 "file.open"
+"file.open_folder"
 "file.quit"
 "file.reload"
 "file.save"
