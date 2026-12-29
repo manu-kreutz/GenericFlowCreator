@@ -1,5 +1,5 @@
-# Builds and tests packages outside of a release: the archives of gfc-cli and the node editor for Linux on x86_64
-# and ARM64 and for Windows on x86_64 (DEV-010), and the container image of gfc-cli (DEV-013). CI makes the archives
+# Builds and tests packages outside of a release: the archives of gfc-cli and the node editor for Linux and
+# Windows on x86_64 and ARM64 (DEV-010), and the container image of gfc-cli (DEV-013). CI makes the archives
 # for macOS: GitHub has few Macs, so a pull request asks for only one. The archives are kept as artifacts of the run
 # for some days; a release builds its own (release.yml). The image contains gfc-cli from the archives, so it is the
 # same, tested program. Docker picks the variant for the processor. The image is published to GHCR, ghcr.io/<owner>/gfc, once the variants for both processors have been tested:
@@ -25,6 +25,7 @@ on:
       - cmake/Dependencies.cmake
       - cmake/Licenses.cmake
       - cmake/Programs.cmake
+      - CMakePresets.json
       - cmake/windows/**
       - src/cli/CMakeLists.txt
       - src/gui/app/CMakeLists.txt
@@ -57,9 +58,14 @@ jobs:
       arch: ${{ matrix.arch }}
 
   windows:
+    strategy:
+      matrix:
+        arch: [x86_64, arm64]
     uses: ./.github/workflows/windows.yml
     with:
       package: true
+      suffix: windows-${{ matrix.arch }}
+      arch: ${{ matrix.arch }}
 
   # Builds and tests the image on a computer with the processor it is for. Outside of pull requests it is
   # uploaded without a tag, so nobody gets it before the job `publish` has given it one.

@@ -22,15 +22,21 @@ add_compile_options(
     # Places a canary value before the return address of every function that has local arrays or
     # locals whose address is taken; a stack buffer overflow is detected when the function returns.
     -fstack-protector-strong
-    # Touches every page when the stack grows by more than one page, so a large allocation cannot
-    # jump over the guard page into another memory region ("stack clash").
-    -fstack-clash-protection
     # Checks buffer sizes of memcpy, strcpy, sprintf, ... at compile time and at run time, level 3 also
     # for sizes only known at run time. It needs optimisation, hence only for optimised builds. The
     # -U first removes a level that a distribution compiler may already define by default.
     $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:-U_FORTIFY_SOURCE>
     $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:-D_FORTIFY_SOURCE=3>
 )
+
+# --- Compile options: all but Windows on ARM64 -----------------------------------------------------
+if (NOT (WIN32 AND CMAKE_SYSTEM_PROCESSOR STREQUAL "ARM64"))
+    # Touches every page when the stack grows by more than one page, so a large allocation cannot
+    # jump over the guard page into another memory region ("stack clash"). For Windows on ARM64, GCC always
+    # does this in its own way (-fstack-check). The two exclude each other, and this option would assume
+    # guard pages of 64 KiB, while those of Windows have 4 KiB: a function with much data could crash.
+    add_compile_options(-fstack-clash-protection)
+endif ()
 
 # --- Compile options: x86_64 only -----------------------------------------------------------------
 if (CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")

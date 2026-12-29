@@ -3,9 +3,10 @@
 # ==================================================================================================
 # Purpose  : Runs gfc-cli like a user does and checks exit codes and output: help and version, the
 #            shipped examples, invalid inputs that must be rejected, and the JSON schemas. Of the node
-#            editor, only what works without a window (tools/smoke_test_gui.sh does the rest).
+#            editor, only what works without a window (tools/smoke_test_gui.sh does the rest). Also what a
+#            program does when a contract is violated.
 # Inputs   : targets gfc_cli and, with GFC_BUILD_GUI, gfc_gui; GFC_TEST_FIXTURES (tests/CMakeLists.txt)
-# Provides : CTest tests system.cli.*, system.gui.* and system.schemas.*
+# Provides : CTest tests system.cli.*, system.gui.*, system.schemas.* and system.contract_violation
 # Usage    : ctest --preset gcc-debug -R system
 # ==================================================================================================
 
@@ -41,6 +42,17 @@ if (GFC_BUILD_GUI)
     )
     add_test(NAME system.gui.unknown_option COMMAND gfc_gui --does-not-exist)
     set_tests_properties(system.gui.unknown_option PROPERTIES WILL_FAIL TRUE)
+endif ()
+
+# --- Contract violations --------------------------------------------------------------------------
+# The other test programs replace the handler for contract violations; this one has that of the programs.
+if (GFC_CONTRACT_SEMANTIC STREQUAL "enforce")
+    add_executable(gfc_contract_violation contract_violation.cpp)
+    target_link_libraries(gfc_contract_violation PRIVATE gfc::core gfc::project_warnings)
+    add_test(NAME system.contract_violation
+             COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:gfc_contract_violation> -P
+                     ${CMAKE_CURRENT_SOURCE_DIR}/check_contract_violation.cmake
+    )
 endif ()
 
 # --- Shipped examples -----------------------------------------------------------------------------

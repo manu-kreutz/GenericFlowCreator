@@ -120,7 +120,7 @@ gfc_add_fuzz_target(
     CORPUS recovery_file DICTIONARIES json.dict documents.dict recovery.dict
 )
 foreach (target flow_file_fuzz edit_session_fuzz recovery_file_fuzz)
-    target_compile_definitions(${target} PRIVATE GFC_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples")
+    target_compile_definitions(${target} PRIVATE GFC_EXAMPLES_DIR="${GFC_TEST_ROOT}/examples")
 endforeach ()
 
 # --- Target list for tools/fuzz.sh ----------------------------------------------------------------

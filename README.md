@@ -103,7 +103,7 @@ Everything runs inside the **dev container**. The host only needs Docker and VS 
    `Authorization required` (e.g. after logging in again), run that command on the host once more.
 
 **No build needed?** Every release has archives for Linux on x86_64 and ARM64 (Ubuntu 24.04, Debian 13 or newer), for
-Windows on x86_64 (10 or 11) and for macOS on Apple Silicon (15 or newer): `gfc-gui-…` with the node editor and `gfc-…`
+Windows on x86_64 (10 or 11) and ARM64 (11) and for macOS on Apple Silicon (15 or newer): `gfc-gui-…` with the node editor and `gfc-…`
 with the command line. Unpack and start; on Linux and Windows, the editor needs a graphics driver with Vulkan 1.3
 ([details](docs/getting_started.md#install-a-release)). `gfc-cli` is also
 published as a container image for Linux, for both processors:

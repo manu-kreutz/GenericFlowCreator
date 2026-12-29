@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Packages a program of a release build into a self-contained archive for the system it runs on (DEV-010,
-# DEV-013): .tar.gz on Linux and macOS, .zip on Windows (in the UCRT64 shell of MSYS2).
+# DEV-013): .tar.gz on Linux and macOS, .zip on Windows (in a shell of MSYS2: UCRT64, or
+# CLANGARM64 for ARM64).
 #
 # Usage: tools/package.sh <build-dir> <cli|gui> <name> [out-dir]
 #        e.g. tools/package.sh build/gcc-release cli gfc-v0.1.0-linux-x86_64
 # Writes <out-dir>/<name>/ (the install tree) and the archive <out-dir>/<name>.tar.gz or .zip with its .sha256
 # (out-dir defaults to dist).
 # GCC 16's libstdc++ and libgcc are newer than those of common distributions, so they are compiled into
-# the programs (GFC_STATIC_RUNTIME, set by the presets gcc-release and macos-release). The licence texts of
-# everything in the program are part of the archive (DEP-014). macOS brings bash 3.2 along, so the script uses
-# nothing newer.
+# the programs (GFC_STATIC_RUNTIME, set by the release presets). The licence texts of everything in the program
+# are part of the archive (DEP-014). macOS brings bash 3.2 along, so the script uses nothing newer.
 set -euo pipefail
 
 # Prints how to call the script and ends it.
@@ -55,7 +55,12 @@ case "${COMPONENT}" in
 esac
 
 rm -rf "${PREFIX}" "${OUT_DIR}/${ARCHIVE}" "${OUT_DIR}/${ARCHIVE}.sha256"
-cmake --install "${BUILD_DIR}" --prefix "${PREFIX}" --component "${COMPONENT}"
+install_prefix="${PREFIX}"
+if [[ "${SYSTEM}" == windows ]]; then
+    # The CMake of the shell CLANGARM64 knows only paths like /d/gfc; for that of UCRT64, MSYS2 translates them.
+    install_prefix="$(cygpath --unix "${PREFIX}")"
+fi
+cmake --install "${BUILD_DIR}" --prefix "${install_prefix}" --component "${COMPONENT}"
 
 mkdir -p "${PREFIX}/share/gfc" "${PREFIX}/share/doc/gfc"
 cp -r "${ROOT_DIR}/examples" "${ROOT_DIR}/schemas" "${PREFIX}/share/gfc/"
@@ -68,16 +73,22 @@ if [[ "${SYSTEM}" == windows ]]; then
 fi
 python3 -I "${ROOT_DIR}/tools/check_licenses.py" --package "${PREFIX}" --used-in "${USED_IN}"
 
+if [[ "${SYSTEM}" == windows ]]; then
+    # The one that belongs to the compiler: that of x86_64 cannot read programs for ARM64.
+    readonly OBJDUMP="$(sed -n 's/^CMAKE_OBJDUMP:FILEPATH=//p' "${BUILD_DIR}/CMakeCache.txt")"
+fi
+
 # Lists the libraries that the program needs and that belong to the compiler, not to the system.
 compiler_libraries() {
     if [[ "${SYSTEM}" == windows ]]; then
-        # Every library that MSYS2 brings along would be missing on another computer.
+        # Everything that is not in the folder of Windows would be missing on another computer. The names
+        # api-ms-win-* stand for parts of Windows and have no file there.
         local library
         while read -r library; do
-            if [[ -e "${MINGW_PREFIX}/bin/${library}" ]]; then
+            if [[ "${library}" != api-ms-win-* && ! -e "$(cygpath --sysdir)/${library}" ]]; then
                 echo "${library}"
             fi
-        done < <(objdump -p "${PROGRAM}" | sed -n 's/^\s*DLL Name: \(.*\)$/\1/p')
+        done < <("${OBJDUMP}" -p "${PROGRAM}" | sed -n 's/^\s*DLL Name: \(.*\)$/\1/p')
     elif [[ "${SYSTEM}" == macos ]]; then
         # Everything outside of these folders comes from Homebrew. The first line names the program itself.
         otool -L "${PROGRAM}" | tail -n +2 | grep -vE "^\s+(/usr/lib|/System/Library)/" || true

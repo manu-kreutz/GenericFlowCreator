@@ -6,7 +6,7 @@ pull request builds and tests it (PLT-006) and every release has archives for it
 | | x86_64 | ARM64 |
 |---|--------|-------|
 | **Linux** | supported: glibc 2.38 or newer | supported: glibc 2.38 or newer |
-| **Windows** | supported: Windows 10 version 1903 or newer, Windows 11 | planned ([#41](https://github.com/manu-kreutz/GenericFlowCreator/issues/41)) |
+| **Windows** | supported: Windows 10 version 1903 or newer, Windows 11 | supported: Windows 11 |
 | **macOS** | blocked: no GCC 16 package | supported: macOS 15 or newer |
 
 ## Skipped tests
@@ -14,7 +14,7 @@ pull request builds and tests it (PLT-006) and every release has archives for it
 All tests run on every platform (TST-006), except those that need something a platform does not have. They are skipped
 with a reason, which `ctest` shows in its log.
 
-**Windows x86_64**
+**Windows**, on both processors
 
 | Test | Why it is skipped |
 |------|-------------------|
@@ -46,7 +46,7 @@ in the [requirements](requirements.md).
 | Linux ARM64 | **works** without changes, now supported | all tests pass, 2 are skipped | draws the example on Mesa's software driver | [1](https://github.com/manu-kreutz/GenericFlowCreator/actions/runs/51651674863) |
 | macOS ARM64 | **works with changes**, now supported | all tests pass, 8 are skipped | draws the example through MoltenVK | [2](https://github.com/manu-kreutz/GenericFlowCreator/actions/runs/51656641048) |
 | Windows x86_64 | **works with changes**, now supported | 409 of 420 tests pass, 9 are skipped, 2 fail | draws the example on Mesa's software driver | [3](https://github.com/manu-kreutz/GenericFlowCreator/actions/runs/51659619785) |
-| Windows ARM64 | **works with changes**, only with a cross compiler | 409 of 420 tests pass, 9 are skipped, 2 fail | not tried | [4](https://github.com/manu-kreutz/GenericFlowCreator/actions/runs/51662300483) |
+| Windows ARM64 | **works with changes**, only with a cross compiler, now supported | 409 of 420 tests pass, 9 are skipped, 2 fail | not tried | [4](https://github.com/manu-kreutz/GenericFlowCreator/actions/runs/51662300483) |
 | macOS x86_64 | **blocked**: no GCC 16 package | – | – | [5](https://github.com/manu-kreutz/GenericFlowCreator/actions/runs/51640658092) |
 
 "Works" means the state of the trial: built once and started on GitHub's computers.
@@ -91,12 +91,12 @@ brings them to `main` with tests, a CI job and a release archive.
 - File names with characters such as `ü` need UTF-8 as the code page of the programs, which a manifest sets.
 - An editor started with a double click shows an error in a dialog of Windows.
 
-**Windows ARM64**
+**Windows ARM64** (done in issue #41, decisions in D-38)
 
 - Everything Windows x86_64 needs.
-- MSYS2 has no GCC that runs on ARM64, only one that runs on x86_64 and builds for ARM64. It brings no handler for contract
-  violations, so GFC has to supply one.
-- The node editor has not been built for this target yet.
+- MSYS2 has no GCC that runs on ARM64, only one that runs on x86_64 and builds for ARM64. Windows runs it through emulation.
+- The linker does not find the default handler for contract violations, so `gfc.core` has one that calls it.
+- `-fstack-clash-protection` would switch off GCC's own check of the stack for this system, so it is left out.
 
 **macOS x86_64:** blocked. Homebrew [builds no new packages for Intel Macs](https://docs.brew.sh/Support-Tiers), and
 building GCC from source did not finish within the 90 minutes of the trial. Homebrew ends its support in or after

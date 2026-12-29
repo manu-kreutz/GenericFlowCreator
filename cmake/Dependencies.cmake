@@ -90,6 +90,14 @@ if (GFC_BUILD_GUI)
         # Tells FindVulkan to take them and not another Vulkan on this computer.
         set(Vulkan_INCLUDE_DIR "${MoltenVK_SOURCE_DIR}/MoltenVK/include")
         set(Vulkan_LIBRARY "${GFC_MOLTENVK_LIBRARY}")
+    elseif (WIN32 AND CMAKE_CROSSCOMPILING)
+        # MSYS2 has the headers only next to those of another C library, which the cross compiler must not
+        # find. So the build folder gets a copy of those of Vulkan alone.
+        set(Vulkan_INCLUDE_DIR "${PROJECT_BINARY_DIR}/vulkan/include")
+        file(COPY "$ENV{MINGW_PREFIX}/include/vulkan" "$ENV{MINGW_PREFIX}/include/vk_video"
+             DESTINATION "${Vulkan_INCLUDE_DIR}"
+        )
+        set(Vulkan_LIBRARY "$ENV{MINGW_PREFIX}/lib/libvulkan-1.dll.a")
     endif ()
     # On other systems, Vulkan (loader and headers) comes from the system, not from CPM (DEP-012). GFC links
     # only the headers: the loader is opened at run time, so on a computer without Vulkan the program still

@@ -19,6 +19,7 @@ information.
 | `:timestamp`, `:build_info` | time stamps, project name and version |
 | `include/gfc/contracts.hpp` | `GFC_PRE`, `GFC_POST`, `GFC_ASSERT` (C++26 contracts) |
 | `include/gfc/windows.hpp` | `windows.h` without the macros and declarations that clash with GFC's code; empty on other systems |
+| `contract_violation_handler.cpp` | reports a violated contract; only for Windows on ARM64, where the linker does not find that of libstdc++ (D-38) |
 
 ## Where the log is written
 

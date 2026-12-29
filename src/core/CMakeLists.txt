@@ -48,5 +48,10 @@ target_sources(
            include/gfc/windows.hpp
 )
 
+if (WIN32 AND CMAKE_SYSTEM_PROCESSOR STREQUAL "ARM64")
+    # In a library, so the linker takes it only for a program without a handler of its own: the tests have one.
+    target_sources(gfc_core PRIVATE contract_violation_handler.cpp)
+endif ()
+
 # --- Dependencies ---------------------------------------------------------------------------------
 target_link_libraries(gfc_core PRIVATE spdlog::spdlog gfc::project_warnings)
