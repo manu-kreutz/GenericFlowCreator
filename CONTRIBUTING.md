@@ -22,10 +22,10 @@ security problems privately as described in the
 
    | Workflow | Jobs |
    |----------|------|
-   | CI       | build + tests on Linux (`gcc-debug`, `gcc-release`, each on x86_64 and ARM64), on Windows (`gcc-release`, x86_64) and on macOS (`macos-release`, ARM64), coverage ≥ 94 % branch coverage (goal 95 %, Codecov) |
+   | CI       | build + tests on Linux (`gcc-debug`, `gcc-release`, each on x86_64 and ARM64), on Windows (`gcc-release`, x86_64) and on macOS (`macos-release`, ARM64, with the archives), coverage ≥ 94 % branch coverage (goal 95 %, Codecov) |
    | Quality  | pre-commit, clang-tidy, ASan + UBSan, TSan, fuzzing |
 
-   PRs that change only documentation (Markdown, `docs/`, issue and PR templates) skip the build,
+   PRs that change only documentation (Markdown except the licence list, `docs/`, issue and PR templates) skip the build,
    sanitizer and fuzz jobs; both checks still report success. Documentation is built separately on
    every PR (warnings are errors).
 6. **Review**: the maintainer reviews PRs as time permits. Please keep PRs focused and answer review

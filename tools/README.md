@@ -11,7 +11,7 @@ Windows and macOS. You rarely have to start one by hand: the Git hooks, `ctest` 
 | [check_licenses.py](check_licenses.py) | Compares the licence list with the libraries in use | hook before a commit, CI (*Quality*), `package.sh` |
 | [make_fuzz_dictionaries.py](make_fuzz_dictionaries.py) | Generates the word lists of the fuzzer | hook before a commit and CI (*Quality*), both only with `--check` |
 | [fuzz.sh](fuzz.sh) | Runs all fuzz targets for a limited time | CI (*Quality*) |
-| [package.sh](package.sh) | Builds and tests the archive of a program | CI (*Packages*), release |
+| [package.sh](package.sh) | Builds and tests the archive of a program | CI (*Packages*; for macOS *CI*), release |
 | [smoke_test_gui.sh](smoke_test_gui.sh) | Starts the node editor on Linux and quits it again | `package.sh` |
 | [smoke_test_gui_windows.sh](smoke_test_gui_windows.sh) | The same on Windows | `package.sh` |
 | [smoke_test_gui_macos.sh](smoke_test_gui_macos.sh) | The same on macOS | `package.sh` |
@@ -26,7 +26,7 @@ flowchart LR
     ctest --> format["check_format.sh"] & docs["check_docs.py"]
     quality(["CI: Quality"]) --> tidy & fuzz["fuzz.sh"] & licenses & dictionaries
     dictionaries -. "word lists" .-> fuzz
-    packages(["CI: Packages · release"]) --> package["package.sh"]
+    packages(["CI: Packages · CI (macOS) · release"]) --> package["package.sh"]
     package --> licenses & smoke["smoke_test_gui*.sh"]
 ```
 
