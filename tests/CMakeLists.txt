@@ -142,6 +142,9 @@ if (GFC_BUILD_GUI)
     target_compile_definitions(
         gfc_gui_unit_tests PRIVATE GFC_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/examples"
     )
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT GFC_SANITIZERS)
+        add_subdirectory(vulkan_layer)
+    endif ()
 endif ()
 
 # --- CLI unit and system tests --------------------------------------------------------------------

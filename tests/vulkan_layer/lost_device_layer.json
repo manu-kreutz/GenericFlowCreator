@@ -1,0 +1,11 @@
+{
+  "file_format_version": "1.2.0",
+  "layer": {
+    "name": "VK_LAYER_GFC_lost_device",
+    "type": "GLOBAL",
+    "library_path": "./libgfc_lost_device_layer.so",
+    "api_version": "1.3.0",
+    "implementation_version": "1",
+    "description": "Lets graphics devices fail, for the tests of GFC"
+  }
+}

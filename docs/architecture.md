@@ -456,6 +456,7 @@ whole list each time, and cycles are found with one search over all links (`mode
 | Unit | `tests/unit/<module>` | every module, including all error messages of the decoders and the checker |
 | Integration | `tests/unit/engine`, `tests/unit/app` | the festival example end to end, file handling |
 | System | `tests/system` | the real `gfc-cli` on the examples and on invalid files |
+| System | `tests/vulkan_layer` | the real node editor on a virtual display, with a graphics device that fails (GUI-013; Linux) |
 | GUI | `tests/unit/ui`, `tests/unit/editor`, `tests/unit/gui` | the ImGui-free GUI logic directly; panels, menus, dialogs and docking headless: real ImGui frames without a renderer, driven by mouse and keyboard events |
 | Performance | `tests/benchmark` | how the times grow with the size of a flow; run by hand in a release build |
 | Fuzz | `tests/fuzz` | command line, JSON, quantity strings, formulas, GUI settings and recovery files (AFL++, corpus replayed in every build) |
