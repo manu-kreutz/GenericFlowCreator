@@ -465,7 +465,7 @@ whole list each time, and cycles are found with one search over all links (`mode
 
 1. GUI node editor on top of `gfc.app`/`gfc.model`/`gfc.engine` (§7 of the requirements): editing,
    docking panels, commands and settings are in place; open are the file dialogs of Linux and macOS (Windows has its
-   own already, D-35) and recovery after a lost GPU device.
+   own already, D-35).
 2. Library features: energy per day.
 
 ## 12. Open points

@@ -18,7 +18,7 @@ import gfc.ui;
 export namespace gfc::ui::vulkan {
 
 /// Creates the window surface for an instance (supplied by the platform backend).
-using SurfaceFactory = std::function_ref<VkSurfaceKHR(VkInstance instance) const>;
+using SurfaceFactory = std::function<VkSurfaceKHR(VkInstance instance)>;
 
 /// Options of the renderer.
 struct RendererSpec
@@ -42,8 +42,9 @@ struct NativeHandles
     std::uint32_t api_version{};        ///< Vulkan API version of the instance.
 };
 
-/// Renders frames into the window's swapchain.
-class Renderer
+/// Everything that is lost with a graphics device: instance, surface, device, swapchain and the per-frame objects.
+/// Renderer replaces it as a whole.
+class Graphics
 {
 public:
     static constexpr std::uint32_t API_VERSION = VK_API_VERSION_1_3; ///< Needed for dynamic rendering.
@@ -53,10 +54,14 @@ public:
     /// @brief Creates instance, device and swapchain.
     /// @param[in] extensions      the instance extensions the platform needs for presenting.
     /// @param[in] create_surface  creates the window surface.
-    /// @param[in] framebuffer     the current framebuffer size.
+    /// @param[in] framebuffer     the current framebuffer size; empty for a minimised window, which gets its
+    ///                            swapchain with the first frame.
     /// @param[in] spec            options.
     /// @throws vk::SystemError or std::runtime_error if no suitable device exists.
-    Renderer(std::span<const char * const> extensions, SurfaceFactory create_surface, Extent framebuffer, const RendererSpec & spec) :
+    Graphics(std::span<const char * const> extensions,
+             const SurfaceFactory & create_surface,
+             Extent framebuffer,
+             const RendererSpec & spec) :
         _spec(spec),
         _instance(createInstance(_context, extensions, spec)),
         _surface(_instance, create_surface(*_instance)),
@@ -84,22 +89,24 @@ public:
                 .in_flight = vk::raii::Fence{ _device, { .flags = vk::FenceCreateFlagBits::eSignaled } },
             });
         }
-        recreateSwapchain(framebuffer);
-        log::info("Vulkan renderer on '{}' ({} swapchain images)", deviceName(), _images.size());
+        static_cast<void>(readSurface());
+        if (!framebuffer.empty())
+        {
+            recreateSwapchain(framebuffer);
+        }
+        log::info("Vulkan renderer on '{}' ({} swapchain images)", deviceName(), _image_count);
     }
 
-    Renderer(const Renderer &) = delete ("the renderer owns GPU objects");
-    Renderer(Renderer &&) = delete ("the UI backend refers to the renderer and needs a fixed address");
-    Renderer & operator=(const Renderer &) = delete ("the renderer owns GPU objects");
-    Renderer & operator=(Renderer &&) = delete ("the UI backend refers to the renderer and needs a fixed address");
+    Graphics(const Graphics &) = delete ("GPU objects have one owner");
+    Graphics(Graphics &&) = delete ("created in place by the renderer and never moved");
+    Graphics & operator=(const Graphics &) = delete ("GPU objects have one owner");
+    Graphics & operator=(Graphics &&) = delete ("created in place by the renderer and never moved");
 
     /// @brief Waits until the GPU is idle, then releases everything (in reverse member order).
-    ~Renderer()
+    ~Graphics()
     {
         waitIdle();
     }
-
-    // --- RenderBackend ------------------------------------------------------------------------
 
     /// @brief Starts a frame: acquires a swapchain image and begins rendering into it with a clear.
     /// @param[in] framebuffer  the current framebuffer size.
@@ -193,8 +200,6 @@ public:
         static_cast<void>(_device.getDispatcher()->vkDeviceWaitIdle(*_device)); // vk::raii would throw
     }
 
-    // --- For the UI backend -------------------------------------------------------------------
-
     /// @brief The command buffer of the frame being recorded.
     /// @return the command buffer; valid between beginFrame and endFrame.
     [[nodiscard]] VkCommandBuffer commandBuffer() const GFC_PRE(_recording)
@@ -212,9 +217,9 @@ public:
             .device = *_device,
             .queue_family = _queue_family,
             .queue = *_queue,
-            .color_format = static_cast<VkFormat>(_format),
+            .color_format = static_cast<VkFormat>(_format.format),
             .min_image_count = _min_image_count,
-            .image_count = static_cast<std::uint32_t>(_images.size()),
+            .image_count = _image_count,
             .api_version = API_VERSION,
         };
     }
@@ -533,21 +538,30 @@ private:
         return capabilities.maxImageCount > 0 ? std::min(wanted, capabilities.maxImageCount) : wanted;
     }
 
+    /// @brief Reads what the surface offers, and chooses the format and the number of the images.
+    /// @return the surface capabilities.
+    [[nodiscard]] vk::SurfaceCapabilitiesKHR readSurface()
+    {
+        const vk::SurfaceCapabilitiesKHR capabilities = _physical_device.getSurfaceCapabilitiesKHR(*_surface);
+        _format = chooseFormat();
+        _min_image_count = std::max(capabilities.minImageCount, DOUBLE_BUFFERING);
+        _image_count = chooseImageCount(capabilities);
+        return capabilities;
+    }
+
     /// @brief (Re)creates the swapchain, its image views and the per-image semaphores.
     /// @param[in] framebuffer  the framebuffer size.
     void recreateSwapchain(Extent framebuffer)
     {
         _device.waitIdle();
-        const vk::SurfaceCapabilitiesKHR capabilities = _physical_device.getSurfaceCapabilitiesKHR(*_surface);
-        const vk::SurfaceFormatKHR format = chooseFormat();
+        const vk::SurfaceCapabilitiesKHR capabilities = readSurface();
         _extent = chooseExtent(capabilities, framebuffer);
-        _min_image_count = std::max(capabilities.minImageCount, DOUBLE_BUFFERING);
         vk::raii::SwapchainKHR next{ _device,
                                      {
                                          .surface = *_surface,
-                                         .minImageCount = chooseImageCount(capabilities),
-                                         .imageFormat = format.format,
-                                         .imageColorSpace = format.colorSpace,
+                                         .minImageCount = _image_count,
+                                         .imageFormat = _format.format,
+                                         .imageColorSpace = _format.colorSpace,
                                          .imageExtent = _extent,
                                          .imageArrayLayers = 1,
                                          .imageUsage = vk::ImageUsageFlagBits::eColorAttachment,
@@ -562,7 +576,6 @@ private:
         _image_views.clear();
         _render_finished.clear();
         _swapchain = std::move(next);
-        _format = format.format;
         createImageResources();
         _swapchain_stale = false;
     }
@@ -571,6 +584,7 @@ private:
     void createImageResources()
     {
         _images = _swapchain.getImages();
+        _image_count = static_cast<std::uint32_t>(_images.size());
         for (const vk::Image image : _images)
         {
             _image_views.emplace_back(
@@ -578,7 +592,7 @@ private:
                 vk::ImageViewCreateInfo{
                     .image = image,
                     .viewType = vk::ImageViewType::e2D,
-                    .format = _format,
+                    .format = _format.format,
                     .subresourceRange = { .aspectMask = vk::ImageAspectFlagBits::eColor, .levelCount = 1, .layerCount = 1 },
                 });
             _render_finished.emplace_back(_device, vk::SemaphoreCreateInfo{});
@@ -618,13 +632,159 @@ private:
     std::vector<vk::Image> _images;                    ///< Swapchain images (owned by the swapchain).
     std::vector<vk::raii::ImageView> _image_views;     ///< One view per image.
     std::vector<vk::raii::Semaphore> _render_finished; ///< One per image: signalled when drawing finished.
-    vk::Format _format{};                              ///< Format of the images.
+    vk::SurfaceFormatKHR _format{};                    ///< Format of the images.
     vk::Extent2D _extent{};                            ///< Size of the images.
     std::uint32_t _min_image_count{ 2 };               ///< Smallest image count of the surface.
+    std::uint32_t _image_count{ 2 };                   ///< Number of images.
     std::size_t _frame_index{};                        ///< Index of the current frame.
     std::uint32_t _image_index{};                      ///< Index of the acquired image.
-    bool _swapchain_stale{};                           ///< The swapchain must be recreated.
+    bool _swapchain_stale{ true };                     ///< The swapchain must be recreated.
     bool _recording{};                                 ///< Between beginFrame and endFrame.
+};
+
+/// Renders frames into the window's swapchain, and replaces its graphics device after a loss (GUI-013).
+class Renderer
+{
+public:
+    /// @brief Creates instance, device and swapchain.
+    /// @param[in] extensions      the instance extensions the platform needs for presenting.
+    /// @param[in] create_surface  creates the window surface; also called by restore().
+    /// @param[in] framebuffer     the current framebuffer size.
+    /// @param[in] spec            options.
+    /// @throws vk::SystemError or std::runtime_error if no suitable device exists.
+    Renderer(std::span<const char * const> extensions, SurfaceFactory create_surface, Extent framebuffer, RendererSpec spec) :
+        _extensions(std::from_range, extensions),
+        _create_surface(std::move(create_surface)),
+        _spec(std::move(spec))
+    {
+        createGraphics(framebuffer);
+    }
+
+    Renderer(const Renderer &) = delete ("the renderer owns GPU objects");
+    Renderer(Renderer &&) = delete ("the UI backend refers to the renderer and needs a fixed address");
+    Renderer & operator=(const Renderer &) = delete ("the renderer owns GPU objects");
+    Renderer & operator=(Renderer &&) = delete ("the UI backend refers to the renderer and needs a fixed address");
+
+    /// @brief Waits until the GPU is idle, then releases everything.
+    ~Renderer() = default;
+
+    // --- RenderBackend ------------------------------------------------------------------------
+
+    /// @brief Starts a frame: acquires a swapchain image and begins rendering into it with a clear.
+    /// @param[in] framebuffer  the current framebuffer size.
+    /// @param[in] clear        the clear colour.
+    /// @return false if nothing can be drawn now (minimised window, the swapchain is being recreated, or the
+    /// graphics device is lost).
+    [[nodiscard]] bool beginFrame(Extent framebuffer, Color clear)
+    {
+        try
+        {
+            return !_lost && _graphics->beginFrame(framebuffer, clear);
+        }
+        catch (const vk::SystemError & error)
+        {
+            markLost(error);
+            return false;
+        }
+    }
+
+    /// @brief Ends the frame: submits the recorded commands and presents the image.
+    /// @pre beginFrame returned true.
+    void endFrame() GFC_PRE(!lost())
+    {
+        try
+        {
+            _graphics->endFrame();
+        }
+        catch (const vk::SystemError & error)
+        {
+            markLost(error);
+        }
+    }
+
+    /// @brief Waits until the GPU has finished all submitted work; does nothing without a graphics device.
+    void waitIdle() noexcept
+    {
+        if (_graphics.has_value())
+        {
+            _graphics->waitIdle();
+        }
+    }
+
+    /// @brief Tells whether the driver reported an error while drawing. Every such error counts as a lost device,
+    /// because the remedy is the same: to create everything anew.
+    /// @return true until restore() succeeds.
+    [[nodiscard]] bool lost() const noexcept
+    {
+        return _lost;
+    }
+
+    /// @brief Replaces everything from the instance to the swapchain. The graphics device is chosen anew, because the
+    /// old one may be gone, e.g. an external one. Whoever used the handles must have released its objects before.
+    /// @param[in] framebuffer  the current framebuffer size.
+    /// @return an empty value, or why there is no graphics device now.
+    [[nodiscard]] std::expected<void, std::string> restore(Extent framebuffer)
+    {
+        _lost = true;
+        try
+        {
+            _graphics.reset(); // first: a window can have only one surface
+            createGraphics(framebuffer);
+        }
+        catch (const std::runtime_error & error) // also vk::SystemError
+        {
+            return std::unexpected{ std::string{ error.what() } };
+        }
+        _lost = false;
+        return {};
+    }
+
+    // --- For the UI backend -------------------------------------------------------------------
+
+    /// @brief The command buffer of the frame being recorded.
+    /// @return the command buffer; valid between beginFrame and endFrame.
+    [[nodiscard]] VkCommandBuffer commandBuffer() const GFC_PRE(!lost())
+    {
+        return _graphics->commandBuffer();
+    }
+
+    /// @brief The raw handles for a UI toolkit; restore() replaces them.
+    /// @return instance, device, queue and swapchain properties.
+    [[nodiscard]] NativeHandles handles() const GFC_PRE(!lost())
+    {
+        return _graphics->handles();
+    }
+
+    /// @brief The name of the GPU.
+    /// @return the device name reported by the driver.
+    [[nodiscard]] std::string deviceName() const GFC_PRE(!lost())
+    {
+        return _graphics->deviceName();
+    }
+
+private:
+    /// @brief Creates everything from the instance to the swapchain.
+    /// @param[in] framebuffer  the current framebuffer size.
+    /// @throws vk::SystemError or std::runtime_error if no suitable device exists.
+    void createGraphics(Extent framebuffer)
+    {
+        const std::vector<const char *> names{ std::from_range, _extensions | std::views::transform(&std::string::c_str) };
+        _graphics.emplace(names, _create_surface, framebuffer, _spec);
+    }
+
+    /// @brief Remembers an error of the driver.
+    /// @param[in] error  the error.
+    void markLost(const vk::SystemError & error)
+    {
+        log::error("the graphics driver failed: {}", error.what());
+        _lost = true;
+    }
+
+    std::vector<std::string> _extensions; ///< Instance extensions the platform needs.
+    SurfaceFactory _create_surface;       ///< Creates the window surface.
+    RendererSpec _spec;                   ///< Options.
+    std::optional<Graphics> _graphics;    ///< The GPU objects; empty after a failed restore().
+    bool _lost{};                         ///< The GPU objects are unusable or missing.
 };
 
 static_assert(RenderBackend<Renderer>);

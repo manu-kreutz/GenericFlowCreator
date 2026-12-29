@@ -1507,6 +1507,30 @@ TEST_F(ExampleLayer, SuggestsANameForANewFlow)
     EXPECT_EQ(request.folder, folder.path());
 }
 
+TEST_F(ExampleLayer, StoresChangesWhenTheGraphicsDeviceIsLostAndTellsWhenItIsBack)
+{
+    const std::filesystem::path recovery = folder.path() / "recovery";
+    gfc::gui::SettingsStore store;
+    store.recovery = recovery;
+    const std::vector<std::filesystem::path> paths{ folder.path() };
+    EditorLayer editing{ formats(), paths, CAPTION_HEIGHT, store };
+    editing.onAttach(context);
+    ASSERT_TRUE(editing.workbench().session().placeNode("consumer.three_phase", {}));
+    const gfc::model::Flow edited = editing.session().document().flow();
+
+    EXPECT_FALSE(editing.onEvent(gfc::ui::GraphicsLost{}, context));
+    EXPECT_TRUE(std::filesystem::exists(recovery / "recovery-1.json")); // at once, not after the usual delay
+
+    EXPECT_FALSE(editing.onEvent(gfc::ui::GraphicsRestored{}, context));
+    const gfc::editor::Notice expected{
+        .severity = gfc::core::Severity::INFO,
+        .text = "The graphics driver was restarted. Your work is unchanged.",
+    };
+    EXPECT_EQ(editing.session().notice(), expected);
+    EXPECT_EQ(editing.session().document().flow(), edited);
+    EXPECT_TRUE(editing.session().document().hasUnsavedChanges());
+}
+
 TEST_F(ExampleLayer, IsLockedButStoresChangesWhileTheDialogOfTheSystemIsOpen)
 {
     ASSERT_TRUE(bench().session().placeNode("consumer.three_phase", {}));

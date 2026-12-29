@@ -179,7 +179,8 @@ public:
 
     /// @brief Opens dropped files and folders, and keeps the window open while closing would lose unsaved
     /// changes (the user is asked first). While a file dialog of the system is open, both are ignored: its answer
-    /// is meant for the document it was opened for.
+    /// is meant for the document it was opened for. When the graphics device is lost, the unsaved changes are stored
+    /// before anything is done about it; once it is replaced, a notice explains the interruption (GUI-013).
     /// @param[in]     event    the event.
     /// @param[in,out] context  the application services (unused).
     /// @return true for dropped files and for a close request that is ignored or waits for the user's answer.
@@ -190,6 +191,17 @@ public:
         if (_file_dialogs.waiting() && (closing || dropped != nullptr))
         {
             return true;
+        }
+        if (std::holds_alternative<ui::GraphicsLost>(event))
+        {
+            static_cast<void>(storeChanges());
+        }
+        if (std::holds_alternative<ui::GraphicsRestored>(event))
+        {
+            _bench.session().notify({
+                .severity = core::Severity::INFO,
+                .text = "The graphics driver was restarted. Your work is unchanged.",
+            });
         }
         if (closing)
         {

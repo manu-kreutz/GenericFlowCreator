@@ -98,7 +98,7 @@ void runEditor(OpenEditor start, data::FormatSet formats)
     const ui::glfw::Library library;
     ui::glfw::Platform platform{ ui::glfw::WindowSpec{} };
     const std::vector<const char *> extensions = ui::glfw::Platform::vulkanExtensions();
-    const auto create_surface = [&platform](auto instance)
+    const auto create_surface = [&platform](auto instance) // the renderer keeps it, but not longer than the platform lives
     {
         return platform.createSurface(instance);
     };

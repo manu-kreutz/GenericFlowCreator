@@ -15,6 +15,7 @@ using gfc::ui::Event;
 using gfc::ui::FrameClock;
 using gfc::ui::FrameScheduler;
 using gfc::ui::FrameWait;
+using gfc::ui::GraphicsRecovery;
 using gfc::ui::LayerId;
 using gfc::ui::LayerStack;
 using gfc::ui::ThemeKind;
@@ -230,6 +231,10 @@ public:
     int frames{};                  ///< Completed frames (endFrame calls).
     std::vector<ThemeKind> themes; ///< Themes passed to applyTheme.
     FakeWindow window;             ///< The window.
+    int losses{};                  ///< How many of the next frames lose the graphics device.
+    int refusals{};                ///< How many of the next attempts to replace the device fail.
+    int attempts{};                ///< Calls of restoreGraphics.
+    bool lost{};                   ///< Result of graphicsLost.
 
     /// @brief Hands out the scripted events once.
     /// @return the events.
@@ -266,11 +271,45 @@ public:
         return drawable;
     }
 
-    /// @brief Counts a completed frame.
+    /// @brief Counts a completed frame, or loses the graphics device.
     /// @param[in] clear  the background colour (unused).
     void endFrame([[maybe_unused]] gfc::ui::Color clear) noexcept
     {
+        if (losses > 0)
+        {
+            --losses;
+            lost = true;
+            return;
+        }
         ++frames;
+    }
+
+    /// @brief Tells whether the graphics device is lost.
+    /// @return lost.
+    [[nodiscard]] bool graphicsLost() const noexcept
+    {
+        return lost;
+    }
+
+    /// @brief Replaces the graphics device unless the attempt is to fail.
+    /// @return an empty value, or "no device".
+    [[nodiscard]] std::expected<void, std::string> restoreGraphics()
+    {
+        ++attempts;
+        if (refusals > 0)
+        {
+            --refusals;
+            return std::unexpected{ std::string{ "no device" } };
+        }
+        lost = false;
+        return {};
+    }
+
+    /// @brief Moves the clock, as if time passed without a frame.
+    /// @param[in] time  how far.
+    void pass(FrameClock::duration time) noexcept
+    {
+        _now += time;
     }
 
     /// @brief Records the theme.
@@ -741,6 +780,158 @@ TEST(Application, ExposesItsWindowToLayers)
     EXPECT_TRUE(backend.window.title.empty()) << "requests are carried out after the frame";
     EXPECT_TRUE(application.frame(backend));
     EXPECT_EQ(backend.window.title, "flow");
+}
+
+// --- Lost graphics device -------------------------------------------------------------------------
+
+TEST(GraphicsRecovery, RetriesOncePerSecondUntilTheTimeIsOver)
+{
+    GraphicsRecovery recovery;
+    FrameClock::time_point now{ std::chrono::hours{ 1 } };
+    EXPECT_FALSE(recovery.active());
+    EXPECT_TRUE(recovery.lost(now));
+    EXPECT_TRUE(recovery.active());
+    EXPECT_EQ(recovery.attemptIn(now), FrameClock::duration::zero()); // the first attempt is due at once
+
+    int attempts = 1;
+    while (recovery.failed(now))
+    {
+        EXPECT_EQ(recovery.attemptIn(now), GraphicsRecovery::RETRY_DELAY);
+        now += GraphicsRecovery::RETRY_DELAY;
+        EXPECT_EQ(recovery.attemptIn(now + GraphicsRecovery::RETRY_DELAY), FrameClock::duration::zero());
+        ++attempts;
+    }
+    EXPECT_EQ(attempts, 31); // at 0 s, 1 s, ... 30 s
+}
+
+TEST(GraphicsRecovery, GivesUpAtTheThirdLossWithinAMinute)
+{
+    GraphicsRecovery recovery;
+    FrameClock::time_point now{ std::chrono::hours{ 1 } };
+    const auto lose_after = [&](std::chrono::seconds time)
+    {
+        now += time;
+        const bool going_on = recovery.lost(now);
+        recovery.restored();
+        return going_on;
+    };
+    EXPECT_TRUE(lose_after(std::chrono::seconds{ 0 }));
+    EXPECT_TRUE(lose_after(std::chrono::seconds{ 30 }));
+    EXPECT_TRUE(lose_after(std::chrono::seconds{ 31 })); // the first one is more than a minute ago
+    EXPECT_FALSE(lose_after(std::chrono::seconds{ 20 }));
+}
+
+TEST(GraphicsRecovery, ChecksTheOrderOfItsCalls)
+{
+    GraphicsRecovery recovery;
+    const FrameClock::time_point now{};
+    EXPECT_CONTRACT_VIOLATION(static_cast<void>(recovery.attemptIn(now)));
+    EXPECT_CONTRACT_VIOLATION(static_cast<void>(recovery.failed(now)));
+    EXPECT_CONTRACT_VIOLATION(recovery.restored());
+    EXPECT_TRUE(recovery.lost(now));
+    EXPECT_CONTRACT_VIOLATION(static_cast<void>(recovery.lost(now)));
+}
+
+TEST(Application, ReplacesALostGraphicsDevice)
+{
+    FakeBackend backend;
+    Application application{ backend };
+    const auto journal = std::make_shared<Journal>();
+    application.emplaceLayer<RecordingLayer>("base", journal);
+    application.emplaceOverlay<RecordingLayer>("overlay", journal, true); // handles every event
+    journal->clear();
+    backend.losses = 1;
+    backend.refusals = 1;
+
+    EXPECT_TRUE(application.frame(backend));
+    const Journal lost{ "base:update", "overlay:update", "base:ui", "overlay:ui", "base:event", "overlay:event" };
+    EXPECT_EQ(*journal, lost) << "every layer learns of the loss before an attempt";
+    EXPECT_EQ(backend.attempts, 0);
+
+    EXPECT_TRUE(application.frame(backend)); // the first attempt fails
+    EXPECT_TRUE(application.frame(backend)); // too early for the next one, e.g. because of input
+    EXPECT_EQ(backend.attempts, 1);
+    EXPECT_FALSE(std::ranges::contains(*journal | std::views::drop(lost.size()), std::string{ "base:ui" })) << "nothing is drawn meanwhile";
+
+    backend.pass(GraphicsRecovery::RETRY_DELAY);
+    journal->clear();
+    EXPECT_TRUE(application.frame(backend));
+    EXPECT_EQ(backend.attempts, 2);
+    const Journal restored{ "base:update", "overlay:update", "base:event", "overlay:event" };
+    EXPECT_EQ(*journal, restored);
+    EXPECT_EQ(backend.frames, 0);
+
+    EXPECT_TRUE(application.frame(backend));
+    EXPECT_EQ(backend.frames, 1);
+}
+
+TEST(Application, SleepsBetweenTheAttemptsToReplaceTheDevice)
+{
+    FakeBackend backend;
+    Application application{ backend };
+    backend.toolkit = FrameClock::duration::zero(); // e.g. a mouse button is held
+    backend.losses = 1;
+    backend.refusals = 1;
+    for (int frame = 0; frame < FrameScheduler::SETTLE_FRAMES + 1; ++frame)
+    {
+        EXPECT_TRUE(application.frame(backend));
+    }
+    const FrameWait wait = application.context().frames().wait(backend.clock());
+    ASSERT_TRUE(wait.has_value());
+    EXPECT_GT(*wait, FrameClock::duration::zero());
+    EXPECT_LE(*wait, GraphicsRecovery::RETRY_DELAY);
+}
+
+TEST(Application, CanBeClosedWhileTheDeviceIsLost)
+{
+    FakeBackend backend;
+    Application application{ backend };
+    backend.losses = 1;
+    backend.refusals = 1;
+    EXPECT_TRUE(application.frame(backend));
+    backend.events = { gfc::ui::WindowCloseRequested{} };
+    EXPECT_FALSE(application.frame(backend));
+}
+
+/// @brief Runs an application until it fails; time passes between its frames.
+/// @param[in,out] backend  the backend.
+/// @param[in]     between  the time between two frames.
+/// @return the message of the error.
+[[nodiscard]] std::string messageAtTheEnd(FakeBackend & backend, FrameClock::duration between)
+{
+    constexpr int MANY_FRAMES = 1000;
+    Application application{ backend };
+    try
+    {
+        for (int frame = 0; frame < MANY_FRAMES; ++frame)
+        {
+            EXPECT_TRUE(application.frame(backend));
+            backend.pass(between);
+        }
+    }
+    catch (const std::runtime_error & error)
+    {
+        return error.what();
+    }
+    return "no error";
+}
+
+TEST(Application, EndsIfTheDeviceCannotBeReplaced)
+{
+    FakeBackend backend;
+    backend.losses = 1;
+    backend.refusals = 1000;
+    EXPECT_EQ(messageAtTheEnd(backend, GraphicsRecovery::RETRY_DELAY), "The graphics driver failed and could not be restarted: no device");
+    EXPECT_GT(backend.attempts, 25);
+    EXPECT_LE(backend.attempts, 31);
+}
+
+TEST(Application, EndsIfTheDeviceIsLostAgainAndAgain)
+{
+    FakeBackend backend;
+    backend.losses = 1000;
+    EXPECT_EQ(messageAtTheEnd(backend, {}), "The graphics driver failed 3 times within 60 seconds.");
+    EXPECT_EQ(backend.attempts, 2);
 }
 
 } // namespace

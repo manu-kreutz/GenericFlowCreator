@@ -13,6 +13,7 @@ export import :draw;
 export import :event;
 export import :frames;
 export import :geometry;
+export import :graphics_recovery;
 export import :layer;
 export import :layer_stack;
 export import :theme;

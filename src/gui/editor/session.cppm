@@ -195,6 +195,13 @@ public:
         return _notice;
     }
 
+    /// @brief Shows a message of the front-end in the status bar, in place of the last one.
+    /// @param[in] notice  the message.
+    void notify(Notice notice)
+    {
+        _notice = std::move(notice);
+    }
+
     /// @brief Tells whether the session takes commands: no drag is in progress and no question waits.
     /// @return true if commands may run.
     [[nodiscard]] bool idle() const noexcept

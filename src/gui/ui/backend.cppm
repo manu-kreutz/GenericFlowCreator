@@ -25,12 +25,16 @@ concept PlatformBackend = requires(P & platform, const P & const_platform, Frame
     { platform.controls() } -> WindowReference;
 };
 
-/// A GPU renderer that presents frames to the platform's window (e.g. Vulkan, Metal, OpenGL).
+/// A GPU renderer that presents frames to the platform's window (e.g. Vulkan, Metal, OpenGL). An error of the
+/// driver while drawing is not thrown: from then on `lost` is true, nothing is drawn, and only `restore` helps, which
+/// creates everything anew or tells why it cannot.
 template<typename R>
 concept RenderBackend = requires(R & renderer, Color clear, Extent size) {
     { renderer.beginFrame(size, clear) } -> std::same_as<bool>;
     { renderer.endFrame() } -> std::same_as<void>;
     { renderer.waitIdle() } -> std::same_as<void>;
+    { std::as_const(renderer).lost() } -> std::same_as<bool>;
+    { renderer.restore(size) } -> std::same_as<std::expected<void, std::string>>;
 };
 
 /// The complete backend the application runs on: platform, renderer and UI toolkit wired together.
@@ -38,6 +42,8 @@ concept RenderBackend = requires(R & renderer, Color clear, Extent size) {
 /// (GUI-009); `takeInput` tells whether input arrived since the last call, and `nextFrameIn` when the
 /// UI toolkit itself needs the next frame (zero: at once, e.g. while a button is held; a delay, e.g. for
 /// a tooltip or the text cursor; std::nullopt: not without input).
+/// While `graphicsLost` is true, no frame may be begun; `restoreGraphics` replaces the lost graphics device or tells
+/// why it cannot (GUI-013). It drops the input that arrived meanwhile, because the user could not see what it hit.
 template<typename B>
 concept Backend = requires(B & backend, const B & const_backend, Color clear, ThemeKind theme, FrameWait wait) {
     { backend.pollEvents() } -> std::same_as<std::vector<Event>>;
@@ -48,6 +54,8 @@ concept Backend = requires(B & backend, const B & const_backend, Color clear, Th
     { backend.endFrame(clear) } -> std::same_as<void>;
     { backend.applyTheme(theme) } -> std::same_as<void>;
     { backend.controls() } -> WindowReference;
+    { const_backend.graphicsLost() } -> std::same_as<bool>;
+    { backend.restoreGraphics() } -> std::same_as<std::expected<void, std::string>>;
     { const_backend.clock() } -> std::same_as<std::chrono::steady_clock::time_point>;
 };
 

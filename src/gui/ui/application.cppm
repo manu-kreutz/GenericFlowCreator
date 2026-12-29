@@ -11,6 +11,7 @@ import :backend;
 import :context;
 import :event;
 import :frames;
+import :graphics_recovery;
 import :layer;
 import :layer_stack;
 import :theme;
@@ -101,10 +102,12 @@ public:
     }
 
     /// @brief Runs one frame: events, update, user interface, render, then the window requests and a
-    /// pending theme switch of the layers. Finally it schedules the next frame (GUI-009).
+    /// pending theme switch of the layers. Finally it schedules the next frame (GUI-009). While the graphics
+    /// device is lost, it tries to replace the device instead of drawing (GUI-013).
     /// @tparam B  the backend type.
     /// @param[in,out] backend  the backend.
     /// @return false once the application should end.
+    /// @throws std::runtime_error if the graphics device is lost and cannot be replaced (see GraphicsRecovery).
     template<Backend B>
     bool frame(B & backend)
     {
@@ -116,8 +119,16 @@ public:
         }
         const Timestep step = advanceClock(backend);
         updateLayers(step);
-        drawFrame(backend);
-        if (const FrameWait toolkit = backend.nextFrameIn(); toolkit.has_value())
+        if (_recovery.active())
+        {
+            restoreGraphics(backend);
+        }
+        else
+        {
+            drawFrame(backend);
+        }
+        const FrameWait toolkit = _recovery.active() ? std::nullopt : backend.nextFrameIn(); // it cannot draw meanwhile
+        if (toolkit.has_value())
         {
             _context.requestRedrawIn(*toolkit);
         }
@@ -213,6 +224,67 @@ private:
             layer.drawUi(_context);
         }
         backend.endFrame(palette(_context.theme()).background);
+        if (backend.graphicsLost())
+        {
+            handleLostGraphics(backend);
+        }
+    }
+
+    /// @brief Reacts to the loss of the graphics device: the layers learn of it before anything else happens, so
+    /// that they can store the user's work.
+    /// @tparam B  the backend type.
+    /// @param[in] backend  the backend, whose clock is read.
+    /// @throws std::runtime_error if the device was lost too often.
+    template<Backend B>
+    void handleLostGraphics(const B & backend)
+    {
+        log::warn("the graphics device was lost");
+        tellLayers(GraphicsLost{});
+        if (!_recovery.lost(backend.clock()))
+        {
+            throw std::runtime_error{ std::format("The graphics driver failed {} times within {} seconds.",
+                                                  GraphicsRecovery::MAX_LOSSES,
+                                                  GraphicsRecovery::LOSS_PERIOD.count()) };
+        }
+        _context.requestRedraw();
+    }
+
+    /// @brief Tries to replace the lost graphics device if an attempt is due, else waits for that time.
+    /// @tparam B  the backend type.
+    /// @param[in,out] backend  the backend.
+    /// @throws std::runtime_error if the time for attempts is over.
+    template<Backend B>
+    void restoreGraphics(B & backend)
+    {
+        if (const FrameClock::duration wait = _recovery.attemptIn(backend.clock()); wait > FrameClock::duration::zero())
+        {
+            _context.requestRedrawIn(wait);
+            return;
+        }
+        if (const std::expected<void, std::string> result = backend.restoreGraphics(); !result.has_value())
+        {
+            log::warn("the graphics device cannot be replaced: {}", result.error());
+            if (!_recovery.failed(backend.clock()))
+            {
+                throw std::runtime_error{ std::format("The graphics driver failed and could not be restarted: {}", result.error()) };
+            }
+            _context.requestRedrawIn(GraphicsRecovery::RETRY_DELAY);
+            return;
+        }
+        log::info("the graphics device was replaced");
+        _recovery.restored();
+        tellLayers(GraphicsRestored{});
+        _context.requestRedraw();
+    }
+
+    /// @brief Passes an event to every layer, from the bottom up, whether another one handled it or not.
+    /// @param[in] event  the event.
+    void tellLayers(const Event & event)
+    {
+        for (AnyLayer & layer : _layers.bottomUp())
+        {
+            static_cast<void>(layer.handle(event, _context));
+        }
     }
 
     /// @brief Carries out what the layers requested from the window during the frame, in order.
@@ -242,6 +314,7 @@ private:
 
     AppContext _context;                                              ///< The services offered to layers.
     LayerStack _layers;                                               ///< The layers.
+    GraphicsRecovery _recovery;                                       ///< Replaces a lost graphics device.
     std::optional<std::chrono::steady_clock::time_point> _last_frame; ///< Start of the previous frame.
 };
 
