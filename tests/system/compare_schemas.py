@@ -2,7 +2,9 @@
 """Compares the JSON schemas with the decoder of gfc-cli, so they cannot drift apart (DOC-005).
 
 The decoder is the reference. Two documents in data/schema use every member of the formats (a third one
-is the library they require). From them, the test derives documents with one change each and asks both the schema and `gfc-cli validate`:
+is the library they require). From them, the test derives documents with one change each and asks both the schema and
+the code behind `gfc-cli validate`. There are thousands of them, so a program that checks many documents in one run
+(validate_documents.cpp) takes the place of gfc-cli:
 
 - a missing member: the schema and the decoder must agree on whether it is required,
 - a member in a place where it does not belong: both must refuse it,
@@ -12,14 +14,16 @@ is the library they require). From them, the test derives documents with one cha
 The last rule is one-sided, because a schema cannot check units, formulas and references. In addition, the schema
 must accept every valid document given on the command line.
 
-Usage: compare_schemas.py <gfc-cli> <schema folder> <data folder> <file or folder>...   (exit code 1 on a difference)
+Usage: compare_schemas.py <validate_documents> <schema folder> <data folder> <file or folder>...   (exit code 1 on a difference)
 """
 
 import concurrent.futures
 import copy
+import itertools
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -41,6 +45,20 @@ NO_FORMAT = 'not a GFC document'  # what gfc-cli says if "format" is missing
 TEXTS = ['', 'x', 'X_1', '1x', '1', '1.2', '01.2.3', '1.2.3-01', '1.2.3-a.', '1.0.0-rc.1+5', '3.0.0',
          'two words', 'a.b', 'a.b[0]', 'a.b[x]', '.', 'ü', '%', '5 A', '-1', 'input', 'info', LIBRARY]
 NUMBERS = [0, 1, 1.0, 2.5, -1, 1024, 1025]
+CASES_PER_RUN = 250  # few starts of the program, but enough runs to use all processors
+ANSWER = re.compile('(.*?)\n\x1e(\\d+)\n', re.DOTALL)  # of validate_documents: the messages, then the exit code
+
+
+def write(file, document):
+    """Writes a document into a new folder.
+
+    :param file: the path of the file.
+    :param document: the document.
+    :returns: the path.
+    """
+    file.parent.mkdir()
+    file.write_text(json.dumps(document), encoding='utf-8')
+    return file
 
 
 def walk(value, path=()):
@@ -133,31 +151,36 @@ def fixed_objects(document, schema):
 
 
 class Decoder:
-    """Asks gfc-cli whether documents are valid."""
+    """Asks the code behind `gfc-cli validate` whether documents are valid."""
 
-    def __init__(self, program, folder):
-        """Prepares the files that are needed in every call.
+    def __init__(self, program):
+        """Takes over the program.
 
-        :param program: path of gfc-cli.
-        :param folder: an empty folder for the documents.
+        :param program: path of validate_documents.
         """
         self.program = program
-        self.folder = pathlib.Path(folder)
 
-    def errors(self, name, documents):
-        """Validates documents together, in the given order.
+    def errors(self, needed, documents):
+        """Validates documents, each on its own.
 
-        :param name: a name for the files, unique per call.
+        :param needed: the documents that are loaded before each of them.
         :param documents: the documents.
-        :returns: the messages of gfc-cli; empty if the documents are valid.
+        :returns: for each document, the messages of gfc-cli; empty if it is valid.
         """
-        files = [self.folder / f'{name}_{index}.json' for index in range(len(documents))]
-        for file, document in zip(files, documents):
-            file.write_text(json.dumps(document), encoding='utf-8')
-        result = subprocess.run([self.program, 'validate', *files], capture_output=True, encoding='utf-8', check=False)
-        if result.returncode not in (0, 1):
-            raise RuntimeError(f'gfc-cli ended with {result.returncode}: {result.stderr}')
-        return result.stderr if result.returncode == 1 else ''
+        with tempfile.TemporaryDirectory() as name:
+            folder = pathlib.Path(name)
+            shared = [write(folder / f'needed_{index}' / 'document.json', document) for index, document in enumerate(needed)]
+            # A folder for each: GFC looks for missing libraries in the folder of the document.
+            calls = [[*shared, write(folder / str(index) / 'document.json', document)] for index, document in enumerate(documents)]
+            lines = ''.join('\t'.join(map(str, files)) + '\n' for files in calls)
+            result = subprocess.run([self.program], input=lines, capture_output=True, encoding='utf-8', check=False)
+        answers = ANSWER.findall(result.stdout)
+        if result.returncode != 0 or len(answers) != len(documents):
+            raise RuntimeError(f'{self.program} ended with {result.returncode} after {len(answers)} of {len(documents)} '
+                               f'documents: {result.stderr}')
+        if unexpected := [code for _, code in answers if code not in ('0', '1')]:
+            raise RuntimeError(f'gfc-cli would end with {unexpected[0]}')
+        return [messages if code == '1' else '' for messages, code in answers]
 
 
 class Comparison:
@@ -218,17 +241,16 @@ class Comparison:
                 for name in TEXTS:
                     yield f'{path} with only {name!r}', replaced(self.document, path, dict([(name, next(iter(value.values())))])), 'value'
 
-    def check(self, number, description, document, rule):
-        """Asks the schema and the decoder about one changed document.
+    def check(self, description, document, rule, errors):
+        """Compares the answers of the schema and the decoder about one changed document.
 
-        :param number: number of the case, for the file names.
         :param description: what was changed.
         :param document: the changed document.
         :param rule: which result is expected, see cases().
+        :param errors: the messages of the decoder.
         :returns: a message if they differ in a way the rule forbids, otherwise None.
         """
         refused = not self.validator.is_valid(document)
-        errors = self.decoder.errors(f'{self.document["format"][4:7]}_{number}', [*self.needed, document])
         if rule in ('required', 'optional'):
             missing = "missing member '" in errors or NO_FORMAT in errors
             wrong = refused != missing or refused != (rule == 'required')
@@ -246,15 +268,18 @@ class Comparison:
         """Checks the document and everything derived from it.
 
         :param keys: every member name of the formats.
-        :param pool: an executor for parallel calls of gfc-cli.
+        :param pool: an executor for parallel runs of the decoder.
         :returns: pair of the number of cases and the messages.
         """
         problems = self.unused_members()
         problems += [f'the complete document is refused: {error.message}' for error in self.validator.iter_errors(self.document)]
-        if errors := self.decoder.errors('complete', [*self.needed, self.document]):
+        if errors := self.decoder.errors(self.needed, [self.document])[0]:
             problems.append(f'gfc-cli refuses the complete document: {errors}')
-        futures = [pool.submit(self.check, number, *case) for number, case in enumerate(self.cases(keys))]
-        return len(futures), problems + [message for future in futures if (message := future.result())]
+        cases = list(self.cases(keys))
+        documents = [document for _, document, _ in cases]
+        parts = [documents[start:start + CASES_PER_RUN] for start in range(0, len(documents), CASES_PER_RUN)]
+        errors = itertools.chain.from_iterable(pool.map(lambda part: self.decoder.errors(self.needed, part), parts))
+        return len(cases), problems + [message for case, found in zip(cases, errors) if (message := self.check(*case, found))]
 
 
 def refused_files(schemas, places):
@@ -295,8 +320,8 @@ def main():
     keys = {UNKNOWN_MEMBER, *document_keys()} | {key for schema in schemas.values() for _, value in walk(schema) if isinstance(value, dict)
             for key in value.get('properties', {}) if isinstance(value.get('properties'), dict)}
     problems = refused_files(schemas, valid)
-    with tempfile.TemporaryDirectory() as folder, concurrent.futures.ThreadPoolExecutor() as pool:
-        decoder = Decoder(program, folder)
+    with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        decoder = Decoder(program)
         for schema, document, needed in ((schemas[LIBRARY], library, [base]), (schemas[FLOW], flow, [base, library])):
             count, found = Comparison(schema, document, needed, decoder).run(keys, pool)
             print(f'{document["format"]}: {count} changed documents compared, {len(found)} difference(s)')

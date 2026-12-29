@@ -113,12 +113,18 @@ set_tests_properties(
 # Python package jsonschema is not installed (an older dev container); in CI that is an error.
 find_package(Python3 COMPONENTS Interpreter)
 if (Python3_Interpreter_FOUND)
+    # Starting gfc-cli for each of the documents would take minutes, above all on Windows.
+    add_executable(gfc_validate_documents validate_documents.cpp)
+    gfc_use_utf8(gfc_validate_documents)
+    target_link_libraries(
+        gfc_validate_documents PRIVATE gfc::cli_lib gfc::io_json gfc::project_warnings
+    )
     add_test(
         NAME system.schemas.match_the_decoder
         COMMAND
             Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/compare_schemas.py
-            $<TARGET_FILE:gfc_cli> ${PROJECT_SOURCE_DIR}/schemas ${_data}/schema ${_examples}
-            ${_data}/overloaded.json ${_data}/undersized_cable.json
+            $<TARGET_FILE:gfc_validate_documents> ${PROJECT_SOURCE_DIR}/schemas ${_data}/schema
+            ${_examples} ${_data}/overloaded.json ${_data}/undersized_cable.json
     )
     # The report of --format json fits its schema and says the same as the text output (CLI-004).
     add_test(NAME system.cli.json_report
