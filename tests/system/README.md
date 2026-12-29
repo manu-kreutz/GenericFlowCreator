@@ -12,6 +12,10 @@ member of a format therefore needs its entry in the schema and in the complete d
 must fit its schema and say the same as the text. `data/report` holds a library and a flow that produce every member; `data/deleted_node.json` has a check
 whose node does not exist.
 
+`contract_violation.cpp` is a small program that violates a contract. `check_contract_violation.cmake` runs it and expects
+that it fails and names the violated condition (LNG-004), as the released programs do. All other test programs replace the
+handler for violations.
+
 ```mermaid
 flowchart LR
     ctest(["ctest"]) --> cli["gfc-cli validate / evaluate"]
