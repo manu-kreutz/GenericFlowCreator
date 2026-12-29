@@ -22,7 +22,7 @@ security problems privately as described in the
 
    | Workflow | Jobs |
    |----------|------|
-   | CI       | build + tests on Linux (`gcc-debug`, `gcc-release`, each on x86_64 and ARM64), on Windows (`gcc-release`, x86_64) and on macOS (`macos-release`, ARM64, with the archives), coverage ≥ 94 % branch coverage (goal 95 %, Codecov) |
+   | CI       | build + tests on Linux (`gcc-debug`, `gcc-release`, each on x86_64 and ARM64), on Windows (`gcc-release` on x86_64, `windows-arm64-release` on ARM64) and on macOS (`macos-release`, ARM64, with the archives), coverage ≥ 94 % branch coverage (goal 95 %, Codecov) |
    | Quality  | pre-commit, clang-tidy, ASan + UBSan, TSan, fuzzing |
 
    PRs that change only documentation (Markdown except the licence list, `docs/`, issue and PR templates) skip the build,
@@ -77,6 +77,14 @@ cmake --workflow --preset gcc-release                                      # bui
 tools/package.sh build/gcc-release gui gfc-gui-windows-x86_64              # the archive in dist/
 ```
 
+On a computer with an **ARM64 processor**, use the *CLANGARM64* shell instead. No GCC runs there, so the cross compiler
+of MSYS2 builds (D-38); the packages are in the same workflow. The build has a preset of its own:
+
+```bash
+cmake --workflow --preset windows-arm64-release                            # build + tests
+tools/package.sh build/windows-arm64-release gui gfc-gui-windows-arm64     # the archive in dist/
+```
+
 ### On macOS
 
 The dev container works on a Mac, too. To build a program for macOS itself (Apple Silicon), install
@@ -109,7 +117,7 @@ A new or updated dependency also needs its entry in `THIRD_PARTY_LICENSES.md` (D
    ```
 
 3. The **Release** workflow checks that the tag equals the CMake version, builds and tests
-   the release preset on Linux (x86_64 and ARM64), Windows (x86_64) and macOS (ARM64), packages `gfc-cli` and the node
+   the release preset on Linux (x86_64 and ARM64), Windows (x86_64 and ARM64) and macOS (ARM64), packages `gfc-cli` and the node
    editor into self-contained archives for each (`tools/package.sh`) and creates a **draft** release. The node editor is
    started from its archive, on Linux on a virtual display (`tools/smoke_test_gui.sh`, and `smoke_test_gui_windows.sh`
    and `smoke_test_gui_macos.sh` next to it). The release notes contain the install instructions and every merged PR,

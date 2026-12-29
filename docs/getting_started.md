@@ -45,6 +45,7 @@ schemas and the licence texts:
 | Linux, x86_64 | `linux-x86_64.tar.gz` | glibc 2.38 or newer, such as Ubuntu 24.04 or Debian 13 |
 | Linux, ARM64 (`uname -m` prints `aarch64`) | `linux-arm64.tar.gz` | the same |
 | Windows, x86_64 | `windows-x86_64.zip` | Windows 10 version 1903 or newer, or Windows 11 |
+| Windows, ARM64 (e.g. Snapdragon) | `windows-arm64.zip` | Windows 11 |
 | macOS, ARM64 (Apple Silicon: M1 or newer) | `macos-arm64.tar.gz` | macOS 15 or newer |
 
 ### Windows
@@ -56,6 +57,8 @@ Unpack the zip archive, open the folder `bin` in it and double-click `GenericFlo
 ```powershell
 gfc-v0.1.0-windows-x86_64\bin\gfc-cli.exe validate gfc-v0.1.0-windows-x86_64\share\gfc\examples
 ```
+
+Not sure which processor the computer has? *Settings > System > About* shows it under *System type*.
 
 The programs change nothing outside your own folders, and to uninstall them you delete the unpacked folder. Settings
 and unsaved changes kept for recovery are in `%APPDATA%\GenericFlowCreator`, logs in `%LOCALAPPDATA%\GenericFlowCreator`.
